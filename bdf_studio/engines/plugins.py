@@ -392,7 +392,10 @@ def _parameter_metadata(plugin: Any) -> tuple[list[dict[str, Any]], list[str]]:
         try:
             minimum = _scalar(getattr(parameter, "min_value", None))
             maximum = _scalar(getattr(parameter, "max_value", None))
-            step_size = _scalar(getattr(parameter, "step_size", None) or getattr(parameter, "approximate_step_size", None))
+            raw_step = getattr(parameter, "step_size", None)
+            if raw_step is None:
+                raw_step = getattr(parameter, "approximate_step_size", None)
+            step_size = _scalar(raw_step)
             parameter_type = getattr(parameter, "type", float)
             boolean = bool(getattr(parameter, "is_boolean", False) or parameter_type is bool)
             valid_values = list(getattr(parameter, "valid_values", []) or [])
@@ -473,7 +476,7 @@ def _plugin_names_for_file(host: Any, plugin_path: Path, plugin_format: str) -> 
     if probe is None:
         return []
     try:
-        return [str(item) for item in list(probe(str(plugin_path))) if str(item).strip()][:32]
+        return [str(item) for item in list(probe(str(plugin_path))) if str(item).strip()][:64]
     except Exception:
         return []
 
@@ -515,7 +518,7 @@ def inspect_plugins_in_file(path: str | Path, timeout: float = 10.0, plugin_name
         return [_descriptor_for_plugin(plugin, plugin_path, plugin_format, selected)], []
     descriptors = []
     errors = []
-    for name in names[:16]:
+    for name in names[:64]:
         try:
             plugin = _load_plugin_instance(host, plugin_path, timeout, name)
             descriptors.append(_descriptor_for_plugin(plugin, plugin_path, plugin_format, name))
@@ -898,14 +901,9 @@ def _process_external_plugin_in_process(
     if settings.kind != "effect":
         raise PluginHostError(f"external plugin {settings.name} is not an audio effect; instrument inserts are not supported in M5.1")
     host = _require_host_module()
-    plugin_path = Path(settings.path).expanduser()
-    if not plugin_path.exists():
-        raise PluginHostError(f"external plugin file is missing: {plugin_path}")
-    plugin_format = _format_for_path(plugin_path)
+    plugin_path, plugin_format = _validated_existing_plugin_path(settings.path)
     if plugin_format != settings.format:
         raise PluginHostError(f"external plugin path no longer matches its saved {settings.format} format: {plugin_path}")
-    if plugin_format == "audio_unit" and sys.platform != "darwin" and not fixture_enabled():
-        raise PluginHostError("Audio Unit plugins can only be loaded on macOS")
     try:
         plugin = host.load_plugin(
             str(plugin_path),
@@ -941,6 +939,7 @@ def _process_external_plugin_in_process(
             flushed_parts = []
             fed_silence = 0
             saw_audible_tail = False
+            consecutive_silent = 0
             while fed_silence < tail_limit:
                 chunk_samples = min(tail_chunk, tail_limit - fed_silence)
                 flush_input = np.zeros((input_channels, chunk_samples), dtype=np.float32)
@@ -954,8 +953,11 @@ def _process_external_plugin_in_process(
                 peak = float(np.max(np.abs(part))) if part.size else 0.0
                 if peak > 1e-6:
                     saw_audible_tail = True
+                    consecutive_silent = 0
                 elif saw_audible_tail:
-                    break
+                    consecutive_silent += 1
+                    if consecutive_silent >= 2:
+                        break
             if any(part.shape[1] for part in flushed_parts):
                 channels = max([rendered.shape[0], *[part.shape[0] for part in flushed_parts]])
                 def match_channels(array: np.ndarray) -> np.ndarray:
@@ -972,18 +974,19 @@ def _process_external_plugin_in_process(
     except Exception as exc:
         raise PluginHostError(f"external plugin {settings.name} failed while processing audio: {type(exc).__name__}: {exc}") from exc
 
-    if rendered.shape[0] == 1 and input_channels >= 2:
-        rendered = np.repeat(rendered, input_channels, axis=0)
-    elif rendered.shape[0] < input_channels:
-        padded = np.zeros((input_channels, rendered.shape[1]), dtype=np.float32)
+    target_channels = max(input_channels, 2) if (input_channels == 1 and rendered.shape[0] >= 2) else input_channels
+    if rendered.shape[0] == 1 and target_channels >= 2:
+        rendered = np.repeat(rendered, target_channels, axis=0)
+    elif rendered.shape[0] < target_channels:
+        padded = np.zeros((target_channels, rendered.shape[1]), dtype=np.float32)
         padded[:rendered.shape[0]] = rendered
         rendered = padded
-    elif rendered.shape[0] > input_channels:
-        rendered = rendered[:input_channels]
+    elif rendered.shape[0] > target_channels:
+        rendered = rendered[:target_channels]
     output = np.ascontiguousarray(rendered.T, dtype=np.float32)
     input_length = len(data)
     if len(output) < input_length:
-        padding = np.zeros((input_length - len(output), input_channels), dtype=np.float32)
+        padding = np.zeros((input_length - len(output), output.shape[1]), dtype=np.float32)
         output = np.concatenate([output, padding], axis=0)
     if preserve_tail:
         if len(output) > input_length:
@@ -1115,14 +1118,9 @@ def process_external_plugin_effect(effect, data: np.ndarray, sample_rate: int, *
     if settings.kind != "effect":
         raise PluginHostError(f"external plugin {settings.name} is not an audio effect; instrument inserts are not supported in M5.1")
     host = _require_host_module()
-    plugin_path = Path(settings.path).expanduser()
-    if not plugin_path.exists():
-        raise PluginHostError(f"external plugin file is missing: {plugin_path}")
-    plugin_format = _format_for_path(plugin_path)
+    plugin_path, plugin_format = _validated_existing_plugin_path(settings.path)
     if plugin_format != settings.format:
         raise PluginHostError(f"external plugin path no longer matches its saved {settings.format} format: {plugin_path}")
-    if plugin_format == "audio_unit" and sys.platform != "darwin" and not fixture_enabled():
-        raise PluginHostError("Audio Unit plugins can only be loaded on macOS")
 
     force_in_process = str(env_get("BDF_STUDIO_PLUGIN_IN_PROCESS", "0") or "0").strip().lower() in {"1", "true", "yes"}
     is_real_native_host = getattr(host, "__name__", "") == "pedalboard" and not fixture_enabled()

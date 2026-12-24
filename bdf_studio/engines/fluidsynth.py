@@ -282,11 +282,18 @@ class _Synth:
                     self.lib.fluid_synth_noteon(self.synth, args[0], args[1], args[2])
             cursor = sample
         render_until(cursor, total_samples)
+        if output.size and not np.all(np.isfinite(output)):
+            raise RuntimeError("FluidSynth produced non-finite audio samples")
         return output
 
 
 def _controller_keys(curves: dict[str, Any]) -> Iterable[str]:
-    return (key for key in (curves or {}) if key == "pitch_bend" or key.startswith("cc"))
+    return (
+        key
+        for key in (curves or {})
+        if key == "pitch_bend"
+        or (key.startswith("cc") and key[2:].isdigit() and 0 <= int(key[2:]) <= 127)
+    )
 
 
 
@@ -380,14 +387,21 @@ def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float
         end_seconds = project.ticks_to_seconds(clip.start_ticks + local_end) - clip_start_seconds
         if end_seconds <= start_seconds:
             continue
-        events.append((max(0, int(round(end_seconds * sample_rate))), 3, (channel, int(note.pitch))))
-        events.append((max(0, int(round(start_seconds * sample_rate))), 4, (channel, int(note.pitch), int(note.velocity))))
+        pitch = max(0, min(127, int(note.pitch)))
+        velocity = max(0, min(127, int(note.velocity)))
+        start_sample = max(0, int(round(start_seconds * sample_rate)))
+        end_sample = max(0, int(round(end_seconds * sample_rate)))
+        if end_sample <= start_sample:
+            end_sample = start_sample + 1
+        events.append((start_sample, 4, (channel, pitch, velocity)))
+        events.append((end_sample, 3, (channel, pitch)))
         note_count += 1
     if not note_count:
         return np.zeros((0, 2), dtype=np.float32)
 
     total_seconds = clip_duration_seconds + max(0.0, float(tail_seconds))
-    total_samples = max(1, int(math.ceil(total_seconds * sample_rate)) + 1)
+    max_event_sample = max((ev[0] for ev in events), default=0)
+    total_samples = max(1, int(math.ceil(total_seconds * sample_rate)) + 1, max_event_sample + 1)
     synth = _Synth(str(status["soundfont_path"]), sample_rate)
     try:
         rendered = synth.render(sorted(events, key=lambda item: (item[0], item[1])), total_samples, cancellation=cancellation)

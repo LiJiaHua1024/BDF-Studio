@@ -436,12 +436,25 @@ def _validate_zip_member(info: zipfile.ZipInfo) -> PurePosixPath:
     return clean
 
 
+def _open_zip_with_legacy_encoding(archive_path: Path) -> zipfile.ZipFile:
+    """Open ZIP honoring UTF-8 flag bits and decoding legacy non-UTF-8 entries as cp932 (or GBK fallback)."""
+    for enc in ("cp932", "gbk", None):
+        try:
+            kwargs = {"metadata_encoding": enc} if enc is not None else {}
+            zf = zipfile.ZipFile(archive_path, "r", **kwargs)
+            _ = [info.filename for info in zf.infolist()]
+            return zf
+        except UnicodeDecodeError:
+            continue
+    return zipfile.ZipFile(archive_path, "r")
+
+
 def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
     dest_resolved.mkdir(parents=True, exist_ok=True)
-    # Try UTF-8 first, fall back to cp932 when archive contains legacy Shift-JIS names
+    # Try UTF-8 flag entries first, decoding legacy non-UTF-8 headers as cp932 (with GBK fallback)
     try:
-        with zipfile.ZipFile(archive_path, "r") as zf:
+        with _open_zip_with_legacy_encoding(archive_path) as zf:
             infos = zf.infolist()
             if len(infos) > _MAX_UNZIP_MEMBERS:
                 raise ValueError(f"archive contains too many entries (limit {_MAX_UNZIP_MEMBERS})")

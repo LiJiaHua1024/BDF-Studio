@@ -264,6 +264,33 @@ def _cleanup_stale_runtime_globals() -> None:
             ns.pop(name, None)
 
 
+def _check_mcp_runtime_dependencies() -> dict[str, Any]:
+    """Perform a non-intrusive startup self-check (stderr-only warnings to keep stdio JSON-RPC pure)."""
+    import importlib.util
+    import os
+    import sys
+
+    issues: list[str] = []
+    numba_ok = importlib.util.find_spec("numba") is not None
+    if not numba_ok:
+        issues.append("optional/required dependency 'numba' is not importable")
+    cache_ok = True
+    try:
+        from bdf_studio.core.platform_utils import runtime_cache_dir
+
+        probe_dir = runtime_cache_dir("mcp_probe")
+        probe = probe_dir / f".probe_{os.getpid()}"
+        probe.write_bytes(b"ok")
+        probe.unlink(missing_ok=True)
+    except OSError as exc:
+        cache_ok = False
+        issues.append(f"runtime cache directory is not writable: {exc}")
+    if issues:
+        sys.stderr.write("[bdf-mcp] startup self-check warning: " + "; ".join(issues) + "\n")
+        sys.stderr.flush()
+    return {"numba_available": numba_ok, "cache_writable": cache_ok, "issues": issues}
+
+
 def _ensure_runtime() -> dict[str, Any]:
     global _RUNTIME_DATA_DIR
     data_dir = _data_dir()
@@ -271,6 +298,7 @@ def _ensure_runtime() -> dict[str, Any]:
         if _RUNTIME and _RUNTIME_DATA_DIR == data_dir:
             return _RUNTIME
         _cleanup_stale_runtime_globals()
+        dep_status = _check_mcp_runtime_dependencies()
         uploads = data_dir / "uploads"
         uploads.mkdir(parents=True, exist_ok=True)
         project_store = ProjectStore(data_dir / "projects")
@@ -288,6 +316,7 @@ def _ensure_runtime() -> dict[str, Any]:
             "handoff_service": handoff,
             "template_library": templates,
             "sample_library": samples,
+            "startup_dependency_check": dep_status,
         }
         if len(_RUNTIME_OWNED_OBJS) > 256:
             _RUNTIME_OWNED_OBJS.clear()
@@ -716,8 +745,20 @@ def delete_sample_clip(sample_id: str) -> str:
 
 def save_project_template(project_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a project as a local user-defined song template with independent packaged media assets; not ACE community/cloud template parity."""
-    project = _store().get(project_id)
-    result = _template_library().save_template(project, name, description, [item.strip() for item in tags.split(",") if item.strip()], voice_profiles=voice_library().list())
+    from bdf_studio.core.voice_library import PREMADE_VOICE_ROOT
+
+    store_obj = _store()
+    tlib = _template_library()
+    project = store_obj.get(project_id)
+    allowed_roots = [_data_dir(), PREMADE_VOICE_ROOT, store_obj.root.parent, tlib.root.parent]
+    result = tlib.save_template(
+        project,
+        name,
+        description,
+        [item.strip() for item in tags.split(",") if item.strip()],
+        voice_profiles=voice_library().list(),
+        allowed_media_roots=allowed_roots,
+    )
     notify_template_library("created", result)
     return json.dumps(result, ensure_ascii=False)
 
@@ -1453,7 +1494,13 @@ def add_external_plugin_effect(project_id: str, plugin_path: str, owner: str = "
 
     store_obj = _store()
     snapshot = store_obj.get(project_id)
-    _external_plugin_owner_ref(snapshot, owner, owner_id)
+    owner_check = _external_plugin_owner_ref(snapshot, owner, owner_id)
+    if owner == "track" and owner_check is not None:
+        target_track = snapshot.track(owner_check)
+        if target_track.frozen is not None:
+            from bdf_studio.core.freeze import FrozenTrackLockError
+
+            raise FrozenTrackLockError(f"track '{target_track.name}' is frozen; unfreeze it before adding plugins")
     descriptor = inspect_plugin_isolated(plugin_path, plugin_name=plugin_name or None)
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
@@ -1638,6 +1685,7 @@ def transpose_track(project_id: str, track_id: str, semitones: int) -> str:
         lookup = dict(mapping)
         for note in track.notes:
             note.pitch = lookup[note.id]
+        editing.transpose_track_pitch_automation(track, semitones)
         save_and_notify(project)
     return dumps({"updated": len(mapping), "intervals": "preserved"})
 
@@ -1672,6 +1720,12 @@ async def _notify_project_id_async(project_id: str) -> None:
 
 
 async def render_vocal(project_id: str, track_id: str) -> str:
+    from bdf_studio.core.freeze import FrozenTrackLockError
+
+    snapshot = await asyncio.to_thread(_store().get, project_id)
+    track = snapshot.track(track_id)
+    if track.frozen is not None:
+        raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before rendering")
     service = _render_service()
     job = await asyncio.to_thread(service.create_job, project_id, RenderMode.SVS_SCORE, track_id)
     result = await _await_mcp_render(service.run_vocal_render(job.id), job)
@@ -1862,8 +1916,9 @@ def set_speech_storyboard(project_id: str, rows: list[dict]) -> str:
 
 async def preview_speech_line(project_id: str, text: str, output_path: str, voice: str = "en_US-lessac-medium", speed: float = 1.0, pitch: float = 0.0) -> str:
     """Render one validated Speech Storyboard row independently to an explicit local WAV path without creating a job or arrangement clip."""
+    validated_output = _validate_mcp_export_output_path(output_path, {".wav"}, "speech preview")
     await asyncio.to_thread(_store().get, project_id)
-    payload = await asyncio.to_thread(synthesize_speech_line_preview, _render_service().speech_engine, output_path, voice, text, speed, pitch)
+    payload = await asyncio.to_thread(synthesize_speech_line_preview, _render_service().speech_engine, str(validated_output), voice, text, speed, pitch)
     return dumps(payload)
 
 
@@ -1919,7 +1974,8 @@ async def video_compose_music(project_id: str, prompt: str, session_id: str = ""
     store_obj = _store()
     service = _render_service()
     snapshot = await asyncio.to_thread(store_obj.get, project_id)
-    existing_session = next((item for item in snapshot.metadata.get("video_composer_sessions", []) if item.get("id") == session_id), None) if session_id else None
+    sessions = video_composer_sessions(snapshot)
+    existing_session = next((item for item in sessions if item.get("id") == session_id), None) if session_id else None
     if session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]
@@ -3349,13 +3405,20 @@ async def flash_generate_from_score(
     service = _render_service()
     uploads_dir = _uploads()
     data_dir = _data_dir()
+    normalized_mode = str(mode or "").strip().lower()
+    if normalized_mode not in {"score", "prompt"}:
+        raise ValueError(f"flash mode must be 'score' or 'prompt', got {mode!r}")
+    validated_target: Path | None = None
+    if output_path.strip():
+        validated_target = _validate_mcp_export_output_path(output_path, {".wav"}, "flash export")
+
     def _start_flash_session_sync() -> dict[str, Any]:
         project = store_obj.get(project_id)
         return start_flash_project_session(
             flash,
             project,
             caption=caption,
-            mode="prompt" if mode == "prompt" else "score",
+            mode=normalized_mode,
             track_id=track_id or None,
             include_chords=include_chords,
             include_ins=include_ins,
@@ -3368,7 +3431,7 @@ async def flash_generate_from_score(
     started = await asyncio.to_thread(_start_flash_session_sync)
     session_obj = started["session"]
     session_id = str(session_obj.get("session_id") or session_obj.get("id") or "")
-    target = Path(output_path) if output_path.strip() else (data_dir / "exports" / f"flash_{session_id[:12]}.wav")
+    target = validated_target if validated_target is not None else (data_dir / "exports" / f"flash_{session_id[:12]}.wav")
     completed = await asyncio.to_thread(flash.wait_and_download, session_id, target, fmt="wav")
     payload: dict[str, Any] = {
         "session": started["session"],

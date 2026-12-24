@@ -294,18 +294,28 @@ def mirror_export_to_handoff(project, output: Path, fmt: str) -> dict | None:
 
 def notify_web(project) -> None:
     try:
+        import socket
+        import urllib.parse
         import urllib.request
 
+        base_url = loopback_server_base_url()
+        parsed = urllib.parse.urlparse(base_url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        with socket.create_connection((host, port), timeout=0.25):
+            pass
         body = json.dumps(project.model_dump(mode="json")).encode("utf-8")
         request = urllib.request.Request(
-            loopback_server_base_url() + "/api/internal/project-updated",
+            base_url + "/api/internal/project-updated",
             data=body,
             headers=loopback_request_headers(),
             method="POST",
         )
-        urllib.request.urlopen(request, timeout=0.25).read()
-    except Exception:
-        pass
+        urllib.request.urlopen(request, timeout=2.0).read()
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).debug("notify_web skipped or failed: %s", exc)
 
 
 def notify_project_deleted(project_id: str) -> None:
@@ -611,9 +621,20 @@ def cmd_delete_sample(args) -> None:
 
 
 def cmd_save_template(args) -> None:
+    from bdf_studio.core.voice_library import PREMADE_VOICE_ROOT
+
     store, _ = services()
     project = store.get(args.project)
-    result = template_library().save_template(project, args.name, args.description or "", args.tags.split(",") if args.tags else [], voice_profiles=voice_library().list())
+    tlib = template_library()
+    allowed_roots = [DATA, PREMADE_VOICE_ROOT, store.root.parent, tlib.root.parent]
+    result = tlib.save_template(
+        project,
+        args.name,
+        args.description or "",
+        args.tags.split(",") if args.tags else [],
+        voice_profiles=voice_library().list(),
+        allowed_media_roots=allowed_roots,
+    )
     notify_template_library("created", result)
     emit(result)
 
@@ -866,7 +887,13 @@ def cmd_plugins(args) -> None:
             raise ValueError("plugins add-effect requires PROJECT and PLUGIN_PATH")
         project_id, plugin_path = args.arguments
         project = store.get(project_id)
-        _validate_plugin_owner(project, args.owner, args.owner_id)
+        owner_check = _validate_plugin_owner(project, args.owner, args.owner_id)
+        if args.owner == "track" and owner_check is not None:
+            target_track = project.track(owner_check)
+            if target_track.frozen is not None:
+                from bdf_studio.core.freeze import FrozenTrackLockError
+
+                raise FrozenTrackLockError(f"track '{target_track.name}' is frozen; unfreeze it before adding plugins")
         descriptor = inspect_plugin_isolated(plugin_path, plugin_name=args.plugin_name or None)
         with project_mutation_lock(store, project_id):
             project = store.get(project_id)
@@ -1264,6 +1291,7 @@ def cmd_transpose(args) -> None:
     lookup = dict(mapping)
     for note in track.notes:
         note.pitch = lookup[note.id]
+    editing.transpose_track_pitch_automation(track, args.semitones)
     save_and_notify(store, project)
     emit({"updated": len(mapping), "intervals": "preserved"})
 
@@ -1315,7 +1343,13 @@ def cmd_instrument_unison(args) -> None:
 
 
 def cmd_render_vocal(args) -> None:
+    from bdf_studio.core.freeze import FrozenTrackLockError
+
     store, service = services()
+    project = store.get(args.project)
+    track = project.track(args.track)
+    if track.frozen is not None:
+        raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before rendering")
     job = service.create_job(args.project, RenderMode.SVS_SCORE, args.track)
     result = asyncio.run(service.run_vocal_render(job.id))
     notify_web(store.get(args.project))
@@ -1535,7 +1569,8 @@ def cmd_video_compose(args) -> None:
     store, service = services()
     project = store.get(args.project)
     session_id = args.session_id or ""
-    existing_session = next((item for item in project.metadata.get("video_composer_sessions", []) if item.get("id") == session_id), None) if session_id else None
+    sessions = video_composer_sessions(project)
+    existing_session = next((item for item in sessions if item.get("id") == session_id), None) if session_id else None
     if session_id and existing_session is None:
         raise KeyError("video composer session not found")
     prior_prompts = [message.get("text", "") for message in (existing_session or {}).get("messages", []) if message.get("role") == "user"]

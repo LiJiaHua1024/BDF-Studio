@@ -260,21 +260,24 @@ def test_logging_bootstrap_diagnostics_update_and_eventbus_hardening(tmp_path: P
     assert "SUPERSECRET123" not in joined
     assert "HDRSECRET456" not in joined
 
-    # EventBus overflow delivers resync_required marker and increments eviction counter
+    # EventBus overflow marks resync_event, increments eviction counter, and wakes evicted subscriber
     async def check_overflow():
         eb = EventBus()
         q = eb.subscribe()
         for i in range(300):
             eb.publish("render_job", {"i": i})
         assert eb.overflow_evictions >= 1
-        seen_types = []
+        assert getattr(q, "overflowed", False) is True
+        assert getattr(q, "resync_event", {}).get("type") == "resync_required"
+        drained = 0
         while True:
             try:
                 ev = await asyncio.wait_for(q.get(), timeout=0.5)
-                seen_types.append(ev["type"])
+                assert ev["type"] == "render_job"
+                drained += 1
             except asyncio.CancelledError:
                 break
-        assert "resync_required" in seen_types
+        assert drained == 256
 
     asyncio.run(check_overflow())
 

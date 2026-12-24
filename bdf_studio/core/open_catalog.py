@@ -275,32 +275,61 @@ def _default_stream_download(
     url: str,
     dest_path: Path,
     progress_cb: Callable[[int, int | None], None] | None = None,
+    *,
+    max_retries: int = 3,
 ) -> None:
+    import shutil as _shutil
+    import time as _time
+
     url = validate_https_download_url(url)
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "BDFStudio-CatalogInstaller/1.0 (+https://github.com/LiJiaHua1024/BDF-Studio)",
-        },
-    )
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
-    with opener.open(req, timeout=_DOWNLOAD_TIMEOUT_S) as resp:
-        validate_https_download_url(resp.geturl())
-        raw_total = resp.headers.get("Content-Length")
-        total = int(raw_total) if raw_total and raw_total.isdigit() else None
-        downloaded = 0
-        with dest_path.open("wb") as out:
-            while True:
-                chunk = resp.read(_CHUNK_BYTES)
-                if not chunk:
-                    break
-                downloaded += len(chunk)
-                if downloaded > _MAX_PACKAGE_BYTES:
-                    raise ValueError("Downloaded archive exceeds 2 GiB safety limit")
-                out.write(chunk)
-                if progress_cb is not None:
-                    progress_cb(downloaded, total)
+    attempts = max(1, int(max_retries))
+    last_exc: Exception | None = None
+
+    for attempt in range(attempts):
+        existing_bytes = dest_path.stat().st_size if dest_path.exists() else 0
+        headers = {
+            "User-Agent": "BDFStudio-CatalogInstaller/1.0 (+https://github.com/LiJiaHua1024/BDF-Studio)",
+        }
+        if existing_bytes > 0:
+            headers["Range"] = f"bytes={existing_bytes}-"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with opener.open(req, timeout=_DOWNLOAD_TIMEOUT_S) as resp:
+                validate_https_download_url(resp.geturl())
+                status = getattr(resp, "status", None) or resp.getcode()
+                resuming = existing_bytes > 0 and status == 206
+                raw_total = resp.headers.get("Content-Length")
+                chunk_len = int(raw_total) if raw_total and raw_total.isdigit() else None
+                total = (existing_bytes + chunk_len) if (resuming and chunk_len is not None) else chunk_len
+                if chunk_len is not None:
+                    free_bytes = _shutil.disk_usage(dest_path.parent).free
+                    if free_bytes < chunk_len + 16 * 1024 * 1024:
+                        raise OSError(
+                            f"Insufficient disk space for download ({free_bytes} bytes free, need at least {chunk_len} bytes)"
+                        )
+                downloaded = existing_bytes if resuming else 0
+                mode = "ab" if resuming else "wb"
+                with dest_path.open(mode) as out:
+                    while True:
+                        chunk = resp.read(_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        downloaded += len(chunk)
+                        if downloaded > _MAX_PACKAGE_BYTES:
+                            raise ValueError("Downloaded archive exceeds 2 GiB safety limit")
+                        out.write(chunk)
+                        if progress_cb is not None:
+                            progress_cb(downloaded, total)
+                return
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            last_exc = exc
+            if attempt + 1 >= attempts:
+                raise
+            _time.sleep(min(4.0, 0.5 * (2 ** attempt)))
+    if last_exc is not None:
+        raise last_exc
 
 
 def _sha256_file(path: Path) -> str:

@@ -197,8 +197,10 @@ def load_state(root: Path) -> dict[str, Any]:
             return {"likes": [], "recent": []}
         try:
             raw = json.loads(read_text_shared(path, encoding="utf-8"))
-        except Exception:
-            return {"likes": [], "recent": []}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"fx library state is unreadable or corrupt: {path.name}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError(f"fx library state is corrupt: expected an object in {path.name}")
         likes = [validate_effect_key(item) for item in raw.get("likes", []) if item in EFFECT_TYPES]
         recent = []
         for item in raw.get("recent", []):

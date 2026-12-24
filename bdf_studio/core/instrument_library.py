@@ -121,9 +121,12 @@ class InstrumentLibrary:
             if not self.presets_path.exists():
                 return []
             try:
-                return [InstrumentUnisonPreset.model_validate(item) for item in json.loads(read_text_shared(self.presets_path, encoding="utf-8"))]
-            except Exception:
-                return []
+                raw = json.loads(read_text_shared(self.presets_path, encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError(f"instrument unison presets file is unreadable or corrupt: {self.presets_path.name}") from exc
+            if not isinstance(raw, list):
+                raise ValueError(f"instrument unison presets file is corrupt: expected a list in {self.presets_path.name}")
+            return [InstrumentUnisonPreset.model_validate(item) for item in raw]
 
     def _save(self, presets: list[InstrumentUnisonPreset]) -> None:
         with _lock_for_root(self._lock_root):

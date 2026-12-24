@@ -2980,7 +2980,13 @@ async def events():
         try:
             yield "event: hello\ndata: {\"ok\": true}\n\n"
             while True:
-                event = await queue.get()
+                try:
+                    event = await queue.get()
+                except asyncio.CancelledError:
+                    resync = getattr(queue, "resync_event", None)
+                    if resync is not None:
+                        yield f"event: resync_required\ndata: {json.dumps(resync, ensure_ascii=False, allow_nan=False)}\n\n"
+                    raise
                 yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False, allow_nan=False)}\n\n"
         finally:
             event_bus.unsubscribe(queue)

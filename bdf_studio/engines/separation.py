@@ -16,6 +16,16 @@ from bdf_studio.engines.processes import CancellationToken, run_cancellable
 from bdf_studio.engines.vram import VRAMManager, vram_manager
 
 DEFAULT_DEMUCS_TIMEOUT_S = 3600.0
+ALLOWED_DEMUCS_MODELS = frozenset({
+    "htdemucs",
+    "htdemucs_ft",
+    "htdemucs_6s",
+    "hdemucs_mmi",
+    "mdx",
+    "mdx_extra",
+    "mdx_q",
+    "mdx_extra_q",
+})
 
 
 class DemucsStemSeparator:
@@ -27,7 +37,12 @@ class DemucsStemSeparator:
     """
 
     def __init__(self, model: str = "htdemucs", vram: VRAMManager | None = None, *, timeout_s: float | None = None):
-        self.model = model
+        model_name = str(model or "").strip()
+        if model_name not in ALLOWED_DEMUCS_MODELS:
+            raise ValueError(
+                f"unsupported Demucs model {model!r}; allowed models: {', '.join(sorted(ALLOWED_DEMUCS_MODELS))}"
+            )
+        self.model = model_name
         self.vram = vram or vram_manager
         if timeout_s is None:
             raw_timeout = env_get("BDF_STUDIO_DEMUCS_TIMEOUT_S")

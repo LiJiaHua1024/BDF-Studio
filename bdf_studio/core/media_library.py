@@ -61,9 +61,11 @@ def load_media_metadata(root: Path) -> dict[str, Any]:
         return {}
     try:
         raw = json.loads(read_text_shared(path, encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
-    except Exception:
-        return {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"media metadata file is unreadable or corrupt: {path.name}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"media metadata file is corrupt: expected an object in {path.name}")
+    return raw
 
 
 def save_media_metadata(root: Path, metadata: dict[str, Any]) -> None:
@@ -89,9 +91,11 @@ def load_smart_collections(root: Path) -> list[dict[str, Any]]:
         return []
     try:
         raw = json.loads(read_text_shared(path, encoding="utf-8"))
-        return list(raw) if isinstance(raw, list) else []
-    except Exception:
-        return []
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"media smart collections file is unreadable or corrupt: {path.name}") from exc
+    if not isinstance(raw, list):
+        raise ValueError(f"media smart collections file is corrupt: expected a list in {path.name}")
+    return list(raw)
 
 
 def save_smart_collections(root: Path, collections: list[dict[str, Any]]) -> None:

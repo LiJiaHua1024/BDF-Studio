@@ -451,6 +451,9 @@ class VoiceLibrary:
         return self.is_premade_voice(voice) and resolved in premade_voice_paths()
 
     def create(self, filename: str, stream: BinaryIO) -> VoiceProfile:
+        from bdf_studio.core.platform_utils import atomic_replace
+
+        max_upload_bytes = 100 * 1024 * 1024
         original = sanitize_filename_component(filename or "reference.wav", fallback="reference.wav", preserve_spaces=True)
         suffix = Path(original).suffix.lower() or ".wav"
         if suffix not in AUDIO_SUFFIXES:
@@ -458,15 +461,20 @@ class VoiceLibrary:
         voice_id = new_id("voice")
         safe_stem = sanitize_filename_component(Path(original).stem, fallback="reference")
         destination = self.root / f"{voice_id}_{safe_stem}{suffix}"
+        temporary = self.root / f".{voice_id}_{safe_stem}.tmp{suffix}"
         try:
-            with destination.open("wb") as handle:
+            written = 0
+            with temporary.open("wb") as handle:
                 while True:
                     chunk = stream.read(1024 * 256)
                     if not chunk:
                         break
+                    written += len(chunk)
+                    if written > max_upload_bytes:
+                        raise ValueError("reference voice upload exceeds 100 MiB size limit")
                     handle.write(chunk)
             try:
-                info = sf.info(str(destination))
+                info = sf.info(str(temporary))
                 duration = info.frames / float(info.samplerate)
                 sample_rate = int(info.samplerate)
                 channels = int(info.channels)
@@ -474,7 +482,8 @@ class VoiceLibrary:
                 raise ValueError("reference voice is not readable audio") from exc
             if duration <= 0.05:
                 raise ValueError("reference voice is too short")
-            quality = analyze_voice_quality(destination, duration, sample_rate)
+            quality = analyze_voice_quality(temporary, duration, sample_rate)
+            atomic_replace(temporary, destination)
             voice = VoiceProfile(
                 id=voice_id,
                 name=Path(original).stem or "Reference voice",
@@ -492,6 +501,7 @@ class VoiceLibrary:
                 self._save(voices)
             return voice
         except BaseException:
+            temporary.unlink(missing_ok=True)
             destination.unlink(missing_ok=True)
             raise
 
@@ -605,10 +615,11 @@ class VoiceLibrary:
             if self.library_state_path.exists():
                 try:
                     raw = json.loads(read_text_shared(self.library_state_path, encoding="utf-8"))
-                    if isinstance(raw, dict):
-                        state = raw
-                except Exception:
-                    state = {"likes": [], "recent": []}
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise ValueError(f"voice library state is unreadable or corrupt: {self.library_state_path.name}") from exc
+                if not isinstance(raw, dict):
+                    raise ValueError(f"voice library state is corrupt: expected an object in {self.library_state_path.name}")
+                state = raw
             likes = []
             for item in state.get("likes", []) if isinstance(state.get("likes", []), list) else []:
                 voice_id = str(item)

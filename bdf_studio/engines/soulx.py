@@ -46,6 +46,7 @@ from bdf_studio.core.timing import validate_absolute_beat_anchor
 from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
+from bdf_studio.core.desktop_logging import redact_log_text
 from .soulx_worker import (
     WORKER_BACKEND_ENV,
     SoulXWorkerManager,
@@ -59,21 +60,56 @@ logger = logging.getLogger(__name__)
 _DEFAULT_RUN_CANCELLABLE = run_cancellable
 
 
-def _run_checked(cmd, cancellation, cwd, env, label: str) -> None:
-    result = run_cancellable(
-        cmd,
-        cancellation,
-        cwd=cwd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+DEFAULT_SOULX_CLI_TIMEOUT_S = 900.0
+
+
+def _summarize_subprocess_failure(output: str, label: str, returncode: int) -> str:
+    """Return a concise sanitized error summary without leaking raw Python tracebacks or paths."""
+    lines = [line.strip() for line in str(output or "").splitlines() if line.strip()]
+    summary = ""
+    for line in reversed(lines):
+        if line.startswith(("File ", "Traceback (most recent call last)", "^", "~")):
+            continue
+        summary = line
+        break
+    if not summary:
+        return f"{label} failed with exit code {returncode}"
+    sanitized = redact_log_text(summary)
+    if len(sanitized) > 360:
+        sanitized = sanitized[:357] + "..."
+    return f"{label} failed (exit code {returncode}): {sanitized}"
+
+
+def _soulx_subprocess_env(repo: Path) -> dict[str, str]:
+    env = utf8_subprocess_env()
+    repo_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
+    compat_site = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[1] / "_hf_compat_site"))
+    existing_pp = env.get("PYTHONPATH", "")
+    parts = [str(repo), compat_site, repo_root]
+    if existing_pp:
+        parts.append(existing_pp)
+    env["PYTHONPATH"] = os.pathsep.join(parts)
+    return env
+
+
+def _run_checked(cmd, cancellation, cwd, env, label: str, *, timeout: float = DEFAULT_SOULX_CLI_TIMEOUT_S) -> None:
+    try:
+        result = run_cancellable(
+            cmd,
+            cancellation,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise EngineUnavailable(f"{label} timed out after {int(timeout)}s") from exc
     if result.returncode != 0:
-        output = (result.stdout or "")[-6000:]
-        raise EngineUnavailable(f"{label} failed with exit code {result.returncode}:\n{output}")
+        raise EngineUnavailable(_summarize_subprocess_failure(result.stdout or "", label, result.returncode))
 
 HOP_MS = 20.0
 # Score metadata gets a small leading pre-roll so pre-vowel consonants can
@@ -198,11 +234,18 @@ def soulx_repo_path() -> Path:
     return _clean_path(env_get("BDF_STUDIO_SOULX_REPO", external_dir() / "SoulX-Singer"))
 
 
+def _phoneset_path(repo: Path) -> Path:
+    external_path = repo / "soulxsinger/utils/phoneme/phone_set.json"
+    if external_path.exists():
+        return external_path
+    bundled = Path(__file__).resolve().parent.parent / "resources" / "soulx_phone_set.json"
+    if bundled.exists():
+        return bundled
+    raise EngineUnavailable(f"SoulX-Singer phone set missing: {external_path}; run scripts/bootstrap_models.py")
+
+
 def _load_phoneset(repo: Path) -> set[str]:
-    path = repo / "soulxsinger/utils/phoneme/phone_set.json"
-    if not path.exists():
-        raise EngineUnavailable(f"SoulX-Singer phone set missing: {path}; run scripts/bootstrap_models.py")
-    return set(json.loads(path.read_text(encoding="utf-8")))
+    return set(json.loads(_phoneset_path(repo).read_text(encoding="utf-8")))
 
 
 _NASAL_MANDARIN_FALLBACKS = {
@@ -1048,9 +1091,7 @@ class SoulXSingerEngine:
             "--midi_transcribe",
             "True",
         ]
-        env = utf8_subprocess_env()
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
+        env = _soulx_subprocess_env(self.repo)
         if progress:
             progress(0.12, "preprocessing reference voice")
         _run_checked(cmd, cancellation, self.repo, env, "SoulX reference preprocessing")
@@ -1071,7 +1112,7 @@ class SoulXSingerEngine:
         reference = _clean_path(raw_ref) if raw_ref is not None else None
         if reference is None or not reference.exists():
             raise EngineUnavailable("zero-shot SVS requires a reference voice audio file")
-        phoneset_path = self.repo / "soulxsinger/utils/phoneme/phone_set.json"
+        phoneset_path = _phoneset_path(self.repo)
         phoneset = set(json.loads(phoneset_path.read_text(encoding="utf-8")))
         seed_pair = continuation_seed_pair(continuation_seed, track.language, phoneset) if continuation_seed else None
         metadata = build_soulx_target_metadata(project, track, phoneset_path, continuation_seed=seed_pair)
@@ -1092,9 +1133,7 @@ class SoulXSingerEngine:
                 if progress:
                     progress(0.28, "preparing SoulX-Singer inference")
                 save_dir = tmpdir / "generated"
-                env = utf8_subprocess_env()
-                existing_pp = env.get("PYTHONPATH", "")
-                env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
+                env = _soulx_subprocess_env(self.repo)
                 control_mode = resolve_soulx_control_mode(track)
                 precision_label, use_fp16 = resolve_soulx_precision(self.device)
                 # Keep upstream's FP32 default unless policy enables FP16 on CUDA: FP16
@@ -1170,11 +1209,12 @@ class SoulXSingerEngine:
                 self._worker.finish_activity()
         return output_path
 
-    def _extract_f0_with_preprocess(self, audio: Path, work_dir: Path, cancellation: CancellationToken | None = None, progress=None) -> Path:
+    def _extract_f0_with_preprocess(self, audio: Path, work_dir: Path, cancellation: CancellationToken | None = None, progress=None, *, language: str = "Mandarin") -> Path:
         audio = _clean_path(audio)
         work_dir = _clean_path(work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
-        cache_path = _cached_artifact(audio, "f0", "Mandarin", self.repo, self.device, ".npy")
+        canonical_language = _canonical_language(language)
+        cache_path = _cached_artifact(audio, "f0", canonical_language, self.repo, self.device, ".npy")
         if _cache_hit(cache_path, _valid_f0_cache):
             return cache_path
         staged_audio = work_dir / f"f0_input{audio.suffix or '.wav'}"
@@ -1188,7 +1228,7 @@ class SoulXSingerEngine:
             "--save_dir",
             str(work_dir),
             "--language",
-            "Mandarin",
+            canonical_language,
             "--device",
             self.device,
             "--vocal_sep",
@@ -1196,16 +1236,14 @@ class SoulXSingerEngine:
             "--midi_transcribe",
             "False",
         ]
-        env = utf8_subprocess_env()
-        existing_pp = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
+        env = _soulx_subprocess_env(self.repo)
         _run_checked(cmd, cancellation, self.repo, env, "SoulX F0 preprocessing")
         f0 = work_dir / "vocal_f0.npy"
         if not f0.exists():
             raise EngineUnavailable(f"F0 extraction did not produce {f0}")
         return _best_effort_atomic_copy(f0, cache_path)
 
-    def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, cancellation: CancellationToken | None = None, progress=None, pitch_shift: int = 0, auto_shift: bool = False) -> Path:
+    def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, cancellation: CancellationToken | None = None, progress=None, pitch_shift: int = 0, auto_shift: bool = False, *, language: str = "Mandarin") -> Path:
         self._require()
         model = self._model_path(svc=True)
         output_path = _clean_path(output_path)
@@ -1220,16 +1258,14 @@ class SoulXSingerEngine:
             with self._acquire_vram("soulx-singer-svc", 5.5, "svc", cancellation=cancellation):
                 if progress:
                     progress(0.12, "extracting reference-voice F0")
-                prompt_f0 = _clean_path(self._extract_f0_with_preprocess(effective_reference, tmpdir / "prompt", cancellation))
+                prompt_f0 = _clean_path(self._extract_f0_with_preprocess(effective_reference, tmpdir / "prompt", cancellation, language=language))
                 if progress:
                     progress(0.26, "extracting source-voice F0")
-                target_f0 = _clean_path(self._extract_f0_with_preprocess(source_audio, tmpdir / "target", cancellation))
+                target_f0 = _clean_path(self._extract_f0_with_preprocess(source_audio, tmpdir / "target", cancellation, language=language))
                 if progress:
                     progress(0.40, "preparing SoulX-Singer-SVC inference")
                 save_dir = tmpdir / "generated"
-                env = utf8_subprocess_env()
-                existing_pp = env.get("PYTHONPATH", "")
-                env["PYTHONPATH"] = str(self.repo) + (os.pathsep + existing_pp if existing_pp else "")
+                env = _soulx_subprocess_env(self.repo)
                 precision_label, use_fp16 = resolve_soulx_precision(self.device)
                 # Match SVS precision: exact source/reference F0 conditioning is part
                 # of the conversion contract and is not an optional quality tradeoff.

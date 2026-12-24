@@ -28,6 +28,7 @@ from bdf_studio.core.audio_file_imports import (
 
 from .models import new_id
 from .platform_utils import (
+    atomic_copy_file,
     atomic_write_text,
     exclusive_file_lock,
     read_text_shared,
@@ -43,6 +44,8 @@ class _PoolLockBox:
 
 
 MAX_POOL_AUDIO_BYTES = 100 * 1024 * 1024
+MAX_POOL_ENTRIES = 256
+MAX_POOL_TOTAL_BYTES = 1024 * 1024 * 1024
 _POOL_LOCKS: weakref.WeakValueDictionary[Path, _PoolLockBox] = weakref.WeakValueDictionary()
 _POOL_LOCKS_GUARD = threading.Lock()
 
@@ -78,10 +81,10 @@ def load_pool_index(root: Path) -> list[dict[str, Any]]:
         return []
     try:
         raw = json.loads(read_text_shared(path, encoding="utf-8"))
-    except Exception:
-        return []
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"sound pool index is unreadable or corrupt: {path.name}") from exc
     if not isinstance(raw, list):
-        return []
+        raise ValueError(f"sound pool index is corrupt: expected a list in {path.name}")
     return [entry for entry in raw if isinstance(entry, dict) and entry.get("id") and entry.get("file")]
 
 
@@ -105,25 +108,35 @@ def record_pool_entry(data_root: Path, project_id: str, output_path: Path, metad
     entry_id = new_id("soundpool")
     file_name = f"{entry_id}.wav"
     dest = root / file_name
+    source_size = source.stat().st_size
     try:
-        shutil.copyfile(source, dest)
-        entry = {
-            "id": entry_id,
-            "name": str(metadata.get("name") or "").strip() or str(metadata.get("prompt") or "Generated sound")[:80],
-            "prompt": str(metadata.get("prompt") or ""),
-            "duration_seconds": round(float(info.frames) / float(info.samplerate), 6),
-            "loop_ready": bool(metadata.get("loop_ready")),
-            "loop_crossfade_ms": float(metadata.get("loop_crossfade_ms") or 0.0),
-            "loop_beats": int(metadata.get("loop_beats") or 0),
-            "pitch": float(metadata.get("pitch") or 0.0),
-            "loudness": float(metadata.get("loudness") or 1.0),
-            "reference_used": bool(metadata.get("reference_used")),
-            "file": file_name,
-            "source_job_id": str(metadata.get("source_job_id") or ""),
-            "created_at": float(time.time()),
-        }
         with _pool_lock(root):
             entries = load_pool_index(root)
+            if len(entries) >= MAX_POOL_ENTRIES:
+                raise ValueError(f"sound pool capacity limit reached ({MAX_POOL_ENTRIES} entries); delete older entries first")
+            existing_bytes = sum(
+                (root / str(item.get("file") or "")).stat().st_size
+                for item in entries
+                if item.get("file") and (root / str(item.get("file"))).is_file()
+            )
+            if existing_bytes + source_size > MAX_POOL_TOTAL_BYTES:
+                raise ValueError("sound pool total storage capacity exceeded (1 GiB); delete older entries first")
+            atomic_copy_file(source, dest)
+            entry = {
+                "id": entry_id,
+                "name": str(metadata.get("name") or "").strip() or str(metadata.get("prompt") or "Generated sound")[:80],
+                "prompt": str(metadata.get("prompt") or ""),
+                "duration_seconds": round(float(info.frames) / float(info.samplerate), 6),
+                "loop_ready": bool(metadata.get("loop_ready")),
+                "loop_crossfade_ms": float(metadata.get("loop_crossfade_ms") or 0.0),
+                "loop_beats": int(metadata.get("loop_beats") or 0),
+                "pitch": float(metadata.get("pitch") or 0.0),
+                "loudness": float(metadata.get("loudness") or 1.0),
+                "reference_used": bool(metadata.get("reference_used")),
+                "file": file_name,
+                "source_job_id": str(metadata.get("source_job_id") or ""),
+                "created_at": float(time.time()),
+            }
             entries.append(entry)
             save_pool_index(root, entries)
         return entry

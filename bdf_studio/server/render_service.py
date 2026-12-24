@@ -697,6 +697,26 @@ def _safe_audio_duration_ticks(
     return max(1, int(project.seconds_to_ticks_from(start_ticks, seconds)))
 
 
+MAX_PERSISTED_TERMINAL_JOBS = 200
+
+
+def _prune_jobs_dict(jobs_map: dict[str, RenderJob], max_terminal: int = MAX_PERSISTED_TERMINAL_JOBS) -> tuple[dict[str, RenderJob], set[str]]:
+    """Keep all non-terminal jobs plus the newest ``max_terminal`` terminal jobs."""
+    active: list[RenderJob] = []
+    terminal: list[RenderJob] = []
+    for job in jobs_map.values():
+        if job.status in _TERMINAL_JOB_STATUSES:
+            terminal.append(job)
+        else:
+            active.append(job)
+    if len(terminal) <= max_terminal:
+        return dict(jobs_map), set()
+    terminal.sort(key=lambda item: (float(item.finished_at or item.created_at or 0.0), float(item.created_at or 0.0), item.id))
+    evicted = terminal[:-max_terminal]
+    kept = active + terminal[-max_terminal:]
+    return {item.id: item for item in kept}, {item.id for item in evicted}
+
+
 class RenderService:
     def __init__(self, store: ProjectStore, render_root: Path, flash_client: AceMusicFlashClient | None = None):
         self.store = store
@@ -706,7 +726,15 @@ class RenderService:
         self.instrument_engine = MidiDDSPEngine()
         self._state_lock = threading.RLock()
         self._dirty_job_ids: set[str] = set()
-        self.jobs: dict[str, RenderJob] = self._load_jobs()
+        self._cancel_tokens: dict[str, CancellationToken] = {}
+        loaded_jobs = self._load_jobs()
+        pruned_jobs, evicted_ids = _prune_jobs_dict(loaded_jobs)
+        self.jobs: dict[str, RenderJob] = pruned_jobs
+        if evicted_ids:
+            try:
+                self._persist_jobs(remove_ids=evicted_ids)
+            except Exception:
+                logger.warning("Failed persisting pruned job ledger on startup", exc_info=True)
         self.recovery_pending: set[str] = set()
         self._job_queue: asyncio.Queue[str | object] | None = None
         self._job_queue_loop: asyncio.AbstractEventLoop | None = None
@@ -715,7 +743,6 @@ class RenderService:
         self._shutdown_loop: asyncio.AbstractEventLoop | None = None
         self._enqueued_jobs: set[str] = set()
         self._diag_tasks: set[asyncio.Task] = set()
-        self._cancel_tokens: dict[str, CancellationToken] = {}
         self.flash_client = flash_client if flash_client is not None else AceMusicFlashClient()
         if hasattr(vram_manager, "register_external_vram_hint"):
             try:
@@ -1087,6 +1114,11 @@ class RenderService:
                             chosen = disk_job
                             _sync_job_fields(mem_job, disk_job)
                     merged[jid] = chosen
+                merged, evicted_terminal = _prune_jobs_dict(merged)
+                for jid in evicted_terminal:
+                    self.jobs.pop(jid, None)
+                    self._dirty_job_ids.discard(jid)
+                    self._cancel_tokens.pop(jid, None)
                 persisted_dirty_keys = {
                     jid: _job_monotonic_key(self.jobs[jid])
                     for jid in list(self._dirty_job_ids)
@@ -1101,6 +1133,66 @@ class RenderService:
                     if current is None or _job_monotonic_key(current) == snap_key:
                         self._dirty_job_ids.discard(jid)
 
+    def cleanup_stale_render_artifacts(self, *, max_age_seconds: float = 7 * 86400.0) -> dict[str, int]:
+        """Remove unreferenced stale render cache files/directories safely without touching active outputs."""
+        now = time.time()
+        referenced: set[Path] = set()
+        with self._state_lock:
+            for job in self.jobs.values():
+                for candidate in (job.output_path, job.source_audio, job.diagnostic_path, job.acoustic_metrics_path, job.predicted_f0_path):
+                    if candidate:
+                        try:
+                            referenced.add(Path(candidate).resolve(strict=False))
+                        except OSError:
+                            pass
+        for summary in self.store.list():
+            if summary.get("corrupt"):
+                continue
+            try:
+                proj = self.store.get(summary["id"])
+            except Exception:
+                continue
+            for track in proj.tracks:
+                if track.render_path:
+                    referenced.add(Path(track.render_path).resolve(strict=False))
+                if track.frozen and track.frozen.audio_path:
+                    referenced.add(Path(track.frozen.audio_path).resolve(strict=False))
+                for clip in track.clips:
+                    if clip.path:
+                        referenced.add(Path(clip.path).resolve(strict=False))
+                for vclip in track.vocal_clips or []:
+                    if vclip.render_path:
+                        referenced.add(Path(vclip.render_path).resolve(strict=False))
+
+        removed_files = 0
+        removed_dirs = 0
+        cache_subdirs = ("vocal_clip_cache", "vocal_independent_mixes", "add_layer_inputs", "music_enhance_inputs")
+        for proj_dir in list(self.render_root.iterdir()):
+            if not proj_dir.is_dir() or proj_dir.is_symlink():
+                continue
+            for sub in cache_subdirs:
+                cache_dir = proj_dir / sub
+                if not cache_dir.is_dir() or cache_dir.is_symlink():
+                    continue
+                for item in list(cache_dir.iterdir()):
+                    if item.is_symlink():
+                        continue
+                    try:
+                        resolved = item.resolve(strict=False)
+                        if resolved in referenced:
+                            continue
+                        if max_age_seconds > 0.0 and (now - item.stat().st_mtime) < max_age_seconds:
+                            continue
+                        if item.is_file():
+                            item.unlink(missing_ok=True)
+                            removed_files += 1
+                        elif item.is_dir():
+                            shutil.rmtree(item, ignore_errors=True)
+                            removed_dirs += 1
+                    except OSError:
+                        continue
+        return {"removed_files": removed_files, "removed_dirs": removed_dirs}
+
     def _publish_job(self, job: RenderJob) -> None:
         with self._state_lock:
             live = self.jobs.get(job.id)
@@ -1109,6 +1201,8 @@ class RenderService:
             elif live is not job and _job_monotonic_key(job) >= _job_monotonic_key(live):
                 _sync_job_fields(live, job)
             self._dirty_job_ids.add(job.id)
+            if job.status in _TERMINAL_JOB_STATUSES:
+                self._cancel_tokens.pop(job.id, None)
         self._persist_jobs()
         event_bus.publish("render_job", job.model_dump(mode="json"))
         if job.status == RenderJobStatus.COMPLETED and job.output_path:
@@ -1695,6 +1789,13 @@ class RenderService:
         music_backend: str = "auto",
         auto_extract_vocal_midi: bool = False,
     ) -> RenderJob:
+        if mode in {RenderMode.SVS_SCORE, RenderMode.INSTRUMENT_RENDER} and track_id:
+            from bdf_studio.core.freeze import FrozenTrackLockError
+
+            check_project = self.store.get(project_id)
+            check_track = check_project.track(track_id)
+            if check_track.frozen is not None:
+                raise FrozenTrackLockError(f"track '{check_track.name}' is frozen; unfreeze it before rendering")
         if mode == RenderMode.SVS_MELODY:
             raise ValueError("svs_melody render mode is not supported; use svs_score or svc")
         if music_backend not in {"auto", "acestep", "flash"}:
@@ -1902,6 +2003,8 @@ class RenderService:
                 source_end_s = offset_s + (selection_end_s - clip_start_s)
                 arrangement_start_ticks = project.seconds_to_ticks(selection_start_s)
         elif mode == RenderMode.SVC:
+            if not reference_voice or not str(reference_voice).strip():
+                raise ValueError("SVC requires a reference_voice audio file")
             project = self.store.get(project_id)
             source_audio, arrangement_start_ticks, source_start_s, source_end_s, clip_id = resolve_svc_source(
                 project,
@@ -3587,7 +3690,6 @@ class RenderService:
             self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
             if adopted and use_async_diag:
                 self._publish_job(job)
-                event_bus.publish("project_updated", {"project_id": job.project_id})
                 self._spawn_background_diagnostic(
                     self._finalize_vocal_diagnostics(
                         job,
@@ -3602,6 +3704,8 @@ class RenderService:
                     )
                 )
                 return job
+            self._publish_job(job)
+            return job
         except asyncio.CancelledError:
             self._cancel_job_on_task_cancel(job)
             raise
@@ -3737,6 +3841,8 @@ class RenderService:
                     job.message = f"completed with MIDI-DDSP URMP {track.instrument_name} ({sample_rate}Hz model audio)"
                 job.finished_at = time.time()
                 self._dirty_job_ids.add(job.id)
+            self._publish_job(job)
+            return job
         except asyncio.CancelledError:
             self._cancel_job_on_task_cancel(job)
             raise
@@ -3904,9 +4010,18 @@ class RenderService:
                     event_bus.publish("project_updated", {"project_id": job.project_id})
                     return job
             synth_t0 = time.perf_counter()
+            repaint_source_snapshot: tuple[str, int, int | None] | None = None
             if job.mode == RenderMode.REPAINT:
                 if not source_audio:
                     raise ValueError("repaint requires source_audio")
+                if job.clip_id:
+                    _, initial_repaint_clip = find_clip(project, job.clip_id)
+                    if initial_repaint_clip is not None:
+                        repaint_source_snapshot = (
+                            str(initial_repaint_clip.path),
+                            int(initial_repaint_clip.offset_ticks or 0),
+                            initial_repaint_clip.duration_ticks,
+                        )
                 engine_start_s = job.source_start_s if job.source_start_s is not None else start_s
                 engine_end_s = job.source_end_s if job.source_end_s is not None else end_s
                 await asyncio.to_thread(self.music_engine.repaint, Path(source_audio), wav, engine_start_s, engine_end_s, caption, job.lyrics, float(job.repaint_strength if job.repaint_strength is not None else 0.5), cancellation=self.cancellation_token(job_id), progress=self._progress_callback(job_id))
@@ -4266,6 +4381,14 @@ class RenderService:
                     repaint_parent, repaint_target = find_clip(completion_project, job.clip_id) if job.clip_id else (None, None)
                     if repaint_target is None or repaint_parent is None:
                         raise RuntimeError("repaint target clip was deleted before render completion; output was not adopted")
+                    if repaint_source_snapshot is not None:
+                        current_snapshot = (
+                            str(repaint_target.path),
+                            int(repaint_target.offset_ticks or 0),
+                            repaint_target.duration_ticks,
+                        )
+                        if current_snapshot != repaint_source_snapshot:
+                            raise RuntimeError("repaint target clip was modified during rendering; output was not adopted")
                     repaint_target.path = str(wav)
                     repaint_target.label = "Repaint"
                     repaint_target.updated_by_job_id = job.id
@@ -4341,7 +4464,6 @@ class RenderService:
                     self._dirty_job_ids.add(job.id)
                 self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
                 self._publish_job(job)
-                event_bus.publish("project_updated", {"project_id": job.project_id})
                 self._spawn_background_diagnostic(self._run_simple_diagnostic_bg(job, diagnostic, diag_fn))
                 return job
             diag_t0 = time.perf_counter()
@@ -4357,6 +4479,8 @@ class RenderService:
                 job.finished_at = time.time()
                 self._dirty_job_ids.add(job.id)
             self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+            self._publish_job(job)
+            return job
         except asyncio.CancelledError:
             self._cancel_job_on_task_cancel(job)
             raise
@@ -4482,8 +4606,30 @@ class RenderService:
             def _merge_separation(completion_project: Project) -> str | None:
                 arrangement_start_ticks = job_completion_arrangement_start(completion_project, job)
                 integrated = job_created_clips(completion_project, job.id)
-                existing_vocal = next(((track, clip) for track, clip in integrated if clip.label == "Separated vocal"), None)
-                existing_accompaniment = next(((track, clip) for track, clip in integrated if clip.label == "Separated instrumental"), None)
+                existing_meta = next(
+                    (item for item in completion_project.metadata.get("stem_separations", []) if item.get("job_id") == job.id),
+                    None,
+                )
+                existing_vocal_id = existing_meta.get("vocal_track_id") if isinstance(existing_meta, dict) else None
+                existing_acc_id = existing_meta.get("accompaniment_track_id") if isinstance(existing_meta, dict) else None
+                existing_vocal = next(
+                    (
+                        (track, clip)
+                        for track, clip in integrated
+                        if (existing_vocal_id and track.id == existing_vocal_id)
+                        or Path(str(clip.path)).name == vocals.name
+                    ),
+                    None,
+                )
+                existing_accompaniment = next(
+                    (
+                        (track, clip)
+                        for track, clip in integrated
+                        if (existing_acc_id and track.id == existing_acc_id)
+                        or Path(str(clip.path)).name == accompaniment.name
+                    ),
+                    None,
+                )
                 if existing_vocal is not None:
                     vocal_track = existing_vocal[0]
                 else:
@@ -4565,7 +4711,6 @@ class RenderService:
                     self._dirty_job_ids.add(job.id)
                 self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
                 self._publish_job(job)
-                event_bus.publish("project_updated", {"project_id": job.project_id})
                 self._spawn_background_diagnostic(self._run_simple_diagnostic_bg(job, diagnostic, diag_fn))
                 return job
             diag_t0 = time.perf_counter()
@@ -4581,6 +4726,8 @@ class RenderService:
                 job.finished_at = time.time()
                 self._dirty_job_ids.add(job.id)
             self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+            self._publish_job(job)
+            return job
         except asyncio.CancelledError:
             self._cancel_job_on_task_cancel(job)
             raise
@@ -4655,7 +4802,7 @@ class RenderService:
                 ]
             except Exception as exc:
                 # Missing optional ASR must never invent lyrics or invalidate an otherwise real conversion.
-                lyric_error = str(exc)
+                lyric_error = _redact_string_paths(str(exc))
 
             analysis_project = await asyncio.to_thread(self.store.get, project.id)
             pre_start_ticks = job_completion_arrangement_start(analysis_project, job)
@@ -4702,7 +4849,7 @@ class RenderService:
                 # The converted audio remains truthful and usable; editable-score extraction
                 # is reported explicitly rather than replaced with fabricated notes/lyrics.
                 editable_notes_rel = []
-                editable_error = str(exc)
+                editable_error = _redact_string_paths(str(exc))
 
             pre_duration_ticks = _safe_audio_duration_ticks(analysis_project, pre_start_ticks, wav, audio, sr)
             pre_conversion_clip = AudioClip(
@@ -4713,7 +4860,7 @@ class RenderService:
                 transcribed_lyrics=transcribed_lyrics,
                 created_by_job_id=job.id,
             )
-            if not any(pair[1].label.startswith("SVC: ") for pair in job_created_clips(analysis_project, job.id)):
+            if not any(pair[1].created_by_job_id == job.id for pair in job_created_clips(analysis_project, job.id)):
                 await asyncio.to_thread(auto_analyze_clip_on_placement, analysis_project, pre_conversion_clip)
 
             self.raise_if_cancelled(job_id)
@@ -4746,7 +4893,20 @@ class RenderService:
                     )
                     editable_track.notes = merged_notes
                 duration_ticks = _safe_audio_duration_ticks(completion_project, arrangement_start_ticks, wav, audio, sr)
-                existing_conversion = next((pair for pair in job_created_clips(completion_project, job.id) if pair[1].label.startswith("SVC: ")), None)
+                existing_svc_meta = next(
+                    (item for item in completion_project.metadata.get("svc_conversions", []) if item.get("job_id") == job.id),
+                    None,
+                )
+                existing_svc_track_id = existing_svc_meta.get("track_id") if isinstance(existing_svc_meta, dict) else None
+                existing_conversion = next(
+                    (
+                        pair
+                        for pair in job_created_clips(completion_project, job.id)
+                        if (existing_svc_track_id and pair[0].id == existing_svc_track_id)
+                        or Path(str(pair[1].path)).name == wav.name
+                    ),
+                    None,
+                )
                 if existing_conversion is not None:
                     conversion_track = existing_conversion[0]
                 else:
@@ -4808,7 +4968,6 @@ class RenderService:
                     self._dirty_job_ids.add(job.id)
                 self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
                 self._publish_job(job)
-                event_bus.publish("project_updated", {"project_id": job.project_id})
                 self._spawn_background_diagnostic(self._run_simple_diagnostic_bg(job, diagnostic, diag_fn))
                 return job
             diag_t0 = time.perf_counter()
@@ -4824,6 +4983,8 @@ class RenderService:
                 job.finished_at = time.time()
                 self._dirty_job_ids.add(job.id)
             self._record_stage_timing(job, "total_audio_ready_ms", (time.perf_counter() - job_t0) * 1000.0)
+            self._publish_job(job)
+            return job
         except asyncio.CancelledError:
             self._cancel_job_on_task_cancel(job)
             raise

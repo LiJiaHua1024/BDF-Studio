@@ -17,7 +17,7 @@ class _SubscriberQueue(asyncio.Queue):
         self._loop = loop
         self.closed = False
         self.overflowed = False
-        self._pending_resync_event: dict[str, Any] | None = None
+        self.resync_event: dict[str, Any] | None = None
         self._closed_event = asyncio.Event()
 
     def close(self) -> None:
@@ -37,10 +37,6 @@ class _SubscriberQueue(asyncio.Queue):
     async def get(self) -> Any:
         if not self.empty():
             return self.get_nowait()
-        if self._pending_resync_event is not None:
-            event = self._pending_resync_event
-            self._pending_resync_event = None
-            return event
         if self.closed:
             raise asyncio.CancelledError("event subscriber closed")
         get_task = asyncio.create_task(super().get())
@@ -58,10 +54,6 @@ class _SubscriberQueue(asyncio.Queue):
                 return get_task.result()
             if not self.empty():
                 return self.get_nowait()
-            if self._pending_resync_event is not None:
-                event = self._pending_resync_event
-                self._pending_resync_event = None
-                return event
             raise asyncio.CancelledError("event subscriber closed")
         except BaseException:
             for task in (get_task, closed_task):
@@ -113,7 +105,7 @@ class EventBus:
                 except asyncio.QueueFull:
                     if isinstance(target, _SubscriberQueue):
                         target.overflowed = True
-                        target._pending_resync_event = {
+                        target.resync_event = {
                             "type": "resync_required",
                             "time": time.time(),
                             "payload": {"reason": "queue_overflow", "dropped_event": event_type},

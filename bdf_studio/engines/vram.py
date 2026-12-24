@@ -166,9 +166,25 @@ class VRAMManager:
     """
 
     def __init__(self, budget_gb: float = 12.0):
-        parsed_budget = float(env_get("BDF_STUDIO_VRAM_BUDGET_GB", budget_gb))
-        if not math.isfinite(parsed_budget) or parsed_budget <= 0.0:
+        default_budget = float(budget_gb)
+        if not math.isfinite(default_budget) or default_budget <= 0.0:
             raise ValueError("budget_gb must be a finite positive number")
+        raw_env = env_get("BDF_STUDIO_VRAM_BUDGET_GB")
+        if raw_env is not None:
+            stripped = str(raw_env).strip()
+            try:
+                parsed_budget = float(stripped)
+            except ValueError:
+                parsed_budget = float("nan")
+            if not math.isfinite(parsed_budget) or parsed_budget <= 0.0:
+                logger.warning(
+                    "Invalid BDF_STUDIO_VRAM_BUDGET_GB=%r; falling back to %.1f GB",
+                    raw_env,
+                    default_budget,
+                )
+                parsed_budget = default_budget
+        else:
+            parsed_budget = default_budget
         self.budget_gb = parsed_budget
         self._lock = threading.Lock()
         self._active: VRAMReservation | None = None

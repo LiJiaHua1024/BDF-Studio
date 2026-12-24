@@ -719,24 +719,43 @@ class ACEStepEngine:
                 config_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
                 if progress:
                     progress(0.22, "running ACE-Step 1.5 inference")
-                proc = run_cancellable(
-                    cmd,
-                    cancellation,
-                    cwd=clean_repo,
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                )
+                raw_timeout = (env_get("BDF_STUDIO_ACESTEP_TIMEOUT_S", "") or "").strip()
+                try:
+                    cold_timeout = float(raw_timeout) if raw_timeout else 900.0
+                    if not math.isfinite(cold_timeout) or cold_timeout <= 0.0:
+                        cold_timeout = 900.0
+                except ValueError:
+                    cold_timeout = 900.0
+                try:
+                    proc = run_cancellable(
+                        cmd,
+                        cancellation,
+                        cwd=clean_repo,
+                        env=env,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=cold_timeout,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise EngineUnavailable(f"ACE-Step generation timed out after {int(cold_timeout)}s") from exc
             if proc.returncode != 0:
-                raise EngineUnavailable("ACE-Step generation failed:\n" + (proc.stdout or "")[-6000:])
+                from bdf_studio.core.desktop_logging import redact_log_text
+
+                lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
+                tail = redact_log_text(lines[-1])[:360] if lines else f"exit code {proc.returncode}"
+                raise EngineUnavailable(f"ACE-Step generation failed: {tail}")
             candidates = sorted(save_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
             if progress:
                 progress(0.78, "collecting ACE-Step output")
             if not candidates:
-                raise EngineUnavailable("ACE-Step completed without a wav output; CLI output tail:\n" + (proc.stdout or "")[-6000:])
+                from bdf_studio.core.desktop_logging import redact_log_text
+
+                lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
+                tail = redact_log_text(lines[-1])[:360] if lines else "no output file produced"
+                raise EngineUnavailable(f"ACE-Step completed without a wav output: {tail}")
             _validate_acestep_wav(candidates[0], check_silence=(run_cancellable is _DEFAULT_RUN_CANCELLABLE))
             atomic_copy_file(candidates[0], output_path)
             if fit_output_duration:
@@ -930,6 +949,8 @@ class ACEStepEngine:
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation: CancellationToken | None = None, progress=None) -> Path:
         requested_duration = float(duration)
+        if not math.isfinite(requested_duration) or requested_duration <= 0.0 or requested_duration > 600.0:
+            raise ValueError("duration must be a finite number within (0, 600] seconds")
         bpm = float(bpm)
         if not math.isfinite(bpm) or bpm <= 0.0 or round(bpm) < 1:
             raise ValueError("bpm must be a finite positive number")

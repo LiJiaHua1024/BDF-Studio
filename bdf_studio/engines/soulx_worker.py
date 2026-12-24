@@ -32,6 +32,7 @@ from bdf_studio.core.platform_utils import (
 )
 
 from .base import EngineUnavailable
+from .downloader import ensure_huggingface_hub_compat
 from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
 
 sanitize_windows_verbatim_runtime_paths()
@@ -468,6 +469,7 @@ def _ensure_real_model(
         and cache.get("model") is not None
     )
     module_name = "cli.inference" if mode == "svs" else "cli.inference_svc"
+    ensure_huggingface_hub_compat()
     try:
         mod = __import__(module_name, fromlist=["build_model", "process", "load_config"])
         load_config = mod.load_config
@@ -620,6 +622,7 @@ def _run_real_op(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, An
 
 def _worker_main() -> int:
     sanitize_windows_verbatim_runtime_paths()
+    ensure_huggingface_hub_compat()
     protocol_out = sys.stdout
     sys.stdout = sys.stderr
     backend = (env_get(WORKER_BACKEND_ENV, "real") or "real").strip().lower() or "real"

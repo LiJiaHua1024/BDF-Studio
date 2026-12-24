@@ -44,6 +44,8 @@ def write_fixture_wav(path: Path, samples: np.ndarray, sample_rate: int = 24000)
 class FixtureVocalEngine:
     def render_score(self, project: Project, track: Track, output_path: Path, reference_voice=None, cancellation=None, progress=None, continuation_seed=None, keep_preroll_s: float = 0.0) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         delay = float(env_get("BDF_STUDIO_CI_FIXTURE_DELAY_SECONDS", "0") or 0)
         if progress:
             progress(0.12, "fixture vocal synthesis stage")
@@ -105,6 +107,8 @@ class FixtureVocalEngine:
 
     def convert_voice(self, source_audio: Path, reference_voice: Path, output_path: Path, cancellation=None, progress=None, pitch_shift: int = 0, auto_shift: bool = False) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         data, sr = sf.read(str(source_audio), always_2d=False)
         # A transparent pass-through would be misleading, so add a clear low-level fixture tremolo.
         mono = np.asarray(data, dtype=np.float32)
@@ -150,6 +154,8 @@ class FixtureVocalEngine:
 class FixtureMusicEngine:
     def vocal_to_bgm(self, vocal_audio: Path, output_path: Path, caption: str, duration: float, bpm: float, cancellation=None, progress=None, track_classes=None) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         sr = 24000
         n = int(max(1.0, duration) * sr)
         t = np.arange(n) / sr
@@ -163,6 +169,8 @@ class FixtureMusicEngine:
 
     def instrument_layer(self, source_audio: Path, output_path: Path, track_name: str, caption: str, duration: float, bpm: float, lyrics: str = "", custom_instrument: str | None = None, repaint_start_s: float | None = None, repaint_end_s: float | None = None, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         sr = 24000
         n = int(max(0.25, duration) * sr)
         t = np.arange(n) / sr
@@ -210,6 +218,8 @@ class FixtureMusicEngine:
 
     def extract_stem(self, source_audio: Path, output_path: Path, track_name: str, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         info = sf.info(str(source_audio))
         sr = info.samplerate
         n = info.frames
@@ -225,6 +235,8 @@ class FixtureMusicEngine:
 
     def cover_generate(self, source_audio: Path, output_path: Path, caption: str, cover_strength: float, lyrics: str = "", cover_noise_strength: float = 0.0, bpm: int | None = None, keyscale: str = "", cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         data, sr = sf.read(str(source_audio), always_2d=True)
         mono = np.mean(data, axis=1).astype(np.float32)
         t = np.arange(len(mono)) / sr
@@ -239,6 +251,8 @@ class FixtureMusicEngine:
 
     def repaint(self, source_audio: Path, output_path: Path, start_s: float, end_s: float, caption: str, lyrics: str = "", repaint_strength: float = 0.5, cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         data, sr = sf.read(str(source_audio), always_2d=False)
         audio = np.asarray(data, dtype=np.float32)
         if audio.ndim > 1:
@@ -282,7 +296,7 @@ class FixtureSpeechEngine:
         from bdf_studio.core.speech import parse_speech_script
 
         segments = parse_speech_script(script, default_voice)
-        sr = 22050
+        sr = 44100
         pieces = []
         for index, segment in enumerate(segments):
             if cancellation is not None and cancellation.cancelled:
@@ -307,7 +321,7 @@ class FixtureSpeechEngine:
         """Row-fixture mirroring real per-row semantics: speed scales duration, pitch shifts the
         fundamental, pause inserts exact sample-count silence between rows only."""
         require_fixture_enabled()
-        sr = 22050
+        sr = 44100
         pieces = []
         count = len(rows)
         for index, row in enumerate(rows):

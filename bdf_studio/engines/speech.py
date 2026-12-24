@@ -73,7 +73,12 @@ class PiperSpeechEngine:
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(f"Piper voice '{voice_id}' download timed out") from exc
         if completed.returncode != 0:
-            raise RuntimeError((completed.stderr or completed.stdout or f"Piper voice '{voice_id}' download failed").strip())
+            from bdf_studio.core.desktop_logging import redact_log_text
+
+            raw_err = (completed.stderr or completed.stdout or "").strip()
+            lines = [ln.strip() for ln in raw_err.splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
+            summary = redact_log_text(lines[-1])[:300] if lines else f"Piper voice '{voice_id}' download failed"
+            raise RuntimeError(f"Piper voice '{voice_id}' download failed: {summary}")
 
     def _load_voice(self, voice_id: str, cancellation: CancellationToken | None = None):
         try:

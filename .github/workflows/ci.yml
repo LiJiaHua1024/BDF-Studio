@@ -237,6 +237,10 @@ jobs:
           python -m pip install -e ".[dev,audio]" pytest-timeout
       - name: Run Windows portability guardrails
         run: python -m pytest tests/test_windows_portability.py -v
+      - name: Run PYTHONUTF8=0 encoding smoke check
+        env:
+          PYTHONUTF8: "0"
+        run: python -m pytest tests/test_windows_portability.py tests/test_project_corruption_recovery.py -q -o addopts="" --timeout=60
       - name: Run full non-E2E test suite
         run: python -m pytest --ignore-glob=tests/*_e2e.py -o addopts="" -q --timeout=180 --durations=15
 

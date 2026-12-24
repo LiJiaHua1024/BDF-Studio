@@ -21,8 +21,20 @@ def resolve_runner_cuda_dtype(device: str, requested_precision: str | None = Non
         os.environ["ACESTEP_DTYPE"] = "float32"
         return "float32"
 
+    try:
+        import torch
+
+        cuda_ok = bool(torch.cuda.is_available())
+        sm_major = int(torch.cuda.get_device_capability(0)[0]) if cuda_ok else None
+    except Exception:
+        cuda_ok = False
+        sm_major = None
+
     raw = str(os.environ.get("ACESTEP_DTYPE") or "").strip().lower()
     if raw in _VALID_ACESTEP_DTYPES:
+        if raw == "bfloat16" and not (cuda_ok and sm_major is not None and sm_major >= 8):
+            os.environ["ACESTEP_DTYPE"] = "float32"
+            return "float32"
         return raw
     if norm_device not in {"auto", "cuda"}:
         return None
@@ -44,15 +56,6 @@ def resolve_runner_cuda_dtype(device: str, requested_precision: str | None = Non
         "bfloat16": "bfloat16",
     }
     pref = pref_map.get(pref_raw)
-
-    try:
-        import torch
-
-        cuda_ok = bool(torch.cuda.is_available())
-        sm_major = int(torch.cuda.get_device_capability(0)[0]) if cuda_ok else None
-    except Exception:
-        cuda_ok = False
-        sm_major = None
 
     if pref == "float32":
         os.environ["ACESTEP_DTYPE"] = "float32"
