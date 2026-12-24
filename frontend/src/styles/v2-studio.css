@@ -15,7 +15,7 @@
 }
 
 .workspace-grid.mixer-open {
-  grid-template-columns: 68px 272px minmax(0, 1fr);
+  grid-template-columns: 68px 296px minmax(0, 1fr);
 }
 
 @media (min-width: 1101px) {
@@ -799,14 +799,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-top: 2px;
+  align-self: flex-start;
+  margin-left: 5px;
+  margin-top: 3px;
   flex: none;
 }
 
 .track-list.v2-track-rail .track-avatar-badge {
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
   border-radius: 50%;
   border: 1.5px solid #0099d6;
   background: #1b1d23;
@@ -1237,6 +1239,7 @@
   align-items: center;
   gap: 2.5px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle {
@@ -1284,17 +1287,18 @@
 }
 
 .mixer-input-inline {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   height: 20px;
   display: flex;
   align-items: center;
   gap: 2px;
+  overflow: hidden;
 }
 
 .mixer-input-inline .bdf-select {
-  min-width: 48px;
-  flex: 1 1 56px;
+  min-width: 0;
+  flex: 1 1 0;
   height: 20px;
   border-radius: 4px;
   background: #1a1c22;
@@ -1302,7 +1306,16 @@
 }
 
 .mixer-input-inline.midi-input .bdf-select {
-  min-width: 56px;
+  min-width: 0;
+}
+
+.mixer-input-inline .mixer-midi-connect-button {
+  min-width: 0;
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
 }
 
 .mixer-input-inline .bdf-select-face {
@@ -1317,24 +1330,31 @@
 }
 
 .mixer-input-inline .mixer-midi-channel {
-  width: 40px;
-  flex: none;
+  width: 34px;
+  min-width: 28px;
+  flex: 0 1 34px;
 }
 
 .mixer-input-inline .mixer-midi-mode {
-  width: 30px;
-  flex: none;
+  width: 28px;
+  min-width: 24px;
+  flex: 0 1 28px;
 }
 
 .mixer-input-inline .mixer-audio-channel {
-  width: 32px;
-  flex: none;
+  width: 30px;
+  min-width: 26px;
+  flex: 0 1 30px;
   height: 20px;
   font-size: 9px;
   border-radius: 4px;
   background: #121317;
   border: 1px solid rgba(255, 255, 255, 0.08);
   padding: 0 3px;
+}
+
+.v2-audio-editor {
+  border-top: 2px solid var(--bdf-audio-accent, var(--bdf-accent));
 }
 
 .mixer-loudness-footer {

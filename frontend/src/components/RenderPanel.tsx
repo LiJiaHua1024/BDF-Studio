@@ -3012,7 +3012,7 @@ function RenderPanel(props: Props) {
         <button className="wide-button" onClick={() => audioInput.current?.click()}>{t('Upload vocal/audio source')}</button>
         <input ref={clipInput} hidden type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.aiff,.aif,.ape" onChange={e => { const file = e.target.files?.[0]; if (file) void importClipFile(file); e.target.value = '' }} />
         <button className="wide-action secondary" onClick={() => void chooseClipImportFile()}>{t('Import audio as clip at playhead')}</button>
-        <div className="path-readout">{sourceAudio ? sourceAudio.split('/').pop() : (usesSelectedVocalRender ? t('selected vocal render') : t('no source selected'))}</div>
+        <div className="path-readout">{sourceAudio ? sourceAudio.split(/[\\/]/).pop() : (usesSelectedVocalRender ? t('selected vocal render') : t('no source selected'))}</div>
         <label className="field-label">{t('Style caption')}
           <textarea value={caption} onChange={e => setCaption(e.target.value)} rows={3} />
         </label>
@@ -3140,8 +3140,8 @@ function RenderPanel(props: Props) {
             <textarea className="repaint-lyrics-input" rows={2} maxLength={4096} value={repaintLyrics} onChange={event => setRepaintLyrics(event.target.value)} placeholder={t('blank keeps instrumental repaint')} />
           </label>
         </div>
-        <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? t('Repaint {name} using source-file timing, target lyrics, and balanced consistency strength', { name: repaintClip.label || repaintClip.path.split('/').pop() || '' }) : t('Draw a region overlapping an accompaniment clip')} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>{t('Repaint selection')}</button>
-        {repaintClip && <div className="hint repaint-target">{t('target:')} {repaintClip.label || repaintClip.path.split('/').pop()} · {t('strength')} {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ` · ${t('lyric-guided')}` : ` · ${t('instrumental')}`}</div>}
+        <button disabled={!repaintClip || repaintEnd <= repaintStart || busy === 'repaint'} className="wide-action secondary repaint-selection-button" title={repaintClip ? t('Repaint {name} using source-file timing, target lyrics, and balanced consistency strength', { name: repaintClip.label || repaintClip.path.split(/[\\/]/).pop() || '' }) : t('Draw a region overlapping an accompaniment clip')} onClick={() => repaintClip && run('repaint', () => api.repaint(props.project.id, repaintClip.path, repaintStart, repaintEnd, caption, repaintClip.id, { lyrics: repaintLyrics, repaintStrength: repaintConsistency }))}>{t('Repaint selection')}</button>
+        {repaintClip && <div className="hint repaint-target">{t('target:')} {repaintClip.label || repaintClip.path.split(/[\\/]/).pop()} · {t('strength')} {repaintConsistency.toFixed(2)}{repaintLyrics.trim() ? ` · ${t('lyric-guided')}` : ` · ${t('instrumental')}`}</div>}
         <div className="add-layer-panel sound-generator-panel">
           <div className="inspire-me-title">{t('Sound Generator')} <span>{t('bounded local ACE-Step approximation')}</span></div>
           <div className="hint">{t('Uses the Alt-drag time selection for insertion position and duration. This is not SeedAudio or ElevenLabs sound-effect model parity.')}</div>
@@ -3195,7 +3195,7 @@ function RenderPanel(props: Props) {
               }}
             />
           </div>
-          {soundReferenceAudio && <div className="hint sound-reference-chip">{t('reference:')} {soundReferenceName || soundReferenceAudio.split('/').pop()} <button type="button" className="sound-reference-clear" onClick={() => { soundRefUploadSeqRef.current += 1; setSoundReferenceAudio(''); setSoundReferenceName('') }}>{t('Remove')}</button></div>}
+          {soundReferenceAudio && <div className="hint sound-reference-chip">{t('reference:')} {soundReferenceName || soundReferenceAudio.split(/[\\/]/).pop()} <button type="button" className="sound-reference-clear" onClick={() => { soundRefUploadSeqRef.current += 1; setSoundReferenceAudio(''); setSoundReferenceName('') }}>{t('Remove')}</button></div>}
           <div className="repaint-grid sound-settings-grid">
             <label>{t('Pitch')} <span className="hint-inline">{Number(soundPitch) || 0}st</span>
               <DawSlider

@@ -21,8 +21,8 @@
 
   /* 3. Ice-White Text & Numeric Hierarchy */
   --bdf-text-primary:     #e8f3ff;
-  --bdf-text-secondary:   #9fb7d0;
-  --bdf-text-muted:       #5e7694;
+  --bdf-text-secondary:   #b2c6dc;
+  --bdf-text-muted:       #8ea8c6;
   --bdf-font-sans:        Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
   --bdf-font-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -144,9 +144,11 @@ button:disabled {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--bdf-accent-soft);
+textarea:focus-visible,
+.bdf-knob:focus-visible {
+  outline: 2px solid var(--bdf-accent-hover);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--bdf-accent-soft);
 }
 
 /* Slim dark DAW scrollbars across the workstation */

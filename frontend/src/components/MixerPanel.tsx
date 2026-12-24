@@ -776,7 +776,7 @@ function FxLibraryModal(props: {
             )}
           </div>
         </div>
-        <footer className="fx-library-truth">{t('BDF Studio built-in effects and starting-point chains. User chains are stored locally in')} <code>{props.library?.path || 'data/fx_library'}</code>. {t('Built-in DSP and offline host plug-ins run locally.')}</footer>
+        <footer className="fx-library-truth">{t('BDF Studio built-in effects and starting-point chains. User chains are stored locally in')} <code>{(() => { const raw = String(props.library?.path || 'data/fx_library').replace(/\\/g, '/'); return (/^[A-Za-z]:\//.test(raw) || raw.startsWith('/')) ? `data/${raw.split('/').filter(Boolean).pop() || 'fx_library'}` : raw })()}</code>. {t('Built-in DSP and offline host plug-ins run locally.')}</footer>
       </section>
     </div>
   )

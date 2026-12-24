@@ -5142,7 +5142,7 @@ export default function ArrangementView(props: Props) {
     try {
       const result = await api.prepareHandoffClip(targetProjectId, menuItem.trackId, kind, clipId)
       if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return
-      setClipToolNotice(t('Handoff clip written atomically: {name}', { name: result.files.find(file => file.role === 'primary')?.file_name || result.primary_path.split('/').pop() || result.primary_path }))
+      setClipToolNotice(t('Handoff clip written atomically: {name}', { name: result.files.find(file => file.role === 'primary')?.file_name || result.primary_path.split(/[\\/]/).pop() || result.primary_path }))
       setMenu(null)
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
