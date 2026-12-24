@@ -247,12 +247,12 @@ function AutomationLane(props: Props) {
 
   useEffect(() => () => finishBreathPointerTx(), [finishBreathPointerTx])
 
-  useEffect(() => () => cancelActiveCanvasDrag(false), [cancelActiveCanvasDrag])
+  useEffect(() => () => cancelActiveCanvasDrag(), [cancelActiveCanvasDrag])
 
   useEffect(() => {
     finishGlobalPointerTx()
     finishBreathPointerTx()
-    cancelActiveCanvasDrag(false)
+    cancelActiveCanvasDrag()
   }, [props.project.id, props.track?.id, props.clipId, tab, lane, finishGlobalPointerTx, finishBreathPointerTx, cancelActiveCanvasDrag])
 
   useEffect(() => {
