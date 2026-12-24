@@ -15,8 +15,10 @@ def scan_voice_usage(store: ProjectStore, voice: VoiceProfile) -> list[tuple[Pro
     for path in sorted(store.root.glob("*.bdfproj")):
         try:
             project = Project.load(path)
-        except Exception:
-            continue
+        except Exception as exc:
+            raise ValueError(
+                f"cannot safely inspect project '{path.name}' for voice references because it is unreadable or corrupt"
+            ) from exc
         for track in project.tracks:
             if (
                 track.voice_id == voice.id

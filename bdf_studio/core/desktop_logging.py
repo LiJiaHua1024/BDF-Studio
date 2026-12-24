@@ -19,6 +19,67 @@ DEFAULT_LOG_MAX_BYTES = 2 * 1024 * 1024
 DEFAULT_LOG_BACKUP_COUNT = 4
 LOG_FORMAT = "%(asctime)s %(levelname)s [%(process)d/%(threadName)s] %(name)s: %(message)s"
 
+_QUERY_TOKEN_RE = re.compile(r"([?&]token=)[^&\s\"']+", re.IGNORECASE)
+_BARE_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])(token\s*[:=]\s*)[^\s&,;\"']+", re.IGNORECASE)
+_BEARER_TOKEN_RE = re.compile(r"(\bBearer\s+)[^\s,;\"']+", re.IGNORECASE)
+_HEADER_TOKEN_RE = re.compile(r"(X-BDF-Studio-(?:Desktop-)?Token\s*[:=]\s*)[^\s,;\"']+", re.IGNORECASE)
+_WIN_SPACED_USER_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?:Users|Program Files(?: \(x86\))?|Documents and Settings)[\\/]"
+    r"(?:[A-Z][A-Za-z0-9._-]*(?:\s+[A-Z][A-Za-z0-9._-]*)*)"
+    r"(?:[\\/][^\s;),\"'<>|*?\r\n\t]+)*"
+)
+_WIN_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])[A-Za-z]:(?![\\/]{2})[\\/](?:[^\\/;\r\n\"'<>|*?\t]+[\\/])*[^\s;),\"'<>|*?\r\n\t]+"
+)
+_POSIX_PATH_RE = re.compile(r"(?<![:/\w])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*")
+_TRACEBACK_HEADER_RE = re.compile(r"^Traceback \(most recent call last\):\s*$")
+_TRACEBACK_FRAME_RE = re.compile(r'^\s+File\s+"[^"]+",\s+line\s+\d+,\s+in\s+.*$')
+
+
+def redact_log_text(text: str) -> str:
+    """Redact authentication tokens, Python tracebacks, and host filesystem paths."""
+    cleaned = str(text or "")
+    if not cleaned:
+        return ""
+    lines = cleaned.splitlines(keepends=True)
+    filtered_lines: list[str] = []
+    in_traceback = False
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if _TRACEBACK_HEADER_RE.match(stripped):
+            in_traceback = True
+            filtered_lines.append("[traceback redacted]\n" if line.endswith("\n") else "[traceback redacted]")
+            continue
+        if in_traceback:
+            if _TRACEBACK_FRAME_RE.match(stripped) or stripped.startswith("    "):
+                continue
+            in_traceback = False
+        filtered_lines.append(line)
+    cleaned = "".join(filtered_lines)
+    cleaned = _QUERY_TOKEN_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _HEADER_TOKEN_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _BEARER_TOKEN_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _BARE_TOKEN_RE.sub(r"\1[REDACTED]", cleaned)
+    try:
+        home_str = str(Path.home())
+        if home_str and len(home_str) > 3:
+            cleaned = cleaned.replace(home_str, "~")
+            cleaned = cleaned.replace(home_str.replace("\\", "/"), "~")
+    except Exception:
+        pass
+    cleaned = _WIN_SPACED_USER_PATH_RE.sub("[redacted]", cleaned)
+    cleaned = _WIN_PATH_RE.sub("[redacted]", cleaned)
+    cleaned = _POSIX_PATH_RE.sub("[redacted]", cleaned)
+    return cleaned
+
+
+class _RedactingFormatter(logging.Formatter):
+    """Formatter that redacts tokens, tracebacks, and host paths before writing to disk."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        formatted = super().format(record)
+        return redact_log_text(formatted)
+
 
 def default_data_dir() -> Path:
     """Return BDF Studio's configured data directory using the same environment contract as the server."""
@@ -125,7 +186,7 @@ class DesktopLoggingSession:
         self._stdout_capture: _StreamToLogger | None = None
         self._stderr_capture: _StreamToLogger | None = None
 
-        formatter = logging.Formatter(LOG_FORMAT)
+        formatter = _RedactingFormatter(LOG_FORMAT)
         self.file_handler = RotatingFileHandler(
             self.log_path,
             maxBytes=max(1, int(max_bytes)),
@@ -157,15 +218,20 @@ class DesktopLoggingSession:
             sys.stderr = self._stderr_capture
 
         def excepthook(exc_type, exc_value, exc_traceback) -> None:
+            exc_name = getattr(exc_type, "__name__", str(exc_type))
+            detail = redact_log_text(str(exc_value or ""))
             logging.getLogger("bdf_studio.desktop").critical(
-                "Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback)
+                "Uncaught exception (%s): %s", exc_name, detail
             )
 
         def thread_excepthook(args) -> None:
+            exc_name = getattr(getattr(args, "exc_type", None), "__name__", "Exception")
+            detail = redact_log_text(str(getattr(args, "exc_value", "") or ""))
             logging.getLogger("bdf_studio.desktop").critical(
-                "Uncaught exception in thread %s",
+                "Uncaught exception in thread %s (%s): %s",
                 getattr(getattr(args, "thread", None), "name", "unknown"),
-                exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+                exc_name,
+                detail,
             )
 
         sys.excepthook = excepthook
@@ -226,7 +292,7 @@ def read_log_tail(path: str | Path, *, max_bytes: int = 64 * 1024) -> dict[str, 
         raise ValueError("log path contains invalid null character")
     target = Path(path)
     result: dict[str, Any] = {
-        "path": str(target),
+        "path": target.name or "bdf-studio.log",
         "exists": False,
         "size_bytes": 0,
         "truncated": False,
@@ -246,16 +312,7 @@ def read_log_tail(path: str | Path, *, max_bytes: int = 64 * 1024) -> dict[str, 
     text = raw.decode("utf-8", errors="replace")
     if result["truncated"] and "\n" in text:
         text = text.split("\n", 1)[1]
-    text = re.sub(r"([?&]token=)[^&\s]+", lambda m: m.group(1) + "[REDACTED]", text, flags=re.IGNORECASE)
-    text = re.sub(r"(X-BDF-Studio-Token\s*[:=]\s*)[^\s,]+", lambda m: m.group(1) + "[REDACTED]", text, flags=re.IGNORECASE)
-    try:
-        home_str = str(Path.home())
-        if home_str and len(home_str) > 3:
-            text = text.replace(home_str, "~")
-            text = text.replace(home_str.replace("\\", "/"), "~")
-    except Exception:
-        pass
-    result["content"] = text
+    result["content"] = redact_log_text(text)
     return result
 
 

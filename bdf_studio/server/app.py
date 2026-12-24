@@ -5,11 +5,13 @@ import asyncio
 import hmac
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
 import secrets
 import shutil
+import socket
 import struct
 import tempfile
 import threading
@@ -22,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
+import soundfile as sf
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -29,6 +32,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator
+from starlette.routing import Match
 
 from bdf_studio import __version__
 from bdf_studio.core.audio_editing import (
@@ -82,6 +86,7 @@ from bdf_studio.core.desktop_logging import (
     desktop_log_path,
     open_directory_in_file_manager,
     read_log_tail,
+    redact_log_text,
 )
 from bdf_studio.core.editing import add_effect as add_effect_operation
 from bdf_studio.core.editing import create_bus as create_bus_operation
@@ -131,6 +136,7 @@ from bdf_studio.core.instrument_unison import (
     update_instrument_unison_layer,
 )
 from bdf_studio.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
+from bdf_studio.core.karaoke_style import validate_karaoke_style_patch
 from bdf_studio.core.media_library import (
     delete_smart_collection,
     load_smart_collections,
@@ -228,6 +234,8 @@ from bdf_studio.core.pronunciation import (
 )
 from bdf_studio.core.routing import validate_project_routing
 from bdf_studio.core.runtime_diagnostics import (
+    _redact_string_paths,
+    _redact_value,
     collect_runtime_diagnostics,
     redact_runtime_diagnostics,
 )
@@ -323,6 +331,7 @@ from .render_service import RenderService, async_project_mutation_lock
 from .render_service import project_mutation_lock as store_project_mutation_lock
 
 sanitize_windows_verbatim_runtime_paths()
+logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(env_get("BDF_STUDIO_DATA_DIR", ROOT / "data"))
 PROJECTS = DATA / "projects"
@@ -352,6 +361,8 @@ handoff_service = HandoffService(DATA, event_callback=_publish_handoff_event)
 
 handoff_mirror_executor: ThreadPoolExecutor | None = None
 handoff_mirror_executor_lock = threading.Lock()
+_HANDOFF_MIRROR_MAX_PENDING = 64
+_handoff_mirror_slots = threading.BoundedSemaphore(_HANDOFF_MIRROR_MAX_PENDING)
 
 
 def _perform_completed_render_mirror(job) -> None:
@@ -360,6 +371,11 @@ def _perform_completed_render_mirror(job) -> None:
         handoff_service.mirror_completed_render(job, project)
     except Exception as exc:
         handoff_service.record_error("mirror_render", exc)
+    finally:
+        try:
+            _handoff_mirror_slots.release()
+        except ValueError:
+            pass
 
 
 def _mirror_completed_render_job(job) -> None:
@@ -367,10 +383,16 @@ def _mirror_completed_render_job(job) -> None:
     # large render output must not occupy that loop, especially if the configured
     # disk is slow; mirror failures/results are reported asynchronously as events.
     global handoff_mirror_executor
+    if not _handoff_mirror_slots.acquire(blocking=False):
+        handoff_service.record_error("mirror_render", "handoff mirror queue is full; dropped mirror task")
+        return
     with handoff_mirror_executor_lock:
         if handoff_mirror_executor is None:
             handoff_mirror_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="bdf-studio-handoff-mirror")
-        handoff_mirror_executor.submit(_perform_completed_render_mirror, job.model_copy(deep=True))
+        try:
+            handoff_mirror_executor.submit(_perform_completed_render_mirror, job.model_copy(deep=True))
+        except RuntimeError:
+            _handoff_mirror_slots.release()
 
 
 render_service.completed_render_output_callback = _mirror_completed_render_job
@@ -452,15 +474,64 @@ def _configured_cors_hostnames() -> set[str]:
     return hosts
 
 
-def _host_header_is_allowed(request: Request) -> bool:
-    if is_remote_mode():
+def _configured_allowed_hostnames() -> set[str]:
+    raw = str(env_get("BDF_STUDIO_ALLOWED_HOSTS", "") or "").strip()
+    if not raw:
+        return set()
+    return {
+        _extract_host_header_hostname(item)
+        for item in raw.split(",")
+        if _extract_host_header_hostname(item)
+    }
+
+
+def _local_interface_hostnames() -> set[str]:
+    hosts: set[str] = set()
+    bind_host = str(env_get("BDF_STUDIO_HOST", "127.0.0.1") or "").strip().lower().strip("[]")
+    if bind_host and bind_host not in {"0.0.0.0", "::", "*"}:
+        hosts.add(bind_host)
+    if _RUNTIME_BIND_TARGET is not None:
+        rt_host = str(_RUNTIME_BIND_TARGET[0] or "").strip().lower().strip("[]")
+        if rt_host and rt_host not in {"0.0.0.0", "::", "*"}:
+            hosts.add(rt_host)
+    try:
+        hostname = socket.gethostname().strip().lower()
+        if hostname:
+            hosts.add(hostname)
+            for info in socket.getaddrinfo(hostname, None):
+                ip = str(info[4][0] or "").strip().lower()
+                if ip:
+                    hosts.add(ip.split("%", 1)[0])
+    except OSError:
+        pass
+    return hosts
+
+
+def _remote_hostname_is_allowed(hostname: str, request: Request) -> bool:
+    if not hostname:
+        return False
+    if _is_loopback_host(hostname):
         return True
+    if hostname == "testserver" and request.client and request.client.host == "testclient":
+        return True
+    if hostname == "test" and request.client and request.client.host == "127.0.0.1" and request.client.port == 123:
+        return True
+    if hostname in _configured_cors_hostnames() or hostname in _configured_allowed_hostnames():
+        return True
+    if hostname in _local_interface_hostnames():
+        return True
+    return False
+
+
+def _host_header_is_allowed(request: Request) -> bool:
     host_header = str(request.headers.get("host") or "").strip()
     if not host_header:
         return True
     hostname = _extract_host_header_hostname(host_header)
     if not hostname:
         return False
+    if is_remote_mode():
+        return _remote_hostname_is_allowed(hostname, request)
     if _is_loopback_host(hostname):
         return True
     if hostname == "testserver" and request.client and request.client.host == "testclient":
@@ -481,6 +552,12 @@ def _origin_is_allowed(origin: str, request: Request) -> bool:
     if cleaned in _configured_cors_origins():
         return True
     if is_remote_mode():
+        parsed = urllib.parse.urlparse(cleaned)
+        if parsed.scheme.lower() not in {"http", "https"}:
+            return False
+        origin_host = (parsed.hostname or "").strip().lower()
+        if not _remote_hostname_is_allowed(origin_host, request):
+            return False
         host_header = str(request.headers.get("host") or "").strip().lower()
         if host_header and cleaned.lower() in {f"http://{host_header}", f"https://{host_header}"}:
             return True
@@ -732,6 +809,49 @@ def _import_midi_safe(
         raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
 
 
+_DEFAULT_MAX_JSON_BODY_BYTES = 10 * 1024 * 1024
+
+
+def _max_json_body_bytes() -> int:
+    raw = str(env_get("BDF_STUDIO_MAX_JSON_MB", "") or "").strip()
+    if not raw:
+        return _DEFAULT_MAX_JSON_BODY_BYTES
+    try:
+        mb = float(raw)
+    except ValueError:
+        return _DEFAULT_MAX_JSON_BODY_BYTES
+    if not math.isfinite(mb) or mb <= 0:
+        return _DEFAULT_MAX_JSON_BODY_BYTES
+    return max(1024, int(mb * 1024 * 1024))
+
+
+def _api_path_matches_any_route(path: str) -> bool:
+    scope = {"type": "http", "path": path, "method": "GET", "root_path": ""}
+    for route in app.router.routes:
+        if getattr(route, "name", None) == "frontend":
+            continue
+        match, _ = route.matches(scope)
+        if match in {Match.FULL, Match.PARTIAL}:
+            return True
+    return False
+
+
+async def _drain_small_request_body(request: Request, limit: int = 65536) -> None:
+    if request.method.upper() not in {"POST", "PUT", "PATCH"}:
+        return
+    raw_cl = str(request.headers.get("content-length") or "").strip()
+    if raw_cl.isdigit() and int(raw_cl) > limit:
+        return
+    try:
+        seen = 0
+        async for chunk in request.stream():
+            seen += len(chunk)
+            if seen > limit:
+                break
+    except Exception:
+        pass
+
+
 @app.middleware("http")
 async def _api_security_middleware(request: Request, call_next):
     path = request.url.path or "/"
@@ -745,10 +865,12 @@ async def _api_security_middleware(request: Request, call_next):
         return await call_next(request)
 
     if not _host_header_is_allowed(request):
-        return JSONResponse({"detail": "invalid Host header for loopback server"}, status_code=403)
+        await _drain_small_request_body(request)
+        return JSONResponse({"detail": "invalid Host header"}, status_code=403)
 
     origin = request.headers.get("origin")
     if origin is not None and not _origin_is_allowed(origin, request):
+        await _drain_small_request_body(request)
         return JSONResponse({"detail": "cross-origin API request rejected"}, status_code=403)
 
     if path.startswith("/api/internal/") and request.method.upper() != "OPTIONS":
@@ -762,11 +884,13 @@ async def _api_security_middleware(request: Request, call_next):
             or _has_non_loopback_forwarded_header(request)
         )
         if remote_client and not allow_remote_internal:
+            await _drain_small_request_body(request)
             return JSONResponse({"detail": "internal endpoints are restricted to loopback hosts"}, status_code=403)
         if remote_client and not get_configured_api_token():
             desktop_token = _active_desktop_security_token()
             supplied_desktop = request.headers.get(DESKTOP_FILE_TOKEN_HEADER, "")
             if not desktop_token or not hmac.compare_digest(supplied_desktop, desktop_token):
+                await _drain_small_request_body(request)
                 return JSONResponse({"detail": "desktop or API authentication token required"}, status_code=403)
 
     configured_token = get_configured_api_token()
@@ -777,6 +901,7 @@ async def _api_security_middleware(request: Request, call_next):
         and request.method.upper() != "OPTIONS"
         and path != "/api/health"
     ):
+        await _drain_small_request_body(request)
         return JSONResponse({"detail": "API authentication token must be configured in remote mode"}, status_code=401)
     if (
         configured_token
@@ -785,8 +910,34 @@ async def _api_security_middleware(request: Request, call_next):
     ):
         supplied = _extract_api_token_from_request(request)
         if not supplied or not hmac.compare_digest(supplied, configured_token):
+            await _drain_small_request_body(request)
             return JSONResponse({"detail": "API authentication token required"}, status_code=401)
+
+    if path.startswith("/api/") and request.method.upper() in {"POST", "PUT", "PATCH"}:
+        content_type = str(request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+        is_upload_body = content_type.startswith("multipart/") or content_type == "application/octet-stream"
+        if not is_upload_body:
+            max_json = _max_json_body_bytes()
+            raw_cl = str(request.headers.get("content-length") or "").strip()
+            if raw_cl.isdigit() and int(raw_cl) > max_json:
+                return JSONResponse(
+                    {"detail": f"JSON request body exceeds the {max_json // (1024 * 1024)} MiB limit"},
+                    status_code=413,
+                )
+            if content_type in {"", "application/json", "text/plain"} or content_type.endswith("+json"):
+                chunks = bytearray()
+                async for chunk in request.stream():
+                    chunks.extend(chunk)
+                    if len(chunks) > max_json:
+                        return JSONResponse(
+                            {"detail": f"JSON request body exceeds the {max_json // (1024 * 1024)} MiB limit"},
+                            status_code=413,
+                        )
+                request._body = bytes(chunks)
+
     response = await call_next(request)
+    if path.startswith("/api/") and response.status_code == 405 and not _api_path_matches_any_route(path):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
     if path.startswith("/uploads/") or path.startswith("/renders/"):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "sandbox"
@@ -895,7 +1046,7 @@ async def shutdown_render_queue():
     handoff_service.stop_watcher()
     with handoff_mirror_executor_lock:
         if handoff_mirror_executor is not None:
-            handoff_mirror_executor.shutdown(wait=False, cancel_futures=True)
+            handoff_mirror_executor.shutdown(wait=True, cancel_futures=False)
             handoff_mirror_executor = None
     await render_service.shutdown()
     await asyncio.to_thread(bootstrap_manager.cancel)
@@ -1450,11 +1601,11 @@ class PhonemeTimingRequest(StrictRequestModel):
 class NoteRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
-    start_ticks: int = Field(ge=0)
-    duration_ticks: int = Field(ge=1)
-    pitch: int = Field(ge=0, le=127)
+    start_ticks: StrictInt = Field(ge=0)
+    duration_ticks: StrictInt = Field(ge=1)
+    pitch: StrictInt = Field(ge=0, le=127)
     lyric: str = ""
-    velocity: int = Field(default=90, ge=1, le=127)
+    velocity: StrictInt = Field(default=90, ge=0, le=127)
     clip_id: str | None = None
 
 
@@ -1685,15 +1836,31 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
             continue
 
         track_render_job_id = _render_job_id_for_path(current_track.render_path, current.id) if current_track.render_path else None
-        intentionally_cleared_render = bool(
-            track_render_job_id
-            and track_render_job_id in acknowledged_jobs
-            and not stale_incoming
-            and incoming_track.render_path is None
-            and int(incoming_track.render_revision or 0) == 0
-            and incoming_track.render_fingerprint is None
+        current_track_rev = int(current_track.render_revision or 0)
+        incoming_track_rev = int(incoming_track.render_revision or 0)
+        track_job_acknowledged = bool(track_render_job_id and track_render_job_id in acknowledged_jobs)
+        intentionally_reverted_track_render = bool(
+            not stale_incoming
+            and (
+                (
+                    track_job_acknowledged
+                    and (
+                        (
+                            incoming_track.render_path is None
+                            and incoming_track_rev == 0
+                            and incoming_track.render_fingerprint is None
+                        )
+                        or incoming_track_rev < current_track_rev
+                    )
+                )
+                or (
+                    not _unacknowledged_render_job(track_render_job_id, awareness, acknowledged_jobs)
+                    and incoming_track_rev < current_track_rev
+                    and (track_render_job_id is None or track_job_acknowledged)
+                )
+            )
         )
-        if not intentionally_cleared_render:
+        if not intentionally_reverted_track_render:
             incoming_track.render_path = current_track.render_path
             incoming_track.render_revision = current_track.render_revision
             incoming_track.render_fingerprint = current_track.render_fingerprint
@@ -1707,7 +1874,21 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
                 continue
             current_rev = int(current_vc.render_revision or 0)
             incoming_rev = int(incoming_vc.render_revision or 0)
-            if current_rev >= incoming_rev or (current_vc.render_path and not incoming_vc.render_path):
+            vc_render_job_id = _render_job_id_for_path(current_vc.render_path, current.id) if current_vc.render_path else None
+            vc_job_acknowledged = bool(vc_render_job_id and vc_render_job_id in acknowledged_jobs)
+            vc_job_unacked = _unacknowledged_render_job(vc_render_job_id, awareness, acknowledged_jobs)
+            intentionally_reverted_vc_render = bool(
+                not stale_incoming
+                and not vc_job_unacked
+                and (vc_render_job_id is None or vc_job_acknowledged or track_job_acknowledged)
+                and (
+                    (incoming_vc.render_path is None and incoming_rev == 0)
+                    or incoming_rev < current_rev
+                )
+            )
+            if not intentionally_reverted_vc_render and (
+                current_rev >= incoming_rev or (current_vc.render_path and not incoming_vc.render_path)
+            ):
                 incoming_vc.render_path = current_vc.render_path
                 incoming_vc.render_revision = current_vc.render_revision
                 incoming_vc.render_fingerprint = current_vc.render_fingerprint
@@ -1790,9 +1971,11 @@ def internal_project_updated(payload: dict[str, Any]):
         detail = [{"loc": list(err.get("loc", ())), "msg": err.get("msg", "invalid value"), "type": err.get("type", "value_error")} for err in exc.errors(include_url=False)]
         raise HTTPException(422, detail) from exc
     try:
-        store.get(project.id)
+        current = store.get(project.id)
     except (KeyError, ValueError) as exc:
         raise HTTPException(404, f"project not found: {project.id}") from exc
+    if float(project.updated_at or 0.0) + 1e-6 < float(current.updated_at or 0.0):
+        raise HTTPException(409, "stale project_updated notification rejected")
     publish_project(project)
     return {"ok": True}
 
@@ -1941,13 +2124,15 @@ async def install_system_soundfont(request: SoundFontInstallRequest) -> dict[str
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(422, f"SoundFont installation failed: {exc}") from exc
+        sanitized = redact_log_text(_redact_string_paths(str(exc)))
+        raise HTTPException(422, f"SoundFont installation failed: {sanitized}") from exc
 
 
 def _soulx_worker_status_payload() -> dict[str, Any]:
     engine = getattr(render_service, "vocal_engine", None)
     if engine is not None and hasattr(engine, "worker_status"):
-        return dict(engine.worker_status())
+        payload = dict(engine.worker_status())
+        return _redact_value(payload) if is_remote_mode() else payload
     return {
         "alive": False,
         "enabled": False,
@@ -1970,7 +2155,8 @@ def system_soulx_worker_status() -> dict[str, Any]:
 def _acestep_worker_status_payload() -> dict[str, Any]:
     engine = getattr(render_service, "music_engine", None)
     if engine is not None and hasattr(engine, "worker_status"):
-        return dict(engine.worker_status())
+        payload = dict(engine.worker_status())
+        return _redact_value(payload) if is_remote_mode() else payload
     return {
         "alive": False,
         "enabled": False,
@@ -2068,7 +2254,8 @@ def system_open_log_directory() -> dict[str, Any]:
     try:
         open_directory_in_file_manager(log_dir)
     except Exception as exc:
-        raise HTTPException(503, f"unable to open log directory: {exc}") from exc
+        sanitized = redact_log_text(_redact_string_paths(str(exc)))
+        raise HTTPException(503, f"unable to open log directory: {sanitized}") from exc
     return {"ok": True, "path": str(log_dir)}
 
 
@@ -3321,8 +3508,65 @@ def _enforce_remote_project_security(project: Project, existing: Project | None 
             )
 
 
+def _merge_stale_external_edits(current: Project, incoming: Project) -> Project:
+    """Preserve non-conflicting external CLI/MCP additions when a stale whole-project PUT arrives."""
+    incoming_tracks = {track.id: track for track in incoming.tracks}
+    for current_track in current.tracks:
+        incoming_track = incoming_tracks.get(current_track.id)
+        if incoming_track is None:
+            continue
+        existing_note_ids = {note.id for note in incoming_track.notes}
+        for cur_note in current_track.notes:
+            if cur_note.id in existing_note_ids:
+                continue
+            if incoming_track.type == TrackType.VOCAL:
+                overlaps = any(
+                    cur_note.start_ticks < other.end_ticks and cur_note.end_ticks > other.start_ticks
+                    for other in incoming_track.notes
+                )
+                if overlaps:
+                    continue
+            incoming_track.notes.append(cur_note.model_copy(deep=True))
+            existing_note_ids.add(cur_note.id)
+        incoming_track.notes.sort(key=lambda n: (n.start_ticks, n.pitch, n.id))
+
+        existing_vc_ids = {vc.id for vc in incoming_track.vocal_clips}
+        for cur_vc in current_track.vocal_clips:
+            if cur_vc.id in existing_vc_ids:
+                continue
+            overlaps = any(
+                cur_vc.start_ticks < other.end_ticks and cur_vc.end_ticks > other.start_ticks
+                for other in incoming_track.vocal_clips
+            )
+            if not overlaps:
+                incoming_track.vocal_clips.append(cur_vc.model_copy(deep=True))
+                existing_vc_ids.add(cur_vc.id)
+        incoming_track.vocal_clips.sort(key=lambda c: (c.start_ticks, c.id))
+        if incoming_track.type == TrackType.VOCAL and incoming_track.vocal_clips:
+            ensure_track_vocal_clip_integrity(incoming_track)
+
+        existing_clip_ids = {clip.id for clip in incoming_track.clips}
+        for cur_clip in current_track.clips:
+            if cur_clip.id not in existing_clip_ids and not cur_clip.created_by_job_id:
+                incoming_track.clips.append(cur_clip.model_copy(deep=True))
+                existing_clip_ids.add(cur_clip.id)
+
+        existing_mc_ids = {mc.id for mc in incoming_track.midi_clips}
+        for cur_mc in current_track.midi_clips:
+            if cur_mc.id not in existing_mc_ids:
+                incoming_track.midi_clips.append(cur_mc.model_copy(deep=True))
+                existing_mc_ids.add(cur_mc.id)
+
+    existing_bus_ids = {bus.id for bus in incoming.buses}
+    for cur_bus in current.buses:
+        if cur_bus.id not in existing_bus_ids:
+            incoming.buses.append(cur_bus.model_copy(deep=True))
+            existing_bus_ids.add(cur_bus.id)
+    return incoming
+
+
 @app.put("/api/projects/{project_id}")
-def update_project(project_id: str, payload: dict[str, Any]):
+def update_project(project_id: str, payload: dict[str, Any], request: Request):
     # Validate the complete project graph before saving. This endpoint is used by the
     # workstation for undoable high-level operations; atomic note endpoints below are
     # preferred for editing.
@@ -3360,8 +3604,25 @@ def update_project(project_id: str, payload: dict[str, Any]):
     try:
         current = store.get(project_id)
         _enforce_remote_project_security(project, current)
+        expected_version_header = (
+            request.headers.get("if-match") or request.headers.get("x-bdf-expected-updated-at") or ""
+        ).strip().strip('"')
+        if expected_version_header and expected_version_header != "*":
+            try:
+                expected_ts = float(expected_version_header)
+            except ValueError as exc:
+                raise HTTPException(400, "invalid If-Match / X-BDF-Expected-Updated-At header") from exc
+            if expected_ts + 1e-6 < float(current.updated_at or 0.0):
+                raise HTTPException(
+                    409,
+                    detail={
+                        "message": "project was modified concurrently; reload or merge before saving",
+                        "current_updated_at": current.updated_at,
+                    },
+                )
         if project.updated_at + 1e-6 < current.updated_at:
             project = merge_atomic_video_state(current, project)
+            project = _merge_stale_external_edits(current, project)
         project = merge_atomic_video_composer_state(current, project)
         project = merge_unacknowledged_render_outputs(current, project)
         _merge_track_level_vocal_automation_for_put(current, project)
@@ -3952,7 +4213,10 @@ def reattach_video_track_audio(project_id: str):
 @app.get("/api/projects/{project_id}/video-composer")
 def get_video_composer_state(project_id: str):
     project = get_project(project_id)
-    return {"sessions": video_composer_sessions(project)}
+    try:
+        return {"sessions": video_composer_sessions(project)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/projects/{project_id}/video-composer/sessions")
@@ -5244,6 +5508,11 @@ def create_note(project_id: str, track_id: str, request: NoteRequest):
         track = project.track(track_id)
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
+    if track.type != TrackType.VOCAL:
+        raise HTTPException(
+            422,
+            f"vocal notes can only be added to vocal tracks, not '{track.type.value}' tracks",
+        )
     try:
         note = Note(**request.model_dump())
     except ValidationError as exc:
@@ -5856,7 +6125,9 @@ async def speech_preview_line(project_id: str, payload: SpeechPreviewLineRequest
     assert isinstance(row, SpeechStoryboardRow)
 
     def render_preview() -> Path:
-        handle, name = tempfile.mkstemp(suffix=".wav", prefix="bdf-studio-speech-preview-")
+        preview_dir = RENDERS / "_speech_previews"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(suffix=".wav", prefix="bdf-studio-speech-preview-", dir=str(preview_dir))
         os.close(handle)
         target = Path(name)
         try:
@@ -6095,9 +6366,7 @@ def _safe_bg_catalog(fn) -> None:
     try:
         fn()
     except Exception as exc:
-        from bdf_studio.core.runtime_diagnostics import _redact_string_paths
-
-        sanitized = _redact_string_paths(str(exc))
+        sanitized = redact_log_text(_redact_string_paths(str(exc)))
         logger.warning("Background catalog operation failed: %s", sanitized)
         event_bus.publish("catalog_install_error", {"ok": False, "error": sanitized})
 
@@ -6881,10 +7150,10 @@ async def import_audio_files_endpoint(
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise HTTPException(404, str(exc)) from exc
-    except ValueError as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
-        raise HTTPException(422, str(exc)) from exc
+        raise HTTPException(422, redact_log_text(_redact_string_paths(str(exc))) or "audio import failed") from exc
     except BaseException:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
@@ -7380,7 +7649,12 @@ def lyrics_cover_frame(project_id: str, request: LyricsCoverPreviewRequest):
     preview_project = project.model_copy(deep=True)
     metadata = dict(preview_project.metadata or {})
     style = dict(metadata.get("karaoke_style") or {})
-    style.update(request.karaoke_style or {})
+    if request.karaoke_style:
+        try:
+            validate_karaoke_style_patch(request.karaoke_style)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        style.update(request.karaoke_style)
     metadata["karaoke_style"] = style
     preview_project.metadata = metadata
     try:
@@ -7436,7 +7710,7 @@ def run(argv: list[str] | None = None) -> None:
         display_host = "127.0.0.1" if args.host in {"0.0.0.0", "::"} else args.host
         print(
             f"[BDF Studio] API authentication enabled{' (non-loopback host)' if remote else ''}: "
-            f"http://{display_host}:{args.port}/?token={token}"
+            f"http://{display_host}:{args.port}/ (pass configured token via Authorization, X-BDF-Studio-Token, or session cookie)"
         )
         print("[BDF Studio] API clients may also pass 'Authorization: Bearer <token>' or 'X-BDF-Studio-Token'.")
     if args.open_browser:

@@ -123,14 +123,22 @@ def _is_loopback_host_env() -> bool:
         return False
 
 
-_EMBEDDED_WIN_PATH_RE = re.compile(r"[A-Za-z]:[\\/](?:[^\\/;\r\n\"'<>|*?\t]+[\\/])*[^\s;),\"'<>|*?\r\n\t]+")
+_EMBEDDED_WIN_SPACED_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?:Users|Program Files(?: \(x86\))?|Documents and Settings)[\\/]"
+    r"(?:[A-Z][A-Za-z0-9._-]*(?:\s+[A-Z][A-Za-z0-9._-]*)*)"
+    r"(?:[\\/][^\s;),\"'<>|*?\r\n\t]+)*"
+)
+_EMBEDDED_WIN_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])[A-Za-z]:(?![\\/]{2})[\\/](?:[^\\/;\r\n\"'<>|*?\t]+[\\/])*[^\s;),\"'<>|*?\r\n\t]+"
+)
 _EMBEDDED_POSIX_PATH_RE = re.compile(r"(?<![:/\w])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*")
 
 
 def _redact_string_paths(value: str) -> str:
     if is_absolute_filesystem_path(value):
         return "[redacted]"
-    cleaned = _EMBEDDED_WIN_PATH_RE.sub("[redacted]", value)
+    cleaned = _EMBEDDED_WIN_SPACED_PATH_RE.sub("[redacted]", value)
+    cleaned = _EMBEDDED_WIN_PATH_RE.sub("[redacted]", cleaned)
     cleaned = _EMBEDDED_POSIX_PATH_RE.sub("[redacted]", cleaned)
     return cleaned
 
@@ -281,6 +289,32 @@ def _collect_memory_status() -> dict[str, Any]:
                 }
         except OSError:
             pass
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["sysctl", "-n", "hw.memsize"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3,
+                check=False,
+                **subprocess_no_window_kwargs(),
+            )
+            raw_bytes = (proc.stdout or "").strip()
+            if proc.returncode == 0 and raw_bytes.isdigit():
+                total_gb = round(int(raw_bytes) / (1024 ** 3), 2)
+                return {
+                    "status": "ok",
+                    "is_windows": False,
+                    "physical_total_gb": total_gb,
+                    "commit_limit_gb": None,
+                    "pagefile_headroom_gb": None,
+                    "detail": f"Physical RAM {total_gb:.1f} GB.",
+                }
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+
     return {
         "status": "unknown",
         "is_windows": False,
@@ -433,6 +467,13 @@ def _missing_faster_whisper_cuda_runtime() -> list[str]:
     return _missing_python_modules(["nvidia.cublas", "nvidia.cudnn"])
 
 
+def _is_nonempty_file(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -> list[dict[str, Any]]:
     external = root / "external"
     soulx_dir = external / "SoulX-Singer"
@@ -444,7 +485,7 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
             soulx_ckpt / "model.pt",
             soulx_ckpt / "model-svc.pt",
         )
-        if not p.is_file()
+        if not _is_nonempty_file(p)
     ]
     soulx_status = "ready" if not soulx_missing else ("partial" if soulx_dir.exists() else "missing")
     soulx_dependency_missing = _missing_python_modules([
@@ -489,7 +530,7 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
     acestep_ckpts = acestep_dir / "checkpoints"
     acestep_missing: list[str] = []
     for req_file in (acestep_dir / "cli.py", acestep_dir / "acestep/inference.py"):
-        if not req_file.is_file():
+        if not _is_nonempty_file(req_file):
             acestep_missing.append(str(req_file.relative_to(root)))
     for req_dir in (acestep_ckpts / "acestep-v15-turbo", acestep_ckpts / "acestep-v15-base"):
         if not _has_nonempty_dir(req_dir):
@@ -767,6 +808,7 @@ def collect_runtime_diagnostics(
         and vc_redist["status"] != "missing"
         and cache_dir_status["status"] == "ok"
         and model_by_id["soulx_singer"]["status"] == "ready"
+        and model_by_id["soulx_preprocess"]["status"] == "ready"
         and model_by_id["acestep_15"]["status"] == "ready"
         and memory["status"] != "warning"
         and gpu["status"] != "warning"

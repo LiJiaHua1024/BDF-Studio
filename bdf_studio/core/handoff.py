@@ -46,7 +46,7 @@ HANDOFF_DOWNLOAD_EXTENSIONS = frozenset(
     {
         ".wav", ".wave", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".aiff", ".aif",
         ".mid", ".midi", ".zip", ".mp4", ".mov", ".webm", ".lrc", ".abc",
-        ".ustx", ".svp", ".ufdata", ".vpr", ".musicxml", ".mxl", ".xml", ".json", ".txt",
+        ".ustx", ".svp", ".ufdata", ".vpr", ".musicxml", ".mxl", ".xml", ".txt",
     }
 )
 _SENSITIVE_CREDENTIAL_DIR_NAMES = frozenset({"keychains", "credentials", "secrets"})
@@ -482,10 +482,10 @@ class HandoffService:
                 depth = len(current_path.relative_to(root).parts)
             except ValueError:
                 continue
-            directories[:] = [name for name in directories if not name.startswith(".") and depth < HOTFOLDER_DEPTH]
+            directories[:] = sorted(name for name in directories if not name.startswith(".") and depth < HOTFOLDER_DEPTH)
             metadata_names = set(files)
             package_output_dir = "handoff_manifest.json" in metadata_names
-            for name in files:
+            for name in sorted(files):
                 if len(entries) >= MAX_HOTFOLDER_ENTRIES:
                     truncated = True
                     break
@@ -695,7 +695,13 @@ class HandoffService:
         if not source.is_file():
             self.record_error("mirror_render", f"completed render output is missing: {source}")
             return None
-        root = self.configured_directory()
+        try:
+            root = self.configured_directory()
+        except ValueError as exc:
+            self.record_error("mirror_render", exc)
+            return None
+        if root is None:
+            return None
         stat = source.stat()
         key = f"render:{job.id}:{source.resolve()}"
         signature = (int(stat.st_mtime_ns), int(stat.st_size))
@@ -737,7 +743,13 @@ class HandoffService:
         if not source_path.is_file():
             self.record_error("mirror_export", f"completed export output is missing: {source_path}")
             return None
-        root = self.configured_directory()
+        try:
+            root = self.configured_directory()
+        except ValueError as exc:
+            self.record_error("mirror_export", exc)
+            return None
+        if root is None:
+            return None
         stat = source_path.stat()
         key = f"export:{fmt}:{source_path.resolve()}"
         signature = (int(stat.st_mtime_ns), int(stat.st_size))
@@ -786,6 +798,10 @@ def export_handoff_package(project: Project, directory: str | os.PathLike[str]) 
         for source, target, role in targets:
             copied = _copy_handoff_file(root, source, target)
             files.append(_file_entry(copied, role))
+    manifest_files = [
+        {key: value for key, value in item.items() if key != "path"}
+        for item in files
+    ]
     manifest_payload = {
         "package_version": 1,
         "created_at": time.time(),
@@ -793,7 +809,7 @@ def export_handoff_package(project: Project, directory: str | os.PathLike[str]) 
         "project_title": project.title,
         "bpm": project.bpm,
         "ppq": project.ppq,
-        "files": files,
+        "files": manifest_files,
         "truth_boundary": "WAV is the real offline master mixdown; MIDI/LRC are project score/lyric interchange files. Native plug-in/realtime limitations and stem bus boundaries remain those of the underlying exporters.",
     }
     manifest_path = package_dir / "handoff_manifest.json"
@@ -873,7 +889,7 @@ def _prepare_audio_clip(project: Project, track: Track, clip: AudioClip, root: P
         "project_id": project.id,
         "track_id": track.id,
         "source_clip_id": clip.id,
-        "source_path": str(source.resolve()),
+        "source_file_name": source.name,
         "start_ticks": clip.start_ticks,
         "duration_ticks": clip.duration_ticks,
         "offset_ticks": clip.offset_ticks,

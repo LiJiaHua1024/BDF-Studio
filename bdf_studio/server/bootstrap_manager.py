@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.platform_utils import (
     env_get,
     sanitize_windows_verbatim_runtime_paths,
@@ -66,7 +67,15 @@ def validate_installer_url(raw: str, *, allowed_hosts: frozenset[str], label: st
 _STEP_RE = re.compile(r"^\[BDF_STUDIO_STEP\s+(\d+)/(\d+)\]\s*(.+)$")
 _PROGRESS_LINE_RE = re.compile(r"(?:\d+%\||Fetching \d+ files|Downloading )")
 _MAX_LOG_LINES = 250
+_MAX_LOG_LINE_CHARS = 2000
 _PUBLISH_INTERVAL_S = 0.25
+
+
+def _sanitize_installer_text(raw: str) -> str:
+    text = redact_log_text(_redact_string_paths(str(raw or "").rstrip("\r\n")))
+    if len(text) > _MAX_LOG_LINE_CHARS:
+        text = text[: _MAX_LOG_LINE_CHARS - 1] + "…"
+    return text
 
 
 class BootstrapInstallManager:
@@ -163,7 +172,7 @@ class BootstrapInstallManager:
             self.event_bus.publish("system_install", snapshot)
 
     def _append_log_locked(self, line: str) -> None:
-        text = _redact_string_paths(line.rstrip("\r\n"))
+        text = _sanitize_installer_text(line)
         if not text:
             return
         if self._logs and _PROGRESS_LINE_RE.search(text) and _PROGRESS_LINE_RE.search(self._logs[-1]):
@@ -177,7 +186,7 @@ class BootstrapInstallManager:
         if match:
             current = int(match.group(1))
             total = max(1, int(match.group(2)))
-            stage_text = _redact_string_paths(match.group(3).strip())
+            stage_text = _sanitize_installer_text(match.group(3).strip())
             self._stage = stage_text
             self._progress = max(self._progress, min(0.95, 0.05 + 0.88 * (current - 1) / total))
 
@@ -250,7 +259,7 @@ class BootstrapInstallManager:
                 self._thread = None
                 self._status = "failed"
                 self._finished_at = time.time()
-                self._error = _redact_string_paths(str(exc))
+                self._error = _sanitize_installer_text(str(exc))
                 self._stage = "Installer failed to start"
                 self._append_log_locked(f"Installer launch error: {exc}")
                 start_error = exc
@@ -291,7 +300,7 @@ class BootstrapInstallManager:
                 if self._id == run_id:
                     self._status = "failed"
                     self._finished_at = time.time()
-                    self._error = _redact_string_paths(str(exc))
+                    self._error = _sanitize_installer_text(str(exc))
                     self._stage = "Installer failed to start"
                     self._append_log_locked(f"Installer launch error: {exc}")
             self._publish(force=True)
@@ -339,7 +348,7 @@ class BootstrapInstallManager:
                 self._status = "failed"
                 self._stage = f"Installer exited with code {returncode}"
                 tail = [line.strip() for line in self._logs[-6:] if line.strip()]
-                self._error = _redact_string_paths(tail[-1]) if tail else f"Installer failed with exit code {returncode}"
+                self._error = _sanitize_installer_text(tail[-1]) if tail else f"Installer failed with exit code {returncode}"
         self._publish(force=True)
 
     @staticmethod

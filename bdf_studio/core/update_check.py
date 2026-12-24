@@ -18,31 +18,56 @@ USER_AGENT = f"BDFStudio/{__version__} update-check"
 _ALLOWED_RELEASE_HOSTS = frozenset({"api.github.com", "github.com"})
 MAX_RELEASE_RESPONSE_BYTES = 256 * 1024
 _MAX_RELEASE_REDIRECTS = 5
-_V_SEMVER_RE = re.compile(r"(?:^|[^0-9A-Za-z])v(\d+)\.(\d+)(?:\.(\d+))?")
-_SEMVER_RE = re.compile(r"(?:^|[^0-9.])v?(\d+)\.(\d+)(?:\.(\d+))?")
-_VERSION_RE = re.compile(r"(?:^|[^0-9])v(\d+)(?:\.(\d+))?(?:\.(\d+))?|^(\d+)$")
+_V_SEMVER_RE = re.compile(r"(?:^|[^0-9A-Za-z])v(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?")
+_SEMVER_RE = re.compile(r"(?:^|[^0-9.])v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?")
+_VERSION_RE = re.compile(r"(?:^|[^0-9])v(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?|^(\d+)$")
+_PRERELEASE_TOKEN_RE = re.compile(r"(\d+|[A-Za-z]+)")
 
 
-def parse_version(value: str) -> tuple[int, int, int] | None:
+def _parse_prerelease_key(raw: str | None) -> tuple[int, tuple[tuple[int, int | str], ...]]:
+    text = str(raw or "").strip().lower()
+    if not text:
+        return (1, ())
+    tokens: list[tuple[int, int | str]] = []
+    for part in text.split("."):
+        for tok in _PRERELEASE_TOKEN_RE.findall(part):
+            if tok.isdigit():
+                tokens.append((0, int(tok)))
+            else:
+                tokens.append((1, tok))
+    return (0, tuple(tokens))
+
+
+def _version_sort_key(value: str) -> tuple[int, int, int, int, tuple[tuple[int, int | str], ...]] | None:
     text = str(value or "").strip()
     v_match = _V_SEMVER_RE.search(text)
     if v_match:
-        return tuple(int(part or 0) for part in v_match.groups())  # type: ignore[return-value]
+        pre_flag, pre_tokens = _parse_prerelease_key(v_match.group(4))
+        return (int(v_match.group(1)), int(v_match.group(2)), int(v_match.group(3) or 0), pre_flag, pre_tokens)
     match = _SEMVER_RE.search(text)
     if match:
-        return tuple(int(part or 0) for part in match.groups())  # type: ignore[return-value]
+        pre_flag, pre_tokens = _parse_prerelease_key(match.group(4))
+        return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0), pre_flag, pre_tokens)
     fallback = _VERSION_RE.search(text)
     if not fallback:
         return None
-    if fallback.group(4) is not None:
-        return (int(fallback.group(4)), 0, 0)
-    return (int(fallback.group(1) or 0), int(fallback.group(2) or 0), int(fallback.group(3) or 0))
+    if fallback.group(5) is not None:
+        return (int(fallback.group(5)), 0, 0, 1, ())
+    pre_flag, pre_tokens = _parse_prerelease_key(fallback.group(4))
+    return (int(fallback.group(1) or 0), int(fallback.group(2) or 0), int(fallback.group(3) or 0), pre_flag, pre_tokens)
+
+
+def parse_version(value: str) -> tuple[int, int, int] | None:
+    key = _version_sort_key(value)
+    if key is None:
+        return None
+    return (key[0], key[1], key[2])
 
 
 def version_is_newer(latest: str, current: str) -> bool:
-    latest_version = parse_version(latest)
-    current_version = parse_version(current)
-    return latest_version is not None and current_version is not None and latest_version > current_version
+    latest_key = _version_sort_key(latest)
+    current_key = _version_sort_key(current)
+    return latest_key is not None and current_key is not None and latest_key > current_key
 
 
 def _validate_release_url(url: str) -> str:
@@ -156,7 +181,7 @@ class GitHubUpdateChecker:
             ):
                 html_url = GITHUB_RELEASES_PAGE
             latest_text = ".".join(str(part) for part in latest_version)
-            newer = latest_version > (parse_version(self.current_version) or (0, 0, 0))
+            newer = version_is_newer(tag_name, self.current_version)
             self._finish({
                 "status": "update_available" if newer else "current",
                 "latest_version": latest_text,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.metadata
 import inspect
 import os
 import re
@@ -10,6 +11,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -54,6 +56,32 @@ def _log_stderr(message: str) -> None:
 
 _MAX_SOURCE_ZIP_MEMBERS = 25000
 _MAX_SOURCE_ZIP_BYTES = 2 * 1024 * 1024 * 1024
+_MAX_SOURCE_ZIP_RATIO = 100.0
+_MIN_RATIO_CHECK_BYTES = 1024 * 1024
+_MAX_SOURCE_ZIP_DOWNLOAD_BYTES = 512 * 1024 * 1024
+_MAX_DOWNLOAD_REDIRECTS = 5
+_ALLOWED_GITHUB_DOWNLOAD_HOSTS = frozenset(
+    {
+        "github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "raw.githubusercontent.com",
+    }
+)
+_GIT_STATUS_TIMEOUT_S = 30.0
+_GIT_PULL_TIMEOUT_S = 120.0
+_GIT_CLONE_TIMEOUT_S = 300.0
+
+
+def _validate_github_download_url(url: str) -> str:
+    parsed = urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme.lower() != "https" or host not in _ALLOWED_GITHUB_DOWNLOAD_HOSTS:
+        raise ValueError(f"Blocked untrusted archive redirect or host: {host or '<empty>'}")
+    if parsed.username or parsed.password:
+        raise ValueError("Blocked archive URL with embedded credentials")
+    return str(url).strip()
 
 
 def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
@@ -84,15 +112,29 @@ def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
                 if info.is_dir():
                     target.mkdir(parents=True, exist_ok=True)
                     continue
+                if info.file_size > _MIN_RATIO_CHECK_BYTES and (
+                    info.compress_size <= 0 or (info.file_size / info.compress_size) > _MAX_SOURCE_ZIP_RATIO
+                ):
+                    raise ValueError(
+                        f"ZIP entry exceeds safe compression ratio ({_MAX_SOURCE_ZIP_RATIO:.0f}x): {info.filename!r}"
+                    )
                 target.parent.mkdir(parents=True, exist_ok=True)
+                entry_written = 0
                 with zf.open(info, "r") as src, target.open("wb") as dst:
                     while True:
                         chunk = src.read(65536)
                         if not chunk:
                             break
+                        entry_written += len(chunk)
                         total_written += len(chunk)
                         if total_written > _MAX_SOURCE_ZIP_BYTES:
                             raise ValueError("ZIP archive exceeds uncompressed size limit")
+                        if entry_written > _MIN_RATIO_CHECK_BYTES and (
+                            info.compress_size <= 0 or (entry_written / info.compress_size) > _MAX_SOURCE_ZIP_RATIO
+                        ):
+                            raise ValueError(
+                                f"ZIP entry exceeds safe compression ratio ({_MAX_SOURCE_ZIP_RATIO:.0f}x): {info.filename!r}"
+                            )
                         dst.write(chunk)
 
         entries = list(stage_dir.iterdir())
@@ -127,18 +169,40 @@ def _download_github_zip(url: str, destination: Path) -> Path:
 
     try:
         timeout = httpx.Timeout(30.0, read=120.0)
-        with httpx.Client(follow_redirects=True, timeout=timeout) as client:
+        with httpx.Client(follow_redirects=False, timeout=timeout) as client:
             for candidate_url in candidates:
                 try:
-                    with client.stream("GET", candidate_url) as response:
-                        if response.status_code != 200:
-                            last_error = f"HTTP {response.status_code} from {candidate_url}"
-                            continue
-                        with archive_path.open("wb") as handle:
-                            for chunk in response.iter_bytes():
-                                if chunk:
+                    current_url = _validate_github_download_url(candidate_url)
+                    downloaded = False
+                    for _ in range(_MAX_DOWNLOAD_REDIRECTS + 1):
+                        with client.stream("GET", current_url) as response:
+                            if response.status_code in {301, 302, 303, 307, 308}:
+                                location = response.headers.get("location")
+                                if not location:
+                                    raise ValueError("archive redirect missing Location header")
+                                current_url = _validate_github_download_url(urljoin(current_url, location))
+                                continue
+                            if response.status_code != 200:
+                                last_error = f"HTTP {response.status_code} from {current_url}"
+                                break
+                            written = 0
+                            with archive_path.open("wb") as handle:
+                                for chunk in response.iter_bytes():
+                                    if not chunk:
+                                        continue
+                                    written += len(chunk)
+                                    if written > _MAX_SOURCE_ZIP_DOWNLOAD_BYTES:
+                                        raise ValueError(
+                                            f"source archive exceeds download size limit ({_MAX_SOURCE_ZIP_DOWNLOAD_BYTES} bytes)"
+                                        )
                                     handle.write(chunk)
-                    _log_stderr(f"Downloaded source archive from {candidate_url}; extracting to {destination}")
+                            downloaded = True
+                            break
+                    else:
+                        raise ValueError("source archive exceeded maximum redirects")
+                    if not downloaded:
+                        continue
+                    _log_stderr(f"Downloaded source archive from {current_url}; extracting to {destination}")
                     _safe_extract_zip(archive_path, destination)
                     return destination
                 except Exception as exc:
@@ -164,12 +228,18 @@ def clone_or_update(url: str, destination: Path) -> Path:
             text=True,
             encoding="utf-8",
             errors="replace",
+            timeout=_GIT_STATUS_TIMEOUT_S,
             **subprocess_no_window_kwargs(),
         )
         if status.stdout.strip():
             _log_stderr(f"Keeping local downstream patches in {destination}; skipping git pull")
         else:
-            subprocess.run([git_exe, "-C", str(destination), "pull", "--ff-only"], check=True, **subprocess_no_window_kwargs())
+            subprocess.run(
+                [git_exe, "-C", str(destination), "pull", "--ff-only"],
+                check=True,
+                timeout=_GIT_PULL_TIMEOUT_S,
+                **subprocess_no_window_kwargs(),
+            )
     elif not destination.exists() or not any(destination.iterdir()):
         if git_exe is not None:
             _log_stderr(f"+ {git_exe} clone --depth 1 {url} {destination}")
@@ -177,12 +247,52 @@ def clone_or_update(url: str, destination: Path) -> Path:
                 [git_exe, "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)],
                 check=True,
                 env=utf8_subprocess_env(),
+                timeout=_GIT_CLONE_TIMEOUT_S,
                 **subprocess_no_window_kwargs(),
             )
         else:
             _log_stderr(f"git not found; downloading source archive for {url}...")
             return _download_github_zip(url, destination)
     return destination
+
+
+def ensure_huggingface_hub_compat() -> None:
+    """Bridge huggingface-hub>=2.0 environments for transformers<5.0 callers such as SoulX."""
+    try:
+        import huggingface_hub  # type: ignore
+    except ImportError:
+        return
+    if not hasattr(huggingface_hub, "is_offline_mode"):
+        constants = getattr(huggingface_hub, "constants", None)
+        huggingface_hub.is_offline_mode = lambda: bool(getattr(constants, "HF_HUB_OFFLINE", False))
+    try:
+        hf_ver = importlib.metadata.version("huggingface-hub")
+        hf_major = int(hf_ver.split(".", 1)[0])
+    except Exception:
+        return
+    if hf_major < 1 or "transformers" in sys.modules:
+        return
+    try:
+        tf_ver = importlib.metadata.version("transformers")
+        tf_major = int(tf_ver.split(".", 1)[0])
+    except Exception:
+        return
+    if tf_major >= 5:
+        return
+    orig_version = importlib.metadata.version
+
+    def _compat_version(distribution_name: str) -> str:
+        if distribution_name in {"huggingface-hub", "huggingface_hub"}:
+            return "0.36.0"
+        return orig_version(distribution_name)
+
+    importlib.metadata.version = _compat_version
+    try:
+        import transformers  # noqa: F401
+    except Exception:
+        pass
+    finally:
+        importlib.metadata.version = orig_version
 
 
 def download_hf(repo_id: str, local_dir: Path, endpoint: str | None = None) -> Path:

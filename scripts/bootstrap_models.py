@@ -759,6 +759,47 @@ def _check_windows_python_profile_compat(
     return None
 
 
+def _check_preflight_hardware_requirements(profile: str, target_dir: Path | None = None) -> dict[str, object]:
+    """Check free disk space and GPU VRAM before downloading multi-GB model weights."""
+    min_disk_gb = 8.0 if profile == "vocal" else 25.0
+    min_vram_gb = 6.0 if profile == "vocal" else 8.0
+    check_path = target_dir or ROOT
+    if not check_path.exists():
+        check_path = check_path.parent if check_path.parent.exists() else ROOT
+    free_disk_gb: float | None = None
+    try:
+        usage = shutil.disk_usage(check_path)
+        free_disk_gb = round(usage.free / (1024 ** 3), 2)
+        if free_disk_gb < min_disk_gb:
+            print(
+                f"WARNING: Low free disk space ({free_disk_gb:.1f} GB available; "
+                f"profile '{profile}' recommends at least {min_disk_gb:.0f} GB)."
+            )
+    except OSError:
+        pass
+    vram_total_gb: float | None = None
+    try:
+        from bdf_studio.engines.vram import query_cuda_visible_nvidia_gpu
+
+        gpu = query_cuda_visible_nvidia_gpu()
+        if gpu is not None and gpu.get("total_gb") is not None:
+            vram_total_gb = round(float(gpu["total_gb"]), 2)
+            if vram_total_gb < min_vram_gb:
+                print(
+                    f"WARNING: Detected GPU VRAM ({vram_total_gb:.1f} GB) is below the "
+                    f"{min_vram_gb:.0f} GB recommendation for profile '{profile}'."
+                )
+    except Exception:
+        pass
+    return {
+        "profile": profile,
+        "free_disk_gb": free_disk_gb,
+        "min_disk_gb": min_disk_gb,
+        "vram_total_gb": vram_total_gb,
+        "min_vram_gb": min_vram_gb,
+    }
+
+
 def _emit_step(index: int, total: int, message: str) -> None:
     print(f"[BDF_STUDIO_STEP {index}/{total}] {message}", flush=True)
 
@@ -790,6 +831,7 @@ def main() -> int:
     args = parser.parse_args()
 
     profile = "vocal" if (args.vocal_only or args.profile == "vocal") else "full"
+    _check_preflight_hardware_requirements(profile, ROOT / "external")
     compat_error = _check_windows_python_profile_compat(profile, args.install_deps, args.allow_py313)
     if compat_error:
         print(f"Error: {compat_error}", file=sys.stderr)
