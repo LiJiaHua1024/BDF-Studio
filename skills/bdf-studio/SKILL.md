@@ -19,7 +19,7 @@ Use BDF Studio when the user asks to write, tune, synthesize, convert, repaint, 
 ## Standard creative workflow
 
 1. Create or open a project.
-2. Add a vocal track with the intended language (`zh` or `en`; unsupported languages must fail loudly).
+2. Add a vocal track with the intended language (`zh`, `en`, `ja`, `yue`, `mixed`, or `mixed-yue`; unsupported languages must fail loudly).
 3. Add notes with exact tick positions, duration, MIDI pitch, and lyrics.
 4. Run project validation before rendering.
 5. Render vocals. Check `diagnostic.png` for target-vs-rendered pitch and beat offset.
@@ -106,7 +106,7 @@ bdf-tool export <project-id> mp4 output.mp4   # karaoke lyric video
 bdf-tool export <project-id> video output.mp4 --video-range-mode video --video-file-type mp4 --video-codec h264 --video-audio-codec aac
 ```
 
-JSON arguments may be inline JSON or paths to JSON files. Use exact musical ticks. `ripple-delete-range` destructively cuts that musical interval across all tracks, truthfully splitting boundary vocal notes/audio clips and shifting downstream material; confirm the user wants destructive ripple editing before using it. Expression values are normalized 0–1 except `pitch_cents` (±100 cents). Breath intensity is 0–2 and timbre is `soft`, `natural`, or `strong`.
+JSON arguments may be inline JSON or paths to JSON files. Use exact musical ticks. `ripple-delete-range` destructively cuts that musical interval across all tracks, truthfully splitting boundary vocal notes/audio clips and shifting downstream material; confirm the user wants destructive ripple editing before using it. Expression values are normalized 0–1 except `pitch_cents` (±600 cents). Breath intensity is 0–2 and timbre is `soft`, `natural`, or `strong`.
 
 ## MCP reference
 

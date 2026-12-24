@@ -285,6 +285,7 @@ def test_internal_updated_routes_publish_sse_events(isolated_api):
     client = isolated_api["client"]
     published = isolated_api["published"]
     project = Project(title="Internal Relay Test")
+    isolated_api["store"].save(project)
 
     # 11. /api/internal/project-updated
     res = client.post("/api/internal/project-updated", json=project.model_dump(mode="json"))

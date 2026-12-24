@@ -15,12 +15,19 @@ from bdf_studio import __version__
 GITHUB_RELEASES_API = "https://api.github.com/repos/LiJiaHua1024/BDF-Studio/releases/latest"
 GITHUB_RELEASES_PAGE = "https://github.com/LiJiaHua1024/BDF-Studio/releases"
 USER_AGENT = f"BDFStudio/{__version__} update-check"
+_ALLOWED_RELEASE_HOSTS = frozenset({"api.github.com", "github.com"})
+MAX_RELEASE_RESPONSE_BYTES = 256 * 1024
+_MAX_RELEASE_REDIRECTS = 5
+_V_SEMVER_RE = re.compile(r"(?:^|[^0-9A-Za-z])v(\d+)\.(\d+)(?:\.(\d+))?")
 _SEMVER_RE = re.compile(r"(?:^|[^0-9.])v?(\d+)\.(\d+)(?:\.(\d+))?")
 _VERSION_RE = re.compile(r"(?:^|[^0-9])v(\d+)(?:\.(\d+))?(?:\.(\d+))?|^(\d+)$")
 
 
 def parse_version(value: str) -> tuple[int, int, int] | None:
     text = str(value or "").strip()
+    v_match = _V_SEMVER_RE.search(text)
+    if v_match:
+        return tuple(int(part or 0) for part in v_match.groups())  # type: ignore[return-value]
     match = _SEMVER_RE.search(text)
     if match:
         return tuple(int(part or 0) for part in match.groups())  # type: ignore[return-value]
@@ -38,21 +45,43 @@ def version_is_newer(latest: str, current: str) -> bool:
     return latest_version is not None and current_version is not None and latest_version > current_version
 
 
+def _validate_release_url(url: str) -> str:
+    parsed = urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme.lower() != "https" or host not in _ALLOWED_RELEASE_HOSTS:
+        raise ValueError(f"untrusted GitHub release URL host: {host or '<empty>'}")
+    return str(url).strip()
+
+
 def default_release_fetch(url: str, timeout: float) -> dict[str, Any]:
-    response = httpx.get(
-        url,
-        timeout=timeout,
-        follow_redirects=True,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": USER_AGENT,
-        },
-    )
-    response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise ValueError("GitHub Releases API returned a non-object payload")
-    return payload
+    import json
+    from urllib.parse import urljoin
+
+    current_url = _validate_release_url(url)
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": USER_AGENT,
+    }
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        for _ in range(_MAX_RELEASE_REDIRECTS + 1):
+            with client.stream("GET", current_url, headers=headers) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("location")
+                    if not location:
+                        raise ValueError("GitHub Releases API redirect missing Location header")
+                    current_url = _validate_release_url(urljoin(current_url, location))
+                    continue
+                response.raise_for_status()
+                chunks = bytearray()
+                for chunk in response.iter_bytes():
+                    chunks.extend(chunk)
+                    if len(chunks) > MAX_RELEASE_RESPONSE_BYTES:
+                        raise ValueError("GitHub Releases API response exceeded size limit")
+                payload = json.loads(chunks.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("GitHub Releases API returned a non-object payload")
+                return payload
+    raise ValueError("GitHub Releases API exceeded maximum redirects")
 
 
 class GitHubUpdateChecker:

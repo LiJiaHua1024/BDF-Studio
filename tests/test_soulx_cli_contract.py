@@ -12,6 +12,12 @@ from bdf_studio.engines.soulx import (
     continuation_seed_pair,
     resolve_soulx_control_mode,
 )
+from bdf_studio.engines.vram import VRAMManager
+
+
+@pytest.fixture(autouse=True)
+def _stub_available_vram_for_mocked_cli_tests(monkeypatch):
+    monkeypatch.setattr(VRAMManager, "available_gb", lambda self: 12.0)
 
 
 def _write_generated_wav(path: Path) -> None:

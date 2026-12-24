@@ -660,7 +660,9 @@ def test_gpu02_acestep_repaint_no_prefit_and_preserves_source_tail(tmp_path: Pat
     src_wav = _write_tone_wav(tmp_path / "source.wav", seconds=1.0, sr=1000, amp=0.25)
     bad_len_wav = _write_tone_wav(tmp_path / "wrong_len.wav", seconds=2.0, sr=1000, amp=0.25)
 
-    engine = ACEStepEngine(repo_path=repo, device="cpu", warm_worker=True, vram=VRAMManager())
+    vram_stub = VRAMManager()
+    vram_stub.available_gb = lambda: 12.0
+    engine = ACEStepEngine(repo_path=repo, device="cpu", warm_worker=True, vram=vram_stub)
     engine._worker.request = lambda *_a, **_kw: {"ok": True, "output_path": str(bad_len_wav), "stage_timings_ms": {}}
     engine._worker.finish_activity = lambda: None
 
@@ -1025,7 +1027,9 @@ def test_gpu04_05_06_15_16_acestep_runner_worker_sticky_fp32_and_precision(tmp_p
     (repo / "acestep").mkdir(parents=True)
     (repo / "cli.py").write_text("# stub\n", encoding="utf-8")
     (repo / "acestep" / "inference.py").write_text("# stub\n", encoding="utf-8")
-    eng = ACEStepEngine(repo_path=repo, device="cpu", warm_worker=True, vram=VRAMManager())
+    vram_stub = VRAMManager()
+    vram_stub.available_gb = lambda: 12.0
+    eng = ACEStepEngine(repo_path=repo, device="cpu", warm_worker=True, vram=vram_stub)
     eng._worker.request = lambda *_a, **_kw: {"ok": True, "output_path": str(silent_wav), "stage_timings_ms": {}}
     eng._worker.finish_activity = lambda: None
     with pytest.raises(EngineUnavailable, match="silent"):
@@ -1061,6 +1065,7 @@ def test_gpu04_05_06_15_16_acestep_runner_worker_sticky_fp32_and_precision(tmp_p
 def test_vram_try_finally_cancel_status_snapshot_and_demucs_timeout(tmp_path: Path, monkeypatch):
     # ENGINE-GPU-07: Failure during lock_path setup must NOT leak _active slot
     vram = VRAMManager(budget_gb=12.0)
+    vram.available_gb = lambda: 12.0
     monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path / "nonexistent_parent" / "vram.lock"))
     orig_mkdir = Path.mkdir
 
@@ -1079,6 +1084,7 @@ def test_vram_try_finally_cancel_status_snapshot_and_demucs_timeout(tmp_path: Pa
     # ENGINE-GPU-08: cancel_check aborts waiting acquire cleanly
     monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path / "vram_cancel.lock"))
     vram2 = VRAMManager(budget_gb=12.0)
+    vram2.available_gb = lambda: 12.0
     entered = threading.Event()
     release_holder = threading.Event()
 
@@ -1166,7 +1172,9 @@ def test_soulx_precision_corrupt_f0_cache_and_readonly_norm_ref(tmp_path: Path, 
     ckpt.write_bytes(b"pt")
 
     monkeypatch.setenv("BDF_STUDIO_SOULX_PRECISION", "fp16")
-    eng = SoulXSingerEngine(repo_path=repo, device="cpu", warm_worker=False, vram=VRAMManager())
+    sx_vram = VRAMManager()
+    sx_vram.available_gb = lambda: 12.0
+    eng = SoulXSingerEngine(repo_path=repo, device="cpu", warm_worker=False, vram=sx_vram)
     monkeypatch.setattr(eng, "preprocess_reference", lambda *_a, **_kw: tmp_path / "meta.json")
     cmds: list[list[str]] = []
 

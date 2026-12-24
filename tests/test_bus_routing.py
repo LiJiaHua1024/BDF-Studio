@@ -117,16 +117,16 @@ def test_routing_validation_rejects_missing_duplicate_self_and_active_cycles():
 
     # Direct in-place mutation bypasses Pydantic construction validators, so the
     # durable routing validation itself remains the final finite-range boundary.
-    bus_a.volume = 2.5
+    object.__setattr__(bus_a, "volume", 2.5)
     with pytest.raises(ValueError, match="volume must be finite"):
         validate_project_routing(project)
-    bus_a.volume = 1.0
-    bus_a.pan = -1.5
+    object.__setattr__(bus_a, "volume", 1.0)
+    object.__setattr__(bus_a, "pan", -1.5)
     with pytest.raises(ValueError, match="pan must be finite"):
         validate_project_routing(project)
-    bus_a.pan = 0.0
+    object.__setattr__(bus_a, "pan", 0.0)
     track.sends = [SendRoute(target_bus_id=bus_a.id, level=0.5)]
-    track.sends[0].level = 2.5
+    object.__setattr__(track.sends[0], "level", 2.5)
     with pytest.raises(ValueError, match="send level"):
         validate_project_routing(project)
     track.sends = []

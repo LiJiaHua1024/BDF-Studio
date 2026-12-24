@@ -558,6 +558,47 @@ def notify_instrument_library(payload: dict) -> None:
         pass
 
 
+def notify_soundfont_library(payload: dict) -> None:
+    try:
+        import urllib.request
+        body = json.dumps(dict(payload, event="soundfont_library")).encode("utf-8")
+        req = urllib.request.Request(loopback_server_base_url() + "/api/internal/instrument-library-updated", data=body, headers=loopback_request_headers(), method="POST")
+        urllib.request.urlopen(req, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+_SUPPORTED_TRACK_LANGUAGES = frozenset({
+    "zh", "zh-cn", "mandarin", "cmn",
+    "en", "en-us", "en-gb", "english",
+    "ja", "jp", "japanese",
+    "yue", "cantonese", "zh-hk",
+    "mixed", "multilingual", "zh-en", "en-zh",
+    "mixed-yue", "yue-en", "en-yue", "cantonese-english",
+})
+
+
+def _validate_mcp_export_output_path(output_path: str, allowed_suffixes: set[str], label: str) -> Path:
+    raw = str(output_path or "").strip()
+    if not raw or "\x00" in raw:
+        raise ValueError(f"{label} output_path must be a non-empty local path")
+    candidate = Path(raw).expanduser()
+    if candidate.is_symlink():
+        raise ValueError(f"{label} output_path must not be a symbolic link")
+    resolved = candidate.resolve()
+    if resolved.exists() and resolved.is_dir():
+        raise ValueError(f"{label} output_path must be a file path, not a directory")
+    if not any(resolved.name.lower().endswith(suffix) for suffix in allowed_suffixes):
+        allowed_text = ", ".join(sorted(allowed_suffixes))
+        raise ValueError(f"{label} output_path must end with one of: {allowed_text}")
+    export_root = (env_get("BDF_STUDIO_MCP_EXPORT_ROOT", "") or "").strip()
+    if export_root:
+        allowed_root = Path(export_root).expanduser().resolve()
+        if not resolved.is_relative_to(allowed_root):
+            raise ValueError(f"{label} output_path must stay inside BDF_STUDIO_MCP_EXPORT_ROOT")
+    return resolved
+
+
 def dumps(value) -> str:
     compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
     if len(compact) > 65536:
@@ -703,7 +744,8 @@ def delete_project_template(template_id: str) -> str:
 
 def export_project_template(template_id: str, target_path: str) -> str:
     """Export a local template as a portable .bdf-template.zip package with validated assets and voice-reference metadata."""
-    return json.dumps(_template_library().export_template(template_id, Path(target_path)), ensure_ascii=False)
+    safe_target = _validate_mcp_export_output_path(target_path, {".bdf-template.zip"}, "template export")
+    return json.dumps(_template_library().export_template(template_id, safe_target), ensure_ascii=False)
 
 
 def import_project_template(package_path: str) -> str:
@@ -757,6 +799,7 @@ def organize_project(project_id: str, pinned: bool | None = None, tags: list[str
         if folders is not None:
             metadata["folders"] = normalize_project_folders(folders)
         project.metadata = metadata
+        project.touch()
         project.save(store_obj.path_for(project.id))
         notify_web(project)
     return dumps(project.model_dump(mode="json"))
@@ -772,8 +815,16 @@ def set_karaoke_style(project_id: str, style: dict) -> str:
     return dumps({"project": project.id, "karaoke_style": stored_style, "effective_style": karaoke_style_settings(project)})
 
 
-def set_playback_loop(project_id: str, start_ticks: int | None = None, end_ticks: int | None = None, enabled: bool | None = None, clear: bool = False) -> str:
+def set_playback_loop(project_id: str, start_ticks: Any = None, end_ticks: Any = None, enabled: Any = None, clear: Any = False) -> str:
     """Set, toggle, or clear the durable playback loop used by transport and loop-range export."""
+    if start_ticks is not None and (isinstance(start_ticks, bool) or not isinstance(start_ticks, int)):
+        raise ValueError("playback loop start_ticks must be a non-negative integer, not boolean or string")
+    if end_ticks is not None and (isinstance(end_ticks, bool) or not isinstance(end_ticks, int)):
+        raise ValueError("playback loop end_ticks must be a non-negative integer, not boolean or string")
+    if enabled is not None and not isinstance(enabled, bool):
+        raise ValueError("playback loop enabled must be a boolean")
+    if not isinstance(clear, bool):
+        raise ValueError("playback loop clear must be a boolean")
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
@@ -981,6 +1032,8 @@ def add_track(project_id: str, name: str, language: str = "zh", track_type: str 
     except ValueError as exc:
         choices = ", ".join(item.value for item in TrackType)
         raise ValueError(f"unsupported track type '{track_type}'; choose one of: {choices}") from exc
+    if str(language or "").strip().lower() not in _SUPPORTED_TRACK_LANGUAGES:
+        raise ValueError(f"unsupported track language '{language}'; choose zh, en, ja, yue, mixed, or mixed-yue")
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
@@ -2031,9 +2084,28 @@ def cancel_render_job(job_id: str) -> str:
 def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int = -1, end_ticks: int = -1, include_lyrics: bool = True, include_phonemes: bool = True, merge_tracks: bool = False, track_ids: str = "") -> str:
     """Export a project; optional nonnegative tick range applies to audio masters/stems and MIDI/UFDATA score slices."""
     project = _store().get(project_id)
-    output = Path(output_path)
-    start = None if start_ticks < 0 else start_ticks
-    end = None if end_ticks < 0 else end_ticks
+    if start_ticks < -1 or end_ticks < -1:
+        raise ValueError("export range start_ticks and end_ticks must be nonnegative (or -1 to omit)")
+    format_suffixes = {
+        "abc": {".abc"},
+        "mid": {".mid", ".midi"},
+        "lrc": {".lrc"},
+        "ustx": {".ustx"},
+        "ufdata": {".ufdata"},
+        "svp": {".svp"},
+        "vpr": {".vpr"},
+        "wav": {".wav"},
+        "stems": {".zip"},
+        "mp3": {".mp3"},
+        "flac": {".flac"},
+        "ogg": {".ogg"},
+        "mp4": {".mp4"},
+    }
+    if fmt not in format_suffixes:
+        raise ValueError(f"unsupported format: {fmt}")
+    output = _validate_mcp_export_output_path(output_path, format_suffixes[fmt], f"export ({fmt})")
+    start = None if start_ticks == -1 else start_ticks
+    end = None if end_ticks == -1 else end_ticks
     if (start is None) != (end is None):
         raise ValueError("export range requires both start_ticks and end_ticks")
     selected_track_ids = [item.strip() for item in str(track_ids or "").split(",") if item.strip()] or None
@@ -2054,13 +2126,9 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
     exporters = {"abc": lambda p, out: export_abc_file(p, out)[0], "mid": export_midi, "lrc": export_lrc, "ustx": export_ustx, "ufdata": export_ufdata, "svp": export_svp, "vpr": export_vpr, "wav": export_master_wav, "stems": export_stems_zip}
     if fmt in {"mp3", "flac", "ogg"}:
         export_compressed_master(project, output, fmt, start_ticks=start, end_ticks=end)
-        return dumps({"output": str(output), "bytes": output.stat().st_size})
-    if fmt == "mp4":
+    elif fmt == "mp4":
         export_lyrics_video_master(project, output)
-        return dumps({"output": str(output), "bytes": output.stat().st_size})
-    if fmt not in exporters:
-        raise ValueError(f"unsupported format: {fmt}")
-    if fmt == "wav":
+    elif fmt == "wav":
         export_master_wav(project, output, start_ticks=start, end_ticks=end)
     elif fmt == "stems":
         export_stems_zip(project, output, start_ticks=start, end_ticks=end)
@@ -2095,6 +2163,8 @@ def export_video(
 ) -> str:
     """Export the project video with the project master mix using documented ACE Export Video controls."""
     project = _store().get(project_id)
+    if start_ticks < -1 or end_ticks < -1:
+        raise ValueError("export range start_ticks and end_ticks must be nonnegative (or -1 to omit)")
     settings = VideoExportSettings(
         file_type=file_type,
         video_codec=video_codec,
@@ -2106,11 +2176,15 @@ def export_video(
         audio_bitrate=audio_bitrate,
         use_source_codecs=use_source_codecs,
     )
-    start = None if start_ticks < 0 else start_ticks
-    end = None if end_ticks < 0 else end_ticks
-    output = Path(output_path)
+    start = None if start_ticks == -1 else start_ticks
+    end = None if end_ticks == -1 else end_ticks
+    output = _validate_mcp_export_output_path(output_path, {f".{settings.file_type.lower()}"}, "video export")
     export_project_video(project, output, range_mode=range_mode, settings=settings, start_ticks=start, end_ticks=end)
-    return dumps({"output": str(output), "bytes": output.stat().st_size, "range_mode": range_mode, "file_type": settings.file_type})
+    mirror = mirror_export_to_handoff(project, output, settings.file_type)
+    payload = {"output": str(output), "bytes": output.stat().st_size, "range_mode": range_mode, "file_type": settings.file_type}
+    if mirror is not None:
+        payload["handoff_mirror"] = mirror
+    return dumps(payload)
 
 
 def save_and_notify(project) -> None:
@@ -2708,7 +2782,8 @@ def set_signature_map(project_id: str, numerator: int | None = None, denominator
                 initial["numerator"] = numerator
             if denominator is not None:
                 initial["denominator"] = denominator
-        signature_map = editing.set_signature_map(project, initial, points or [])
+        effective_points = [pt.model_dump(mode="json") for pt in project.signature_map] if points is None else points
+        signature_map = editing.set_signature_map(project, initial, effective_points)
         save_and_notify(project)
     return dumps({
         "time_signature": project.time_signature.model_dump(mode="json"),
@@ -3045,8 +3120,13 @@ def export_project_abc(project_id: str, output_path: str = "", track_id: str = "
     """Export an BDF Studio project's vocal/chord score as ABC notation (optionally writing to output_path)."""
     project = _store().get(project_id)
     if output_path.strip():
-        out, payload = export_abc_file(project, Path(output_path), track_id=track_id or None, include_chords=include_chords, include_ins=include_ins)
-        return dumps({"output": str(out), "bytes": out.stat().st_size, **payload})
+        safe_out = _validate_mcp_export_output_path(output_path, {".abc"}, "ABC export")
+        out, payload = export_abc_file(project, safe_out, track_id=track_id or None, include_chords=include_chords, include_ins=include_ins)
+        mirror = mirror_export_to_handoff(project, out, "abc")
+        result = {"output": str(out), "bytes": out.stat().st_size, **payload}
+        if mirror is not None:
+            result["handoff_mirror"] = mirror
+        return dumps(result)
     return dumps(project_to_abc(project, track_id=track_id or None, include_chords=include_chords, include_ins=include_ins))
 
 
@@ -3175,6 +3255,7 @@ async def install_soundfont_catalog_item(item_id: str) -> str:
     from bdf_studio.engines.fluidsynth import fluidsynth_status
 
     result = await asyncio.to_thread(_render_service().catalog_installer.install_item, item_id)
+    await asyncio.to_thread(notify_soundfont_library, {"action": "installed", "item_id": item_id})
     return dumps({**result, "fluidsynth": fluidsynth_status()})
 
 
@@ -3636,9 +3717,41 @@ def main() -> None:
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     else:
-        # FastMCP's streamable HTTP transport is keyless/local by design; bind localhost
-        # unless the operator explicitly changes host through their own network policy.
-        mcp.run(transport="streamable-http")
+        token = (env_get("BDF_STUDIO_API_TOKEN", "") or "").strip()
+        is_loopback_host = str(args.host or "").strip().lower().strip("[]") in {"127.0.0.1", "localhost", "::1"}
+        if not is_loopback_host and not token:
+            raise SystemExit("streamable-http MCP on a non-loopback host requires BDF_STUDIO_API_TOKEN")
+        if token:
+            import hmac
+
+            import uvicorn
+            from starlette.responses import JSONResponse
+
+            starlette_app = mcp.streamable_http_app()
+
+            async def _auth_asgi(scope, receive, send):
+                if scope.get("type") == "http":
+                    headers = {
+                        k.decode("latin-1").lower(): v.decode("latin-1")
+                        for k, v in (scope.get("headers") or ())
+                    }
+                    provided = headers.get("x-bdf-studio-token", "").strip()
+                    if not provided:
+                        auth_header = headers.get("authorization", "").strip()
+                        if auth_header.lower().startswith("bearer "):
+                            provided = auth_header[7:].strip()
+                    if not provided or not hmac.compare_digest(provided, token):
+                        response = JSONResponse(
+                            {"error": "unauthorized: valid X-BDF-Studio-Token or Bearer token required"},
+                            status_code=401,
+                        )
+                        await response(scope, receive, send)
+                        return
+                await starlette_app(scope, receive, send)
+
+            uvicorn.run(_auth_asgi, host=args.host, port=args.port, log_level="warning")
+        else:
+            mcp.run(transport="streamable-http")
 
 
 if __name__ == "__main__":

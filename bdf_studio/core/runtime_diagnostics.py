@@ -123,7 +123,7 @@ def _is_loopback_host_env() -> bool:
         return False
 
 
-_EMBEDDED_WIN_PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\s;),\"']+")
+_EMBEDDED_WIN_PATH_RE = re.compile(r"[A-Za-z]:[\\/](?:[^\\/;\r\n\"'<>|*?\t]+[\\/])*[^\s;),\"'<>|*?\r\n\t]+")
 _EMBEDDED_POSIX_PATH_RE = re.compile(r"(?<![:/\w])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*")
 
 
@@ -749,12 +749,23 @@ def collect_runtime_diagnostics(
     if fixture_mode:
         warnings.append("BDF_STUDIO_CI_SYNTH_FIXTURE=1 is active (deterministic test fixtures enabled).")
 
+    cache_dir_status: dict[str, Any] = {"configured": False, "status": "ok", "error": None}
+    raw_cache_dir = (env_get("BDF_STUDIO_CACHE_DIR", "") or "").strip()
+    if raw_cache_dir:
+        cache_dir_status["configured"] = True
+        cache_path = Path(raw_cache_dir).expanduser()
+        if cache_path.exists() and not cache_path.is_dir():
+            cache_dir_status["status"] = "error"
+            cache_dir_status["error"] = "BDF_STUDIO_CACHE_DIR points to a non-directory file; cache writes will fail"
+            warnings.append(cache_dir_status["error"])
+
     model_by_id = {m["id"]: m for m in models}
     if ffmpeg["status"] == "missing":
         overall_status = "missing_required"
     elif (
         ffmpeg["status"] == "ok"
         and vc_redist["status"] != "missing"
+        and cache_dir_status["status"] == "ok"
         and model_by_id["soulx_singer"]["status"] == "ready"
         and model_by_id["acestep_15"]["status"] == "ready"
         and memory["status"] != "warning"
@@ -779,6 +790,7 @@ def collect_runtime_diagnostics(
         "memory": memory,
         "ffmpeg": ffmpeg,
         "vc_redist": vc_redist,
+        "cache_dir": cache_dir_status,
         "models": models,
         "diffsinger": _collect_diffsinger_status(data),
         "setup_commands": setup_commands,

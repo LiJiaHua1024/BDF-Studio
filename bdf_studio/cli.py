@@ -406,6 +406,26 @@ def notify_voice_library(payload: dict) -> None:
         pass
 
 
+def notify_soundfont_library(payload: dict) -> None:
+    try:
+        import urllib.request
+        body = json.dumps(dict(payload, event="soundfont_library")).encode("utf-8")
+        request = urllib.request.Request(loopback_server_base_url() + "/api/internal/instrument-library-updated", data=body, headers=loopback_request_headers(), method="POST")
+        urllib.request.urlopen(request, timeout=0.25).read()
+    except Exception:
+        pass
+
+
+_SUPPORTED_TRACK_LANGUAGES = frozenset({
+    "zh", "zh-cn", "mandarin", "cmn",
+    "en", "en-us", "en-gb", "english",
+    "ja", "jp", "japanese",
+    "yue", "cantonese", "zh-hk",
+    "mixed", "multilingual", "zh-en", "en-zh",
+    "mixed-yue", "yue-en", "en-yue", "cantonese-english",
+})
+
+
 def notify_instrument_library(payload: dict) -> None:
     try:
         import urllib.request
@@ -667,6 +687,7 @@ def cmd_organize_project(args) -> None:
     if args.folders is not None:
         metadata["folders"] = normalize_project_folders(args.folders.split(","))
     project.metadata = metadata
+    project.touch()
     project.save(store.path_for(project.id))
     notify_web(project)
     emit(project.model_dump(mode="json"))
@@ -992,6 +1013,8 @@ def cmd_import_audio(args) -> None:
 
 
 def cmd_add_track(args) -> None:
+    if str(args.language or "").strip().lower() not in _SUPPORTED_TRACK_LANGUAGES:
+        raise ValueError(f"unsupported track language '{args.language}'; choose zh, en, ja, yue, mixed, or mixed-yue")
     store, _ = services()
     project = store.get(args.project)
     from bdf_studio.engines.diffsinger import resolve_diffsinger_quality_steps
@@ -2754,6 +2777,7 @@ def cmd_soundfont(args) -> None:
         if item.category != "gm_soundfont":
             raise ValueError(f"Item {args.item_id} is not a GM SoundFont catalog entry")
         res = service.catalog_installer.install_item(args.item_id)
+        notify_soundfont_library({"action": "installed", "item_id": args.item_id})
         emit({**res, "fluidsynth": fluidsynth_status()})
         return
     raise ValueError(f"unsupported soundfont action: {action}")
@@ -3994,7 +4018,7 @@ def build_parser() -> argparse.ArgumentParser:
     hp.add_argument("clip")
     hp.set_defaults(func=cmd_handoff)
 
-    p = sub.add_parser("export")
+    p = sub.add_parser("export", allow_abbrev=False)
     p.add_argument("project")
     p.add_argument("format", choices=["abc", "mid", "lrc", "ustx", "ufdata", "svp", "vpr", "wav", "stems", "mp3", "flac", "ogg", "mp4", "video"])
     p.add_argument("output")

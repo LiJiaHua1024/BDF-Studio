@@ -18,6 +18,7 @@ from bdf_studio.core.platform_utils import (
     sanitize_windows_verbatim_runtime_paths,
     utf8_subprocess_env,
 )
+from bdf_studio.core.runtime_diagnostics import _redact_string_paths
 from bdf_studio.engines.processes import popen_kwargs, terminate_process_tree
 
 sanitize_windows_verbatim_runtime_paths()
@@ -162,7 +163,7 @@ class BootstrapInstallManager:
             self.event_bus.publish("system_install", snapshot)
 
     def _append_log_locked(self, line: str) -> None:
-        text = line.rstrip("\r\n")
+        text = _redact_string_paths(line.rstrip("\r\n"))
         if not text:
             return
         if self._logs and _PROGRESS_LINE_RE.search(text) and _PROGRESS_LINE_RE.search(self._logs[-1]):
@@ -176,7 +177,7 @@ class BootstrapInstallManager:
         if match:
             current = int(match.group(1))
             total = max(1, int(match.group(2)))
-            stage_text = match.group(3).strip()
+            stage_text = _redact_string_paths(match.group(3).strip())
             self._stage = stage_text
             self._progress = max(self._progress, min(0.95, 0.05 + 0.88 * (current - 1) / total))
 
@@ -249,7 +250,7 @@ class BootstrapInstallManager:
                 self._thread = None
                 self._status = "failed"
                 self._finished_at = time.time()
-                self._error = str(exc)
+                self._error = _redact_string_paths(str(exc))
                 self._stage = "Installer failed to start"
                 self._append_log_locked(f"Installer launch error: {exc}")
                 start_error = exc
@@ -290,7 +291,7 @@ class BootstrapInstallManager:
                 if self._id == run_id:
                     self._status = "failed"
                     self._finished_at = time.time()
-                    self._error = str(exc)
+                    self._error = _redact_string_paths(str(exc))
                     self._stage = "Installer failed to start"
                     self._append_log_locked(f"Installer launch error: {exc}")
             self._publish(force=True)
@@ -338,7 +339,7 @@ class BootstrapInstallManager:
                 self._status = "failed"
                 self._stage = f"Installer exited with code {returncode}"
                 tail = [line.strip() for line in self._logs[-6:] if line.strip()]
-                self._error = tail[-1] if tail else f"Installer failed with exit code {returncode}"
+                self._error = _redact_string_paths(tail[-1]) if tail else f"Installer failed with exit code {returncode}"
         self._publish(force=True)
 
     @staticmethod

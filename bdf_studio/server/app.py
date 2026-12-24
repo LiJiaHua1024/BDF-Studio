@@ -1171,14 +1171,14 @@ class DiffSingerImportPathRequest(StrictRequestModel):
 
 class DiffSingerPredictPitchRequest(StrictRequestModel):
     voicebank_id: str = ""
-    steps: int = Field(default=12, ge=1, le=50)
+    steps: int = Field(default=12, ge=1, le=200)
     start_ticks: int | None = Field(default=None, ge=0)
     end_ticks: int | None = Field(default=None, ge=0)
 
 
 class DiffSingerBakePitchRequest(StrictRequestModel):
     voicebank_id: str = ""
-    steps: int = Field(default=12, ge=1, le=50)
+    steps: int = Field(default=12, ge=1, le=200)
     start_ticks: int | None = Field(default=None, ge=0)
     end_ticks: int | None = Field(default=None, ge=0)
     sample_step_ms: float = Field(default=40.0, ge=15.0, le=250.0)
@@ -1673,19 +1673,32 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
     """
     awareness = float(incoming.updated_at or 0)
     acknowledged_jobs = set(incoming.render_job_awareness or {})
+    stale_incoming = float(incoming.updated_at or 0) + 1e-6 < float(current.updated_at or 0)
     incoming_tracks = {track.id: track for track in incoming.tracks}
     for current_track in current.tracks:
         incoming_track = incoming_tracks.get(current_track.id)
         if incoming_track is None:
             if _unacknowledged_render_job(current_track.created_by_job_id, awareness, acknowledged_jobs):
                 incoming.tracks.append(current_track.model_copy(deep=True))
+            elif stale_incoming and not current_track.created_by_job_id:
+                incoming.tracks.append(current_track.model_copy(deep=True))
             continue
 
-        incoming_track.render_path = current_track.render_path
-        incoming_track.render_revision = current_track.render_revision
-        incoming_track.render_fingerprint = current_track.render_fingerprint
-        if current_track.vocal_render_mode:
-            incoming_track.vocal_render_mode = current_track.vocal_render_mode
+        track_render_job_id = _render_job_id_for_path(current_track.render_path, current.id) if current_track.render_path else None
+        intentionally_cleared_render = bool(
+            track_render_job_id
+            and track_render_job_id in acknowledged_jobs
+            and not stale_incoming
+            and incoming_track.render_path is None
+            and int(incoming_track.render_revision or 0) == 0
+            and incoming_track.render_fingerprint is None
+        )
+        if not intentionally_cleared_render:
+            incoming_track.render_path = current_track.render_path
+            incoming_track.render_revision = current_track.render_revision
+            incoming_track.render_fingerprint = current_track.render_fingerprint
+            if current_track.vocal_render_mode:
+                incoming_track.vocal_render_mode = current_track.vocal_render_mode
 
         current_vocal_clips = {clip.id: clip for clip in (current_track.vocal_clips or [])}
         for incoming_vc in incoming_track.vocal_clips or []:
@@ -1850,7 +1863,8 @@ def internal_voice_library_updated(payload: dict[str, Any]):
 @app.post("/api/internal/instrument-library-updated")
 def internal_instrument_library_updated(payload: dict[str, Any]):
     action = str(payload.get("action") or "updated")
-    event_bus.publish("instrument_library", dict(payload, action=action))
+    event_name = "soundfont_library" if payload.get("event") == "soundfont_library" else "instrument_library"
+    event_bus.publish(event_name, dict(payload, action=action))
     return {"ok": True}
 
 
@@ -2405,27 +2419,43 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
 
     def _run_desktop_import() -> Project:
         nonlocal package_dir
+        valid_explicit_kinds = {
+            "audio",
+            "bdfproj",
+            "bdf_json",
+            "midi",
+            "mid",
+            "musicxml",
+            "xml",
+            "mxl",
+            "ufdata",
+            "ustx",
+            "project",
+            "svp",
+        }
+        if kind and kind != "auto" and kind not in valid_explicit_kinds:
+            raise HTTPException(422, f"unsupported desktop project import kind: {payload.kind}")
         if kind == "audio":
             source = validate_readable_file(payload.path, PROJECT_AUDIO_IMPORT_SUFFIXES, label="audio import")
             loaded = project_from_audio(source, source.stem)
-        elif kind in {"bdfproj", "bdf_json"} or lower_path.endswith((".bdfproj", ".bdf.json")):
+        elif kind in {"bdfproj", "bdf_json"} or (kind in {"", "auto"} and lower_path.endswith((".bdfproj", ".bdf.json"))):
             source = validate_readable_file(payload.path, {".bdfproj", ".json"}, label="BDF Studio project import")
             loaded = Project.load(source)
             if store.path_for(loaded.id).exists():
                 loaded.id = new_id("proj")
-        elif kind in {"midi", "mid"} or suffix in {".mid", ".midi"}:
+        elif kind in {"midi", "mid"} or (kind in {"", "auto"} and suffix in {".mid", ".midi"}):
             source = validate_readable_file(payload.path, {".mid", ".midi"}, label="MIDI import")
             loaded = _import_midi_safe(source, title=source.stem, general_midi=payload.general_midi)
-        elif kind in {"musicxml", "xml", "mxl"} or suffix in {".musicxml", ".xml", ".mxl"}:
+        elif kind in {"musicxml", "xml", "mxl"} or (kind in {"", "auto"} and suffix in {".musicxml", ".xml", ".mxl"}):
             source = validate_readable_file(payload.path, {".musicxml", ".xml", ".mxl"}, label="MusicXML import")
             loaded = import_musicxml(source, title=source.stem, mode=payload.musicxml_mode, lyric_verse=payload.lyric_verse or None)
-        elif kind == "ufdata" or suffix == ".ufdata":
+        elif kind == "ufdata" or (kind in {"", "auto"} and suffix == ".ufdata"):
             source = validate_readable_file(payload.path, {".ufdata"}, label="UFDATA import")
             loaded = import_ufdata(source)
-        elif kind in {"ustx", "project"} or suffix in {".ustx", ".zip"}:
+        elif kind in {"ustx", "project"} or (kind in {"", "auto"} and suffix in {".ustx", ".zip"}):
             source = validate_readable_file(payload.path, {".ustx", ".zip"}, label="USTX import")
             loaded, package_dir = _import_ustx_project_from_source(source)
-        elif kind == "svp" or suffix == ".svp":
+        elif kind == "svp" or (kind in {"", "auto"} and suffix == ".svp"):
             source = validate_readable_file(payload.path, {".svp"}, label="SVP import")
             loaded = import_svp(source, title=source.stem)
         else:
@@ -3465,9 +3495,19 @@ def desktop_export_template_package(payload: DesktopTemplateExportRequest, reque
 
 @app.post("/api/projects/{project_id}/templates")
 def save_project_template(project_id: str, request: TemplateSaveRequest):
+    from bdf_studio.core.voice_library import PREMADE_VOICE_ROOT
+
     try:
         project = store.get(project_id)
-        template = template_library.save_template(project, request.name, request.description, request.tags, voice_profiles=voice_library.list())
+        allowed_roots = [DATA, PREMADE_VOICE_ROOT, store.root.parent, template_library.root.parent]
+        template = template_library.save_template(
+            project,
+            request.name,
+            request.description,
+            request.tags,
+            voice_profiles=voice_library.list(),
+            allowed_media_roots=allowed_roots,
+        )
     except KeyError as exc:
         raise HTTPException(404, "project not found") from exc
     except ValueError as exc:
@@ -5499,6 +5539,13 @@ async def _create_and_enqueue_job(project_id: str, mode: RenderMode, *args, **kw
                 raise HTTPException(404, f"track not found: {track_arg}") from exc
             if target_track.frozen is not None:
                 raise HTTPException(409, f'track "{target_track.name}" is frozen; unfreeze it before rendering')
+        for key in ("source_audio", "reference_voice"):
+            raw_path = kwargs.get(key)
+            if isinstance(raw_path, str) and raw_path.startswith("/uploads/"):
+                rel_name = Path(urllib.parse.unquote(raw_path[len("/uploads/"):])).name
+                resolved_upload = (UPLOADS / rel_name).resolve()
+                if resolved_upload.parent == UPLOADS.resolve() and resolved_upload.is_file():
+                    kwargs[key] = str(resolved_upload)
         if is_remote_mode():
             existing_paths = _collect_project_media_paths(project)
             for key in ("source_audio", "reference_voice"):
@@ -5873,7 +5920,17 @@ async def render_text2music(project_id: str, request: RenderRequest):
 
 @app.post("/api/projects/{project_id}/render/repaint")
 async def render_repaint(project_id: str, request: RenderRequest):
-    return await _create_and_enqueue_job(project_id, RenderMode.REPAINT, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=request.start_s, end_s=request.end_s, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
+    if request.start_s is None or request.end_s is None:
+        raise HTTPException(422, "repaint requires start_s and end_s")
+    start_val = float(request.start_s)
+    end_val = float(request.end_s)
+    if not math.isfinite(start_val) or not math.isfinite(end_val):
+        raise HTTPException(422, "repaint start_s and end_s must be finite")
+    if start_val < 0.0:
+        raise HTTPException(422, "repaint start_s must be nonnegative")
+    if end_val != -1 and end_val <= start_val:
+        raise HTTPException(422, "repaint end must be greater than start")
+    return await _create_and_enqueue_job(project_id, RenderMode.REPAINT, request.track_id, source_audio=request.source_audio, caption=request.caption, lyrics=request.lyrics, start_s=start_val, end_s=end_val, clip_id=request.clip_id, cover_strength=request.cover_strength, repaint_strength=request.repaint_strength)
 
 
 @app.post("/api/projects/{project_id}/render/separate")
@@ -6038,8 +6095,12 @@ def delete_voice(voice_id: str, unassign: bool = False):
 def _safe_bg_catalog(fn) -> None:
     try:
         fn()
-    except Exception:
-        pass
+    except Exception as exc:
+        from bdf_studio.core.runtime_diagnostics import _redact_string_paths
+
+        sanitized = _redact_string_paths(str(exc))
+        logger.warning("Background catalog operation failed: %s", sanitized)
+        event_bus.publish("catalog_install_error", {"ok": False, "error": sanitized})
 
 
 @app.get("/api/diffsinger/status")
@@ -6218,7 +6279,8 @@ async def upload_file(file: Annotated[UploadFile, File(...)]):
         destination.unlink(missing_ok=True)
         raise
     publish_media_library("created", entry)
-    return {"path": str(destination), "name": safe, "size": destination.stat().st_size}
+    reported_path = f"/uploads/{destination.name}" if is_remote_mode() else str(destination)
+    return {"path": reported_path, "uri": f"/uploads/{destination.name}", "name": safe, "size": destination.stat().st_size}
 
 
 AUDIO_MEDIA_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape"}
@@ -7053,7 +7115,6 @@ def _write_project_export(
     safe_title = sanitize_filename_component(raw_title, fallback="bdf-studio", preserve_spaces=True)
     safe_pid = sanitize_filename_component(project.id, fallback="project")
     export_dir = EXPORTS / safe_pid
-    export_dir.mkdir(parents=True, exist_ok=True)
     mapping = {
         "abc": (lambda p, out: export_abc_file(p, out)[0], export_dir / f"{safe_title}.abc"),
         "mid": (export_midi, export_dir / f"{safe_title}.mid"),
@@ -7063,6 +7124,9 @@ def _write_project_export(
         "svp": (export_svp, export_dir / f"{safe_title}.svp"),
         "vpr": (export_vpr, export_dir / f"{safe_title}.vpr"),
     }
+    supported_formats = {"wav", "stems", "mp3", "flac", "ogg", "mp4", "video", *mapping.keys()}
+    if fmt not in supported_formats:
+        raise HTTPException(400, f"unsupported export format: {fmt}")
     if (start_ticks is None) != (end_ticks is None):
         raise HTTPException(422, "export range requires both start_ticks and end_ticks")
     if start_ticks is not None and (start_ticks < 0 or end_ticks <= start_ticks):
@@ -7076,6 +7140,7 @@ def _write_project_export(
         raise HTTPException(422, "track_ids requires a MIDI/UFDATA score export range")
     if parsed_track_ids and fmt not in {"mid", "ufdata"}:
         raise HTTPException(422, "track_ids is currently supported only for MIDI/UFDATA score-range export")
+    export_dir.mkdir(parents=True, exist_ok=True)
     try:
         if fmt == "wav":
             path = export_dir / f"{safe_title}.wav"
@@ -7359,7 +7424,7 @@ def run(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=int(env_get("BDF_STUDIO_PORT", "8787")))
     parser.add_argument("--api-token", default=env_get("BDF_STUDIO_API_TOKEN", ""))
     parser.add_argument("--open-browser", action="store_true")
-    args, _ = parser.parse_known_args(argv)
+    args = parser.parse_args(argv)
     remote = not _is_loopback_host(args.host)
     token = str(args.api_token or "").strip()
     if remote and not token:

@@ -33,10 +33,16 @@ def test_w29_d5_01_and_04_remote_guards_and_symlink_rejection(tmp_path: Path, mo
 
     monkeypatch.setattr(app_mod, "is_remote_mode", lambda: True)
     monkeypatch.delenv("BDF_STUDIO_ALLOW_REMOTE_INSTALL", raising=False)
+    monkeypatch.delenv("BDF_STUDIO_API_TOKEN", raising=False)
     client = TestClient(app_mod.app)
-    r_log = client.post("/api/system/log/open-directory")
+    # Fail-closed remote auth requires a configured token before route guards execute.
+    assert client.post("/api/system/log/open-directory").status_code == 401
+    assert client.post("/api/diffsinger/import", json={"path": str(tmp_path)}).status_code == 401
+    monkeypatch.setenv("BDF_STUDIO_API_TOKEN", "w29-remote-test-token")
+    headers = {"X-BDF-Studio-Token": "w29-remote-test-token"}
+    r_log = client.post("/api/system/log/open-directory", headers=headers)
     assert r_log.status_code == 403
-    r_ds = client.post("/api/diffsinger/import", json={"path": str(tmp_path)})
+    r_ds = client.post("/api/diffsinger/import", json={"path": str(tmp_path)}, headers=headers)
     assert r_ds.status_code == 403
 
     # DiffSinger _import_directory rejects symlinked entries before copying

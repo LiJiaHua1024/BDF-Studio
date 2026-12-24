@@ -587,6 +587,8 @@ def resolve_repaint_target(project: Project, source_audio: str | None, clip_id: 
     """
     if not math.isfinite(float(start_s)) or not math.isfinite(float(end_s)):
         raise ValueError("repaint start_s and end_s must be finite")
+    if float(start_s) < 0.0:
+        raise ValueError("repaint start_s must be nonnegative")
     if end_s != -1 and end_s <= start_s:
         raise ValueError("repaint end must be greater than start")
     candidates: list[tuple[Track, AudioClip]] = []

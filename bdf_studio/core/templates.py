@@ -40,6 +40,10 @@ MAX_TEMPLATE_PACKAGE_UNCOMPRESSED_BYTES = 3 * 1024**3
 MAX_TEMPLATE_METADATA_BYTES = 4 * 1024**2
 MAX_TEMPLATE_PROJECT_BYTES = 64 * 1024**2
 MAX_TEMPLATE_VOICE_REFERENCES = 64
+_ALLOWED_TEMPLATE_MEDIA_SUFFIXES = frozenset({
+    ".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".aiff", ".aif", ".ape",
+    ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v",
+})
 
 
 def _clean_text(value: str, label: str, maximum: int) -> str:
@@ -489,7 +493,15 @@ class LocalTemplateLibrary:
         templates.sort(key=lambda item: (-(float(item.get("updated_at") or 0)), str(item.get("name", "")).lower()))
         return templates
 
-    def save_template(self, project: Project, name: str, description: str = "", tags: list[str] | None = None, voice_profiles: Iterable[Any] | None = None) -> dict[str, Any]:
+    def save_template(
+        self,
+        project: Project,
+        name: str,
+        description: str = "",
+        tags: list[str] | None = None,
+        voice_profiles: Iterable[Any] | None = None,
+        allowed_media_roots: Iterable[Path] | None = None,
+    ) -> dict[str, Any]:
         template_name = _clean_text(name, "name", 80)
         if not template_name:
             raise ValueError("template name must be non-empty")
@@ -503,6 +515,17 @@ class LocalTemplateLibrary:
         missing = [path for path in required if not Path(path).is_file()]
         if missing:
             raise ValueError("template cannot be saved because required project media is missing: " + ", ".join(missing[:4]))
+        resolved_roots = [Path(root).expanduser().resolve() for root in allowed_media_roots] if allowed_media_roots is not None else None
+        for raw_path in required:
+            candidate = Path(raw_path)
+            if candidate.is_symlink():
+                raise ValueError(f"template media reference must not be a symbolic link: {candidate.name}")
+            if candidate.suffix.lower() not in _ALLOWED_TEMPLATE_MEDIA_SUFFIXES:
+                raise ValueError(f"template media reference must be a supported audio or video file: {candidate.name}")
+            if resolved_roots is not None:
+                resolved = candidate.resolve()
+                if not any(resolved.is_relative_to(root) for root in resolved_roots):
+                    raise ValueError(f"template media reference is outside managed workspace directories: {candidate.name}")
 
         template_id = new_id("template")
         temporary = self.root / f".tmp-{template_id}"
@@ -614,6 +637,12 @@ class LocalTemplateLibrary:
         try:
             mapping: dict[str, str] = {}
             payload = project.model_dump(mode="json")
+            valid_asset_names = {str(item["asset"]) for item in assets}
+            for raw in _walk_strings(payload):
+                if isinstance(raw, str) and raw.startswith(TEMPLATE_ASSET_URI_PREFIX):
+                    asset_name = _asset_name_from_uri(raw)
+                    if asset_name is None or asset_name not in valid_asset_names:
+                        raise ValueError("template project payload references an unknown asset")
             for item in assets:
                 source = self._template_dir(template_id) / "assets" / item["asset"]
                 destination = instance_assets / item["asset"]
