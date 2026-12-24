@@ -405,10 +405,14 @@ function RenderPanel(props: Props) {
   }, [])
 
   const instrumentOptions = instrumentCatalog?.instruments?.length ? instrumentCatalog.instruments : [{ name: 'violin', category: 'Strings' }]
-  const activeJobs = props.jobs.filter(j => j.project_id === props.project.id).slice(0, 8)
-  const latestDiagnostic = activeJobs.find(j => j.diagnostic_path)?.diagnostic_path
-  const hasActiveJobs = activeJobs.some(job => job.status === 'queued' || job.status === 'running')
-  const hasFailedJobs = activeJobs.some(job => job.status === 'failed')
+  const projectJobs = props.jobs.filter(j => j.project_id === props.project.id)
+  const liveProjectJobs = projectJobs.filter(j => j.status === 'queued' || j.status === 'running')
+  const finishedProjectJobs = projectJobs.filter(j => j.status !== 'queued' && j.status !== 'running')
+  const activeJobs = [...liveProjectJobs, ...finishedProjectJobs.slice(0, Math.max(8, 24 - liveProjectJobs.length))]
+  const hiddenJobsCount = Math.max(0, projectJobs.length - activeJobs.length)
+  const latestDiagnostic = projectJobs.find(j => j.diagnostic_path)?.diagnostic_path
+  const hasActiveJobs = liveProjectJobs.length > 0
+  const hasFailedJobs = projectJobs.some(job => job.status === 'failed')
   const selectedTrackVocalJob = props.track?.type === 'vocal'
     ? props.jobs.find(j => j.project_id === props.project.id && j.track_id === props.track!.id && j.mode === 'svs_score')
     : undefined
@@ -3613,9 +3617,14 @@ function RenderPanel(props: Props) {
         {activeJobs.length === 0 && <div className="empty-state">{t('No renders yet')}</div>}
         {activeJobs.map(job => {
           const jobPercent = job.status === 'running' ? Math.min(99, Math.round(job.progress * 100)) : Math.round(job.progress * 100)
+          const clipVals = job.status === 'running' && job.clip_progress ? Object.values(job.clip_progress).filter(v => Number.isFinite(v)) : []
+          const activeClipPercent = clipVals.length ? Math.min(99, Math.round(Math.max(...clipVals) * 100)) : null
+          const progressText = activeClipPercent !== null && activeClipPercent !== jobPercent
+            ? t('Overall {overall}% · Clip {clip}%', { overall: jobPercent, clip: activeClipPercent })
+            : `${jobPercent}%`
           return (
           <div key={job.id} className={`job-card ${job.status}`}>
-            <div className="job-row"><strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong><span>{tStatus(job.status, locale)} · {jobPercent}%</span></div>
+            <div className="job-row"><strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong><span>{tStatus(job.status, locale)} · {progressText}</span></div>
             <div className="progress"><div style={{ width: `${jobPercent}%` }} /></div>
             <div className="job-message">{formatRuntimeMessage(job.error || job.message, locale)}</div>
             {(job.status === 'failed' || Boolean(job.error)) && (
@@ -3656,6 +3665,9 @@ function RenderPanel(props: Props) {
           </div>
           )
         })}
+        {hiddenJobsCount > 0 && (
+          <div className="unison-hint">{t('+{count} older completed jobs hidden', { count: hiddenJobsCount })}</div>
+        )}
       </section>
 
       {latestDiagnostic && renderFileUrl(latestDiagnostic) && (

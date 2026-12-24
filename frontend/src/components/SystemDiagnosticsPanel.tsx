@@ -617,9 +617,10 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     }, 1800)
   }
 
-  const overallLabel = (status: RuntimeDiagnostics['overall_status']): string => {
+  const overallLabel = (status: RuntimeDiagnostics['overall_status'], diag?: RuntimeDiagnostics | null): string => {
     if (status === 'ready') return t('All Engines Ready')
     if (status === 'missing_required') return t('Action Needed')
+    if (diag?.gpu?.status === 'ok') return t('Partial / Missing Models')
     return t('Partial / CPU Mode')
   }
 
@@ -927,7 +928,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <div className="sys-diag-badges">
             <span className={`sys-diag-pill ${overallBadgeClass(data.overall_status)}`}>
               <span className="sys-diag-dot" aria-hidden="true" />
-              {overallLabel(data.overall_status)}
+              {overallLabel(data.overall_status, data)}
             </span>
             {data.fixture_mode && <span className="sys-diag-pill is-info">{t('Fixture Mode')}</span>}
           </div>
