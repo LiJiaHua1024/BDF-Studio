@@ -88,6 +88,11 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
     selected_track_ids = None if track_ids is None else {str(track_id) for track_id in track_ids if str(track_id)}
     if track_ids is not None and not selected_track_ids:
         raise ValueError("score range track_ids must contain at least one non-empty track id")
+    if selected_track_ids is not None:
+        existing_track_ids = {track.id for track in project.tracks}
+        missing_track_ids = sorted(selected_track_ids - existing_track_ids)
+        if missing_track_ids:
+            raise ValueError(f"unknown score export track ids: {', '.join(missing_track_ids)}")
 
     sliced = project.model_copy(deep=True)
     sliced.tracks = []
@@ -120,8 +125,17 @@ def slice_project_score_range(project: Project, start_ticks: int, end_ticks: int
                 notes.append(item)
             track.notes = notes
             track.vocal_clips = []
-            track.automation = VocalAutomation()
-            track.automation.pitch_cents = _slice_envelope(effective_automation.pitch_cents, start, end)
+            track.automation = VocalAutomation(
+                pitch_cents=_slice_envelope(effective_automation.pitch_cents, start, end),
+                dynamic=_slice_envelope(effective_automation.dynamic, start, end),
+                air=_slice_envelope(effective_automation.air, start, end),
+                falsetto=_slice_envelope(effective_automation.falsetto, start, end),
+                tension=_slice_envelope(effective_automation.tension, start, end),
+                energy=_slice_envelope(effective_automation.energy, start, end),
+                gender=_slice_envelope(effective_automation.gender, start, end),
+                volume=_slice_envelope(effective_automation.volume, start, end),
+                pan=_slice_envelope(effective_automation.pan, start, end),
+            )
             track.midi_clips = []
         else:
             clips = []

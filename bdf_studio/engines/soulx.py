@@ -327,12 +327,14 @@ def _mixed_cantonese_english_tokens(text: str, phoneset: set[str]) -> list[str]:
 
 
 def _canonical_language(language: str) -> str:
-    lowered = language.lower()
-    if lowered.startswith("en"):
+    lowered = str(language or "").strip().lower()
+    if lowered in {"en", "en-us", "en-gb", "english"} or lowered.startswith("en-"):
         return "English"
     if lowered in {"yue", "cantonese", "zh-hk"}:
         return "Cantonese"
-    return "Mandarin"
+    if lowered in {"zh", "zh-cn", "mandarin", "cmn", "mixed", "multilingual", "zh-en", "en-zh"}:
+        return "Mandarin"
+    raise PhonemeError(f"SoulX-Singer language unsupported: {language}")
 
 
 def _metadata_language_for_track(track: Track) -> str:

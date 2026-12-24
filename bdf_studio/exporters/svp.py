@@ -229,10 +229,12 @@ def export_svp(project: Project, output_path: Path) -> Path:
             raise ValueError(f"Track {track.name!r} volume must be finite")
         if not math.isfinite(track_pan):
             raise ValueError(f"Track {track.name!r} pan must be finite")
+        raw_color = str(track.color or "").strip().lstrip("#")
+        disp_color = raw_color.lower() if len(raw_color) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in raw_color) else "7c5cff"
         tracks.append(
             {
                 "name": track.name,
-                "dispColor": track.color.lstrip("#"),
+                "dispColor": disp_color,
                 "dispOrder": index,
                 "renderEnabled": True,
                 "mixer": {

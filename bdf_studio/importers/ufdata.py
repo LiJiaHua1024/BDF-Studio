@@ -66,6 +66,8 @@ def _array_field(owner: dict, key: str, label: str) -> list:
 
 
 def _integer(value: object, label: str) -> int:
+    if isinstance(value, bool):
+        raise RuntimeError(f"invalid Ufdata {label}: boolean not allowed")
     try:
         return int(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError) as exc:
@@ -73,6 +75,8 @@ def _integer(value: object, label: str) -> int:
 
 
 def _floating(value: object, label: str) -> float:
+    if isinstance(value, bool):
+        raise RuntimeError(f"invalid Ufdata {label}: boolean not allowed")
     try:
         out = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError) as exc:
@@ -95,7 +99,10 @@ def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
         raise RuntimeError("invalid Ufdata pitch: ticks/values must be arrays")
     if len(ticks) != len(values):
         raise RuntimeError("invalid Ufdata pitch: ticks/values length mismatch")
-    absolute = bool(raw_pitch.get("isAbsolute", False))
+    raw_abs = raw_pitch.get("isAbsolute", False)
+    if raw_abs is not None and not isinstance(raw_abs, bool):
+        raise RuntimeError("invalid Ufdata pitch: isAbsolute must be boolean")
+    absolute = bool(raw_abs)
     points: list[EnvelopePoint] = []
     for tick, value in zip(ticks, values, strict=False):
         tick = _integer(tick, "pitch tick")
@@ -122,7 +129,7 @@ def import_ufdata(path: Path, title: str | None = None, *, default_title: str | 
     """Import a UtaFormatix `.ufdata` JSON project at 480 ticks/beat."""
     path = Path(path)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        raw = json.loads(path.read_text(encoding="utf-8").lstrip("\ufeff"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"invalid Ufdata JSON: {exc}") from exc
     format_version = _integer(raw.get("formatVersion", 0), "formatVersion") if isinstance(raw, dict) else 0
@@ -165,7 +172,7 @@ def import_ufdata(path: Path, title: str | None = None, *, default_title: str | 
         bar = _integer(item.get("measurePosition", 0), "time signature")
         numerator = _integer(item.get("numerator", 0), "time signature")
         denominator = _integer(item.get("denominator", 0), "time signature")
-        if bar < 0 or numerator <= 0 or denominator <= 0:
+        if bar < 0 or not 1 <= numerator <= 32 or denominator not in {1, 2, 4, 8, 16, 32}:
             raise RuntimeError("invalid Ufdata time signature")
         signatures[bar] = (numerator, denominator)
     if signatures:

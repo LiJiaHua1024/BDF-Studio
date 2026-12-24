@@ -389,7 +389,7 @@ def export_project_video(
         staged = tempdir / output_path.name
         cmd.append(str(staged))
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **subprocess_no_window_kwargs())
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f"ffmpeg Export Video invocation failed: {exc}") from exc
         if result.returncode != 0:

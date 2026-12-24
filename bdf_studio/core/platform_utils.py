@@ -350,7 +350,7 @@ def ffmpeg_filter_path(path: Path | str) -> str:
     # escape characters themselves plus [],; are significant). Apply both
     # escaping passes instead of shell-style single-quote concatenation, which
     # FFmpeg does not implement and which drops apostrophes in real paths.
-    option_escaped = text.replace(":", "\\:").replace("'", "\\'")
+    option_escaped = text.replace(":", "\\:").replace("'", "\\'").replace("=", "\\=")
     return (
         option_escaped.replace("\\", "\\\\")
         .replace("'", "\\'")

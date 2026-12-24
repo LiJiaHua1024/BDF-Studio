@@ -334,12 +334,15 @@ def _quantize_monophonic_events(
     *,
     unit_ticks: float,
     total_units: int,
+    warnings: list[str] | None = None,
+    voice_label: str = "vocal",
 ) -> list[tuple[int, int, int]]:
     """Quantize (start_ticks, duration_ticks, pitch) tuples into non-overlapping 16th-unit spans."""
     if not items or unit_ticks <= 0:
         return []
     ordered = sorted(items, key=lambda item: (item[0], -item[2]))
     raw: list[tuple[int, int, int]] = []
+    polyphonic_dropped = 0
     for start_ticks, duration_ticks, pitch in ordered:
         u_start = max(0, int(round(start_ticks / unit_ticks)))
         u_dur = max(1, int(round(duration_ticks / unit_ticks)))
@@ -351,9 +354,14 @@ def _quantize_monophonic_events(
             if u_start < prev_e:
                 if u_start <= prev_s:
                     # Polyphonic simultaneous notes -> keep the higher note (already sorted -pitch).
+                    polyphonic_dropped += 1
                     continue
                 raw[-1] = (prev_s, u_start, prev_p)
         raw.append((u_start, u_end, int(pitch)))
+    if polyphonic_dropped > 0 and warnings is not None:
+        warnings.append(
+            f"ABC {voice_label} voice collapsed {polyphonic_dropped} simultaneous polyphonic note(s) by keeping the highest pitch"
+        )
     return [item for item in raw if item[1] > item[0]]
 
 
@@ -498,14 +506,25 @@ def project_to_abc(
 
     chord_at_unit: dict[int, str] = {}
     if include_chords and chord_events:
+        unknown_qualities: list[str] = []
+        chord_collisions = 0
         for start_ticks, _dur_ticks, chord in chord_events:
+            if chord.quality not in _CHORD_SUFFIX and chord.quality not in unknown_qualities:
+                unknown_qualities.append(str(chord.quality))
             u = max(0, min(total_units - 1, int(round(start_ticks / unit_ticks))))
-            chord_at_unit[u] = chord_to_abc_symbol(chord, prefer_flats=prefer_flats)
+            symbol = chord_to_abc_symbol(chord, prefer_flats=prefer_flats)
+            if u in chord_at_unit and chord_at_unit[u] != symbol:
+                chord_collisions += 1
+            chord_at_unit[u] = symbol
+        if unknown_qualities:
+            warnings.append(f"ABC chord export encountered unknown chord quality(ies): {', '.join(unknown_qualities)}")
+        if chord_collisions > 0:
+            warnings.append(f"ABC chord export collapsed {chord_collisions} chord collision(s) quantized to the same 16th-note grid slot")
 
     vocal_raw = [(int(n.start_ticks), int(n.duration_ticks), int(n.pitch)) for n in vocal_notes]
-    quantized_vocal = _quantize_monophonic_events(vocal_raw, unit_ticks=unit_ticks, total_units=total_units)
+    quantized_vocal = _quantize_monophonic_events(vocal_raw, unit_ticks=unit_ticks, total_units=total_units, warnings=warnings, voice_label="vocal")
 
-    quantized_ins = _quantize_monophonic_events(ins_events_raw, unit_ticks=unit_ticks, total_units=total_units)
+    quantized_ins = _quantize_monophonic_events(ins_events_raw, unit_ticks=unit_ticks, total_units=total_units, warnings=warnings, voice_label="instrument")
     has_ins_voice = bool(include_ins and quantized_ins)
 
     init_sig = project.signature_at_bar(0)

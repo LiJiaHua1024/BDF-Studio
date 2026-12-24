@@ -67,6 +67,14 @@ def _int(value: Any, label: str) -> int:
         raise ValueError(f"invalid SVP project: {label} must be an integer") from exc
 
 
+def _bool(value: Any, label: str, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ValueError(f"invalid SVP project: {label} must be boolean")
+    return value
+
+
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -89,11 +97,15 @@ def _parse_svp_curve(raw_curve: Any, mapper, *, offset_ticks: int = 0) -> list[E
     if not isinstance(raw_curve, dict):
         return []
     raw_points = _array(raw_curve.get("points"), "curve points")
+    if len(raw_points) % 2 != 0:
+        raise ValueError("invalid SVP project: curve points array must have even length")
     out: list[EnvelopePoint] = []
-    for idx in range(0, len(raw_points) - 1, 2):
-        ticks = max(0, offset_ticks + _ticks_from_blicks(_float(raw_points[idx], "curve point blick")))
+    for idx in range(0, len(raw_points), 2):
+        raw_ticks = offset_ticks + _ticks_from_blicks(_float(raw_points[idx], "curve point blick"))
+        if raw_ticks < 0:
+            raise ValueError("invalid SVP project: curve point blick cannot be negative")
         val = _float(raw_points[idx + 1], "curve point value")
-        out.append(EnvelopePoint(ticks=ticks, value=float(mapper(val))))
+        out.append(EnvelopePoint(ticks=raw_ticks, value=float(mapper(val))))
     out.sort(key=lambda p: p.ticks)
     return out
 
@@ -165,11 +177,15 @@ def import_svp(path: Path, title: str | None = None) -> Project:
     """Import a Synthesizer V Studio JSON project (.svp) into an BDF Studio Project."""
     path = Path(path)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8").lstrip("\ufeff"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise _svp_error(str(exc)) from exc
     if not isinstance(raw, dict) or "tracks" not in raw:
         raise _svp_error("missing tracks")
+    if "version" in raw and raw["version"] is not None:
+        raw_version = raw["version"]
+        if isinstance(raw_version, bool) or not isinstance(raw_version, int) or not 1 <= raw_version <= 200:
+            raise _svp_error(f"unsupported SVP version: {raw_version!r}")
 
     project = Project(title=title or path.stem, ppq=480)
     time_obj = _mapping(raw.get("time") or {}, "time")
@@ -179,9 +195,11 @@ def import_svp(path: Path, title: str | None = None) -> Project:
         sigs_by_bar: dict[int, tuple[int, int]] = {}
         for item in meters:
             m = _mapping(item, "meter")
-            bar = max(0, _int(m.get("index", 0), "meter index"))
-            num = max(1, _int(m.get("numerator", 4), "meter numerator"))
-            den = max(1, _int(m.get("denominator", 4), "meter denominator"))
+            bar = _int(m.get("index", 0), "meter index")
+            num = _int(m.get("numerator", 4), "meter numerator")
+            den = _int(m.get("denominator", 4), "meter denominator")
+            if bar < 0 or not 1 <= num <= 32 or den not in {1, 2, 4, 8, 16, 32}:
+                raise ValueError("invalid SVP project: meter values out of supported range")
             sigs_by_bar[bar] = (num, den)
         if 0 in sigs_by_bar:
             num0, den0 = sigs_by_bar[0]
@@ -197,8 +215,10 @@ def import_svp(path: Path, title: str | None = None) -> Project:
         tempos_by_tick: dict[int, float] = {}
         for item in tempos:
             t_item = _mapping(item, "tempo")
-            ticks = max(0, _ticks_from_blicks(_float(t_item.get("position", 0), "tempo position")))
-            bpm = _clamp(_float(t_item.get("bpm", 120.0), "tempo bpm"), 1.0, 360.0)
+            ticks = _ticks_from_blicks(_float(t_item.get("position", 0), "tempo position"))
+            bpm = _float(t_item.get("bpm", 120.0), "tempo bpm")
+            if ticks < 0 or not 1.0 <= bpm <= 360.0:
+                raise ValueError("invalid SVP project: tempo position or BPM out of supported range")
             tempos_by_tick[ticks] = bpm
         if tempos_by_tick:
             ordered_tempos = sorted(tempos_by_tick.items())
@@ -336,7 +356,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
             falsetto_auto.extend(_parse_svp_curve(params.get("voicing"), lambda v: _clamp(0.5 + (1.0 - _clamp(v, 0.0, 1.0)) / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
             gender_auto.extend(_parse_svp_curve(params.get("gender"), lambda v: _clamp(0.5 + v / 2.0, 0.0, 1.0), offset_ticks=offset_ticks))
 
-        is_inst = bool(main_ref.get("isInstrumental", False)) and len(notes) == 0
+        is_inst = _bool(main_ref.get("isInstrumental", False), "mainRef.isInstrumental") and len(notes) == 0
         db_obj = main_ref.get("database") if isinstance(main_ref.get("database"), dict) else {}
         db_name = str(db_obj.get("name") or "")
         gain_db = _float(mixer.get("gainDecibel", 0.0), "mixer.gainDecibel") if mixer.get("gainDecibel") is not None else 0.0
@@ -352,8 +372,8 @@ def import_svp(path: Path, title: str | None = None) -> Project:
             voice_id="zero-shot-reference",
             openutau_singer=db_name,
             language=_parse_svp_language(main_ref) or (_detect_track_language(notes) if notes else "zh"),
-            mute=bool(mixer.get("mute", False)),
-            solo=bool(mixer.get("solo", False)),
+            mute=_bool(mixer.get("mute", False), "mixer.mute"),
+            solo=_bool(mixer.get("solo", False), "mixer.solo"),
             volume=vol,
             pan=pan,
             notes=[] if is_inst else trim_overlapping_monophonic_notes(notes),

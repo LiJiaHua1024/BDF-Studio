@@ -79,7 +79,7 @@ def export_vpr(project: Project, output_path: Path) -> Path:
                     "vibrato": {"type": 0, "duration": 0},
                 }
             )
-        part_duration = max(1, _vpr_ticks(project, project.duration_ticks()))
+        part_duration = max(1, _vpr_ticks(project, project.duration_ticks())) if notes else 1
         tracks.append(
             {
                 "busNo": 0,
@@ -105,7 +105,8 @@ def export_vpr(project: Project, output_path: Path) -> Path:
                 "type": 0,
             }
         )
-    project_end = max(1, _vpr_ticks(project, project.duration_ticks()))
+    has_any_notes = any(track["parts"][0]["notes"] for track in tracks)
+    project_end = max(1, _vpr_ticks(project, project.duration_ticks())) if has_any_notes else 1
     sequence = {
         "masterTrack": {
             "samplingRate": 44100,

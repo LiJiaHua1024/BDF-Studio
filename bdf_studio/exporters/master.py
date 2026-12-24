@@ -997,7 +997,13 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
         export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
         if sf.info(str(wav)).frames == 0:
             raise ValueError("project contains no audible or rendered audio frames to export")
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(staged)]
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(wav),
+            "-metadata", f"title={project.title}",
+            *codec_args[fmt],
+            str(staged),
+        ]
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **subprocess_no_window_kwargs())
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -1117,7 +1123,9 @@ def _ass_timestamp(seconds: float) -> str:
 
 def _ass_escape(text: str) -> str:
     return (
-        text.replace("\\", "\\\\")
+        text.replace("\r\n", "\n")
+        .replace("\r", "")
+        .replace("\\", "\\\\")
         .replace("{", "｛")
         .replace("}", "｝")
         .replace("\n", "\\N")
@@ -1273,32 +1281,46 @@ def _estimate_ass_text_width(text: str, font_size: int, letter_spacing: int, bol
     return sum(_estimate_ass_char_width(ch, font_size, letter_spacing, bold) for ch in text)
 
 
-def _wrap_ass_single_text(text: str, max_width: float, font_size: int, letter_spacing: int, bold: bool = True) -> str:
-    """Insert explicit \\N breaks into an overlong single-note lyric string."""
-    if _estimate_ass_text_width(text, font_size, letter_spacing, bold) <= max_width or len(text) <= 1:
-        return _ass_escape(text)
-    total_width = _estimate_ass_text_width(text, font_size, letter_spacing, bold)
+def _split_ass_single_text_lines(text: str, max_width: float, font_size: int, letter_spacing: int, bold: bool = True) -> list[str]:
+    """Split an overlong single-note lyric string into width-safe raw text lines."""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "")
+    if "\n" in cleaned:
+        out: list[str] = []
+        for part in cleaned.split("\n"):
+            if part:
+                out.extend(_split_ass_single_text_lines(part, max_width, font_size, letter_spacing, bold))
+        return out or [cleaned]
+    if _estimate_ass_text_width(cleaned, font_size, letter_spacing, bold) <= max_width or len(cleaned) <= 1:
+        return [cleaned]
+    total_width = _estimate_ass_text_width(cleaned, font_size, letter_spacing, bold)
     target_lines = max(2, math.ceil(total_width / max_width))
     target_width = total_width / target_lines
     wrapped_lines: list[str] = []
     current: list[str] = []
     current_width = 0.0
-    for idx, ch in enumerate(text):
+    for idx, ch in enumerate(cleaned):
         ch_w = _estimate_ass_char_width(ch, font_size, letter_spacing, bold)
-        remaining = len(text) - idx
+        remaining = len(cleaned) - idx
         if current and (current_width + ch_w > max_width or (current_width >= target_width * 0.92 and remaining > 1 and ch in _KARAOKE_BREAK_PUNCT)):
-            wrapped_lines.append(_ass_escape("".join(current)))
+            wrapped_lines.append("".join(current))
             current = []
             current_width = 0.0
         current.append(ch)
         current_width += ch_w
-        if current_width >= target_width and ch in _KARAOKE_BREAK_PUNCT and idx + 1 < len(text):
-            wrapped_lines.append(_ass_escape("".join(current)))
+        if current_width >= target_width and ch in _KARAOKE_BREAK_PUNCT and idx + 1 < len(cleaned):
+            wrapped_lines.append("".join(current))
             current = []
             current_width = 0.0
     if current:
-        wrapped_lines.append(_ass_escape("".join(current)))
-    return r"\N".join(wrapped_lines)
+        wrapped_lines.append("".join(current))
+    return wrapped_lines or [cleaned]
+
+
+def _wrap_ass_single_text(text: str, max_width: float, font_size: int, letter_spacing: int, bold: bool = True) -> str:
+    """Insert explicit \\N breaks into an overlong single-note lyric string."""
+    return r"\N".join(
+        _ass_escape(line) for line in _split_ass_single_text_lines(text, max_width, font_size, letter_spacing, bold)
+    )
 
 
 def _wrap_karaoke_phrase_lines(
@@ -1395,7 +1417,7 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
     base_margin_v = 168 if vertical else 96
     ui_margin = 58 if vertical else 72
 
-    ui_font = default_karaoke_font_family()
+    ui_font = str(style["font_family"])
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -1436,7 +1458,24 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
     for lane, _track_id, phrase in laned_phrases:
         font_size = lane_font_sizes[lane]
         usable_width = max(float(font_size * 4), float(play_res_x - 2 * horizontal_margin - max(0, outline_width) * 2))
-        wrapped_lines = _wrap_karaoke_phrase_lines(phrase, usable_width, font_size, letter_spacing, is_bold)
+        raw_wrapped_lines = _wrap_karaoke_phrase_lines(phrase, usable_width, font_size, letter_spacing, is_bold)
+        # Expand any single-note line whose own text wraps beyond one line into individual
+        # visual lines with proportional sub-timings so every timed Dialogue page stays <= 2 lines.
+        wrapped_lines: list[list[tuple[float, float, str]]] = []
+        for visual_line in raw_wrapped_lines:
+            if len(visual_line) == 1:
+                note_start, note_end, lyric = visual_line[0]
+                sub_lines = _split_ass_single_text_lines(lyric, usable_width, font_size, letter_spacing, is_bold)
+                if len(sub_lines) > 1:
+                    total_chars = max(1, sum(len(s) for s in sub_lines))
+                    span = max(0.02, note_end - note_start)
+                    t_cur = note_start
+                    for idx_sub, sub_text in enumerate(sub_lines):
+                        t_next = note_end if idx_sub == len(sub_lines) - 1 else (t_cur + span * (len(sub_text) / total_chars))
+                        wrapped_lines.append([(t_cur, max(t_cur + 0.01, t_next), sub_text)])
+                        t_cur = t_next
+                    continue
+            wrapped_lines.append(visual_line)
         # Group at most 2 visual lines per timed Dialogue page so ultra-long phrases stay readable.
         for page_start_idx in range(0, len(wrapped_lines), 2):
             page_lines = wrapped_lines[page_start_idx:page_start_idx + 2]
@@ -1468,7 +1507,7 @@ def build_karaoke_ass(project: Project, duration: float, time_offset: float = 0.
                         cursor_cs += gap_cs
                     note_end_cs = max(0, int(round(rel_end * 100)) - phrase_start_cs)
                     duration_cs = max(1, note_end_cs - cursor_cs)
-                    escaped = _wrap_ass_single_text(lyric, usable_width, font_size, letter_spacing, is_bold)
+                    escaped = _ass_escape(lyric.replace("\r\n", " ").replace("\r", "").replace("\n", " "))
                     chunks.append(f"{{\\kf{duration_cs}}}{escaped}")
                     cursor_cs += duration_cs
             dialogue_end = max(phrase_end, (phrase_start_cs + cursor_cs) / 100.0)
@@ -1783,7 +1822,7 @@ def _render_lyrics_composition(
                 "[spectrumring90in]transpose=1[spectrumring90]",
                 "[spectrumring180in]hflip,vflip[spectrumring180]",
                 "[spectrumring270in]transpose=2[spectrumring270]",
-                f"[{vinyl_input}:v]format=rgba,scale={vinyl_size}x{vinyl_size},rotate=a=t*0.85:ow={vinyl_size}:oh={vinyl_size}:c=none[vinylspin]",
+                f"[{vinyl_input}:v]format=rgba,scale={vinyl_size}x{vinyl_size}{f',rotate=a=t*0.85:ow={vinyl_size}:oh={vinyl_size}:c=none' if motion else ''}[vinylspin]",
                 f"{composite}[spectrumguide]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylguidebase]",
                 f"[vinylguidebase][spectrumring0]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylring0]",
                 f"[vinylring0][spectrumring90]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylring90]",

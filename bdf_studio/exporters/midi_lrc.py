@@ -361,10 +361,21 @@ def _lrc_time(seconds: float) -> str:
     return f"[{minutes:02d}:{whole_seconds:02d}.{cs:02d}]"
 
 
+def _lrc_escape(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("[", "(")
+        .replace("]", ")")
+    )
+
+
 def export_lrc(project: Project, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
-        "[ti:" + project.title + "]",
+        "[ti:" + _lrc_escape(project.title) + "]",
         "[ar:BDF Studio]",
         "[al:BDF Studio Project]",
         "[by:BDF Studio]",
@@ -372,7 +383,7 @@ def export_lrc(project: Project, output_path: Path) -> Path:
     timed_lyrics: list[tuple[int, int, int, str, str]] = []
     for track_index, track in enumerate(project.vocal_tracks()):
         for note in track.active_vocal_notes():
-            lyric = note.lyric.strip()
+            lyric = _lrc_escape(note.lyric).strip()
             if not lyric or lyric == "-":
                 continue
             timed_lyrics.append((int(note.start_ticks), track_index, int(note.pitch), str(note.id), lyric))

@@ -55,6 +55,8 @@ def _mapping(value: object, label: str) -> dict:
 
 
 def _integer(value: object, label: str) -> int:
+    if isinstance(value, bool):
+        raise _ustx_error(f"{label} must be numeric")
     try:
         return int(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError) as exc:
@@ -62,6 +64,8 @@ def _integer(value: object, label: str) -> int:
 
 
 def _floating(value: object, label: str) -> float:
+    if isinstance(value, bool):
+        raise _ustx_error(f"{label} must be numeric")
     try:
         number = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError) as exc:
@@ -69,6 +73,14 @@ def _floating(value: object, label: str) -> float:
     if not math.isfinite(number):
         raise _ustx_error(f"{label} must be finite")
     return number
+
+
+def _boolean(value: object, label: str, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise _ustx_error(f"{label} must be boolean")
+    return value
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -103,7 +115,10 @@ def _vibrato(raw) -> Vibrato | None:
     length = _floating(raw.get("length", 0.0), "vibrato length")
     if length <= 0.0:
         return None
-    period = _clamp(_floating(raw.get("period", 175.0), "vibrato period"), 5.0, 500.0)
+    raw_period = _floating(raw.get("period", 175.0), "vibrato period")
+    if raw_period <= 0.0:
+        raise _ustx_error("vibrato period must be positive")
+    period = _clamp(raw_period, 5.0, 500.0)
     return Vibrato(
         start_ratio=_clamp(1.0 - length / 100.0, 0.0, 1.0),
         depth_cents=_clamp(_floating(raw.get("depth", 25.0), "vibrato depth"), 5.0, 200.0),
@@ -137,9 +152,12 @@ def _import_note(
     )
     raw_pitch = raw.get("pitch")
     raw_pitch = {} if raw_pitch is None else _mapping(raw_pitch, "note pitch")
-    snap_first = bool(raw_pitch.get("snap_first", True))
+    snap_first = _boolean(raw_pitch.get("snap_first", True), "pitch snap_first", default=True)
     points = _pitch_curve(raw_pitch.get("data"))
-    start_ticks = max(0, part_position + _integer(raw.get("position", 0), "note position"))
+    raw_position = _integer(raw.get("position", 0), "note position")
+    if raw_position < 0 or part_position + raw_position < 0:
+        raise _ustx_error("note position cannot be negative")
+    start_ticks = part_position + raw_position
     pitch = max(0, min(127, _integer(raw.get("tone", 60), "note tone")))
     if snap_first and points:
         # Only drop the first point when it matches OpenUtau's generated
@@ -242,8 +260,13 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
         abbr = str(curve.get("abbr") or "").strip().lower()
         xs = _array(curve.get("xs"), "curve xs")
         ys = _array(curve.get("ys"), "curve ys")
-        for x, y in zip(xs, ys, strict=False):
-            ticks = max(0, part_position + _integer(x, "curve x"))
+        if len(xs) != len(ys):
+            raise _ustx_error("curve xs and ys length mismatch")
+        for x, y in zip(xs, ys, strict=True):
+            raw_x = _integer(x, "curve x")
+            if raw_x < 0 or part_position + raw_x < 0:
+                raise _ustx_error("curve x cannot be negative")
+            ticks = part_position + raw_x
             val_y = _floating(y, "curve y")
             if abbr == "dyn":
                 dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 120.0, 0.0, 1.0)))
@@ -313,29 +336,46 @@ def import_ustx(
     """Import a real OpenUtau 0.10 USTX project into BDF Studio timeline semantics."""
     path = Path(path)
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(path.read_text(encoding="utf-8").lstrip("\ufeff"))
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise RuntimeError(f"invalid USTX project: {exc}") from exc
     if not isinstance(raw, dict) or "tracks" not in raw:
         raise RuntimeError("invalid USTX project: missing tracks")
+    if "ustx_version" in raw and raw["ustx_version"] is not None:
+        raw_ver = raw["ustx_version"]
+        if isinstance(raw_ver, bool):
+            raise _ustx_error(f"unsupported ustx_version: {raw_ver!r}")
+        ver_str = str(raw_ver).strip()
+        ver_match = re.fullmatch(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", ver_str)
+        if not ver_match or int(ver_match.group(1)) >= 2:
+            raise _ustx_error(f"unsupported ustx_version: {raw_ver!r}")
     project = Project(title=title or str(raw.get("name") or default_title or path.stem), ppq=480)
     tempos = _array(raw.get("tempos"), "tempos")
     if tempos:
         tempos_by_tick: dict[int, float] = {}
         for item in tempos:
             item = _mapping(item, "tempo")
-            ticks = max(0, _integer(item.get("position", 0), "tempo position"))
-            bpm = _clamp(_floating(item.get("bpm", 120.0), "tempo bpm"), 1.0, 360.0)
+            ticks = _integer(item.get("position", 0), "tempo position")
+            bpm = _floating(item.get("bpm", 120.0), "tempo bpm")
+            if ticks < 0 or not 1.0 <= bpm <= 360.0:
+                raise _ustx_error("tempo position or BPM out of supported range")
             tempos_by_tick[ticks] = bpm
         if tempos_by_tick:
             ordered_tempos = sorted(tempos_by_tick.items())
             if ordered_tempos[0][0] != 0:
-                fallback_bpm = _clamp(_floating(raw.get("bpm", 120.0), "bpm"), 1.0, 360.0) if raw.get("bpm") is not None else 120.0
+                if raw.get("bpm") is not None:
+                    fallback_bpm = _floating(raw.get("bpm"), "bpm")
+                    if not 1.0 <= fallback_bpm <= 360.0:
+                        raise _ustx_error("bpm out of supported range")
+                else:
+                    fallback_bpm = 120.0
                 ordered_tempos.insert(0, (0, fallback_bpm))
             project.tempo_map = [TempoPoint(ticks=tick, bpm=bpm, curve="step") for tick, bpm in ordered_tempos]
             project.bpm = project.tempo_map[0].bpm
     elif raw.get("bpm") is not None:
-        legacy_bpm = _clamp(_floating(raw.get("bpm"), "bpm"), 1.0, 360.0)
+        legacy_bpm = _floating(raw.get("bpm"), "bpm")
+        if not 1.0 <= legacy_bpm <= 360.0:
+            raise _ustx_error("bpm out of supported range")
         project.bpm = legacy_bpm
         project.tempo_map = [TempoPoint(ticks=0, bpm=legacy_bpm, curve="step")]
     signatures = _array(raw.get("time_signatures"), "time signatures")
@@ -343,9 +383,11 @@ def import_ustx(
         sigs_by_bar: dict[int, tuple[int, int]] = {}
         for item in signatures:
             item = _mapping(item, "time signature")
-            bar = max(0, _integer(item.get("bar_position", 0), "time signature bar"))
+            bar = _integer(item.get("bar_position", 0), "time signature bar")
             num = _integer(item.get("beat_per_bar", 4), "time signature beats")
             den = _integer(item.get("beat_unit", 4), "time signature unit")
+            if bar < 0 or not 1 <= num <= 32 or den not in {1, 2, 4, 8, 16, 32}:
+                raise _ustx_error("time signature values out of supported range")
             sigs_by_bar[bar] = (num, den)
         if 0 in sigs_by_bar:
             num0, den0 = sigs_by_bar[0]
@@ -375,8 +417,8 @@ def import_ustx(
             voice_id="zero-shot-reference",
             openutau_singer=str(raw_track.get("singer") or ""),
             openutau_phonemizer=str(raw_track.get("phonemizer") or ""),
-            mute=bool(raw_track.get("mute", False)),
-            solo=bool(raw_track.get("solo", False)),
+            mute=_boolean(raw_track.get("mute", False), "track mute"),
+            solo=_boolean(raw_track.get("solo", False), "track solo"),
             volume=_linear_volume(_floating(raw_track.get("volume", 0.0), "track volume")),
             pan=_clamp(_floating(raw_track.get("pan", 0.0), "track pan") / 100.0, -1.0, 1.0),
         )
@@ -415,6 +457,8 @@ def import_ustx(
                 track.language = "en"
         for part in ordered_voice_parts:
             position = _integer(part.get("position", 0), "voice part position")
+            if position < 0:
+                raise _ustx_error("voice part position cannot be negative")
             for raw_note in sorted(_array(part.get("notes"), "voice part notes"), key=lambda item: _integer(_mapping(item, "note").get("position", 0), "note position")):
                 track.notes.append(_import_note(raw_note, position, track.notes[-1] if track.notes else None, project=project, language=track.language))
             curves = _import_curves(part.get("curves"), position)

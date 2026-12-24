@@ -66,14 +66,20 @@ def _match_note_rows_to_specs(
     used_specs: set[int] = set()
     matched: list[tuple[Any, Any, dict[str, Any]]] = []
     for row_index, row in rows:
-        row_onset_s = float(row["onset"]) / float(frame_rate)
+        raw_onset = float(row["onset"])
+        if not math.isfinite(raw_onset):
+            raise ValueError(f"conditioning row onset must be finite, got {row['onset']!r}")
+        row_onset_s = raw_onset / float(frame_rate)
         row_pitch = int(row["pitch"])
         best_idx = -1
         best_key: tuple[int, float] | None = None
         for spec_idx, spec in enumerate(note_specs):
             if spec_idx in used_specs:
                 continue
-            dt = abs(float(spec["start_seconds"]) - row_onset_s)
+            spec_start = float(spec["start_seconds"])
+            if not math.isfinite(spec_start):
+                raise ValueError(f"override spec start_seconds must be finite, got {spec['start_seconds']!r}")
+            dt = abs(spec_start - row_onset_s)
             same_pitch = "pitch" in spec and int(spec["pitch"]) == row_pitch
             tol = 0.15 if same_pitch else 0.06
             if dt > tol:
@@ -259,8 +265,15 @@ def apply_continuous_pitch_overrides(q_pitch: Any, conditioning_df: Any, note_sp
         contour_spec = spec.get("continuous_pitch")
         if not isinstance(contour_spec, dict):
             continue
-        onset = max(0, int(row["onset"]))
-        offset = min(int(row["offset"]), output.shape[1] - 1)
+        raw_onset = float(row["onset"])
+        raw_offset = float(row["offset"])
+        if not math.isfinite(raw_onset) or not math.isfinite(raw_offset):
+            raise ValueError("continuous pitch override onset/offset must be finite")
+        onset_int = int(raw_onset)
+        if onset_int < 0 or onset_int >= output.shape[1]:
+            raise ValueError(f"continuous pitch override onset {onset_int} out of bounds for {output.shape[1]} frames")
+        onset = onset_int
+        offset = min(int(raw_offset), output.shape[1] - 1)
         if offset < onset:
             continue
         frame_count = offset - onset + 1

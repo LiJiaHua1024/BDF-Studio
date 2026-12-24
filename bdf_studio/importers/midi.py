@@ -183,7 +183,7 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
         for channel, data in channels_with_notes:
             name = base_name if len(channels_with_notes) == 1 else f"{base_name} ch{channel + 1}"
             ordered_notes = sorted(data["notes"], key=lambda n: (n.start_ticks, n.pitch))
-            if general_midi:
+            if general_midi or channel == 9:
                 clip_end = max(1, max(note.start_ticks + note.duration_ticks for note in ordered_notes))
                 midi_notes = [MidiNote(start_ticks=note.start_ticks, duration_ticks=note.duration_ticks, pitch=note.pitch, velocity=note.velocity) for note in ordered_notes]
                 imported_track = Track(
@@ -195,6 +195,10 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                     midi_clips=[MidiClip(name=f"{name} clip", start_ticks=0, duration_ticks=clip_end, notes=midi_notes, controller_curves=data.get("controllers", {}))],
                 )
                 project.add_track(imported_track)
+                if not general_midi and channel == 9:
+                    warnings = project.metadata.setdefault("midi_import_warnings", [])
+                    if isinstance(warnings, list):
+                        warnings.append(f"MIDI channel 10 percussion track '{name}' imported as MIDI percussion rather than vocal melody")
                 continue
             lyric_text = "".join(str(note.lyric or "") for note in ordered_notes)
             track_language = _language_for_lyrics(lyric_text) if lyric_text.strip() else "zh"

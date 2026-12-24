@@ -148,7 +148,7 @@ def _curve_vectorized(points, abbr: str, tick_scale: float) -> dict[str, object]
     if abbr == "dyn":
         ys = np.rint((np.clip(vals_arr, 0.0, 1.0) - 0.5) * 120.0).astype(np.int64).tolist()
     elif abbr == "pitd":
-        ys = np.rint(np.clip(vals_arr, -1200.0, 1200.0)).astype(np.int64).tolist()
+        ys = np.rint(np.clip(vals_arr, -600.0, 600.0)).astype(np.int64).tolist()
     elif abbr == "voic":
         ys = np.rint(100.0 - np.maximum(0.0, (np.clip(vals_arr, 0.0, 1.0) - 0.5) * 200.0)).astype(np.int64).tolist()
     else:
@@ -176,7 +176,7 @@ def _pitch_curve_ustx(points, notes: list[Note], tick_scale: float) -> dict[str,
         ref = _reference_pitch_at_tick(notes, float(p.ticks))
         cents, voiced = pitch_envelope_state(ordered, float(p.ticks), ref)
         val = cents if voiced else 0.0
-        ys.append(int(round(max(-1200.0, min(1200.0, val)))))
+        ys.append(int(round(max(-600.0, min(600.0, val)))))
     return {"abbr": "pitd", "xs": xs, "ys": ys}
 
 
@@ -212,6 +212,8 @@ def _wave_part(project: Project, clip, track_index: int, tick_scale: float, outp
         info = sf.info(str(source))
     except Exception as exc:
         raise RuntimeError(f"cannot measure USTX wave-part source {source}: {exc}") from exc
+    if not getattr(info, "samplerate", 0) or int(info.samplerate) <= 0:
+        raise ValueError(f"USTX wave-part source has invalid sample rate: {getattr(info, 'samplerate', None)}")
     file_seconds = info.frames / float(info.samplerate)
     file_start_ticks = clip.start_ticks - clip.offset_ticks
     file_start_seconds = project.ticks_to_seconds(file_start_ticks)
@@ -274,10 +276,13 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         for note_index, note in enumerate(sorted_notes):
             previous_note = sorted_notes[note_index - 1] if note_index else None
             if note.vibrato:
+                freq_hz = float(note.vibrato.frequency_hz)
+                if not math.isfinite(freq_hz) or freq_hz <= 0.0:
+                    raise ValueError(f"invalid vibrato frequency_hz for USTX export: {note.vibrato.frequency_hz}")
                 phase_ratio = (note.vibrato.phase / (2.0 * math.pi)) % 1.0
                 vibrato = {
                     "length": round(max(0.0, min(100.0, (1.0 - note.vibrato.start_ratio) * 100.0)), 3),
-                    "period": round(max(5.0, min(500.0, 1000.0 / max(0.1, float(note.vibrato.frequency_hz)))), 3),
+                    "period": round(max(5.0, min(500.0, 1000.0 / freq_hz)), 3),
                     "depth": round(max(5.0, min(200.0, note.vibrato.depth_cents)), 3),
                     "in": round(max(0.0, min(100.0, note.vibrato.attack_ratio * 100.0)), 3),
                     "out": round(max(0.0, min(100.0, note.vibrato.release_ratio * 100.0)), 3),
@@ -330,7 +335,7 @@ def export_ustx(project: Project, output_path: Path) -> Path:
         "cache_dir": "UCache",
         "ustx_version": "0.10",
         "expressions": {},
-        "exp_selectors": ["dyn", "pitd", "clr", "eng", "vel", "vol", "atk", "dec", "gen", "bre"],
+        "exp_selectors": ["dyn", "pitd", "clr", "eng", "vel", "vol", "atk", "dec", "gen", "bre", "brec", "tenc", "ene", "voic", "genc"],
         "exp_primary": 0,
         "exp_secondary": 1,
         "key": 0,

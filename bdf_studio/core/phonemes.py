@@ -676,6 +676,9 @@ def phonemes_for_text(text: str, language: str) -> list[PhonemeToken]:
     raise PhonemeError(f"unsupported lyric language: {language}")
 
 
+_VALID_PHONEME_PREFIXES = frozenset({"zh", "en", "ja", "yue"})
+
+
 def tokens_from_symbols(symbols: list[str]) -> list[PhonemeToken]:
     """Build validated manual phoneme tokens from user-supplied symbols."""
     cleaned = [symbol.strip() for symbol in symbols if symbol.strip()]
@@ -683,6 +686,11 @@ def tokens_from_symbols(symbols: list[str]) -> list[PhonemeToken]:
         raise PhonemeError("manual phoneme override is empty")
     if any(symbol.lower() == "la" for symbol in cleaned):
         raise PhonemeError("placeholder phoneme 'la' is forbidden")
+    for symbol in cleaned:
+        if "_" in symbol:
+            prefix, rest = symbol.split("_", 1)
+            if prefix.lower() not in _VALID_PHONEME_PREFIXES or not rest or "_" in rest:
+                raise PhonemeError(f"unsupported phoneme symbol: {symbol!r}")
     tokens = [PhonemeToken(symbol=symbol, is_vowel=_is_vowel(symbol)) for symbol in cleaned]
     if not any(token.is_vowel for token in tokens):
         raise PhonemeError("manual phoneme override has no vowel phoneme")

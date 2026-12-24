@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -110,6 +111,51 @@ def _read_bounded_member(archive: zipfile.ZipFile, member_name: str, max_bytes: 
     return b"".join(chunks)
 
 
+_XML_ENCODING_RE = re.compile(rb'<\?xml[^>]*encoding\s*=\s*["\']([^"\']+)["\']', re.IGNORECASE)
+_XML_ENCODING_TEXT_RE = re.compile(r'(<\?xml[^>]*encoding\s*=\s*["\'])([^"\']+)(["\'])', re.IGNORECASE)
+_XML_SAFE_MUSICXML_DOCTYPE_RE = re.compile(
+    r'<!DOCTYPE\s+score-(?:partwise|timewise)\s+PUBLIC\s+"[^"]*"\s+"[^"]*"\s*>',
+    re.IGNORECASE,
+)
+_XML_CODEC_ALIASES = {
+    "shift_jis": "cp932",
+    "shift-jis": "cp932",
+    "sjis": "cp932",
+    "x-sjis": "cp932",
+    "ms932": "cp932",
+    "gb2312": "gb18030",
+    "gbk": "gb18030",
+    "gb18030": "gb18030",
+}
+
+
+def _parse_musicxml_bytes(raw_bytes: bytes) -> ET.Element:
+    head = raw_bytes[:512]
+    encoding_match = _XML_ENCODING_RE.search(head)
+    declared = encoding_match.group(1).decode("ascii", errors="ignore").strip().lower() if encoding_match else ""
+    codec = _XML_CODEC_ALIASES.get(declared, declared or "utf-8")
+    try:
+        if codec in {"utf-8", "utf8"}:
+            decoded = raw_bytes.decode("utf-8-sig")
+        else:
+            decoded = raw_bytes.decode(codec)
+    except (LookupError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"invalid MusicXML document encoding {declared!r}: {exc}") from exc
+
+    lowered = decoded.lower()
+    if "<!entity" in lowered:
+        raise RuntimeError("MusicXML ENTITY declarations are rejected for security")
+    if "<!doctype" in lowered:
+        stripped = _XML_SAFE_MUSICXML_DOCTYPE_RE.sub("", decoded)
+        if "<!doctype" in stripped.lower():
+            raise RuntimeError("MusicXML DOCTYPE declarations with internal subsets or custom DTDs are rejected for security")
+        decoded = stripped
+
+    if encoding_match is not None:
+        decoded = _XML_ENCODING_TEXT_RE.sub(r'\1UTF-8\3', decoded, count=1)
+    return ET.fromstring(decoded.encode("utf-8"))
+
+
 def _root_from_musicxml(path: Path) -> ET.Element:
     suffix = path.suffix.lower()
     try:
@@ -128,7 +174,7 @@ def _root_from_musicxml(path: Path) -> ET.Element:
                         raise ValueError("compressed MusicXML archive exceeds uncompressed size limit")
                 rootfile = ""
                 try:
-                    container = ET.fromstring(_read_bounded_member(archive, "META-INF/container.xml", MAX_MXL_CONTAINER_BYTES))
+                    container = _parse_musicxml_bytes(_read_bounded_member(archive, "META-INF/container.xml", MAX_MXL_CONTAINER_BYTES))
                     for element in container.iter():
                         if _local(element.tag) == "rootfile":
                             rootfile = element.attrib.get("full-path", "")
@@ -144,10 +190,10 @@ def _root_from_musicxml(path: Path) -> ET.Element:
                     root_xml = _read_bounded_member(archive, safe_rootfile, MAX_MXL_UNCOMPRESSED_BYTES)
                 except KeyError as exc:
                     raise RuntimeError(f"compressed MusicXML rootfile is missing from archive: {rootfile}") from exc
-                return ET.fromstring(root_xml)
+                return _parse_musicxml_bytes(root_xml)
         if path.stat().st_size > MAX_XML_FILE_BYTES:
             raise ValueError("MusicXML document exceeds maximum supported size")
-        return ET.parse(path).getroot()
+        return _parse_musicxml_bytes(path.read_bytes())
     except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, zlib.error, NotImplementedError) as exc:
         raise RuntimeError("invalid compressed MusicXML archive") from exc
     except ET.ParseError as exc:
@@ -493,8 +539,9 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                             tempo = float("nan")
                         if not math.isfinite(tempo):
                             raise ValueError("MusicXML sound tempo must be finite")
-                        if 1 <= tempo <= 360:
-                            tempos[cursor_ticks] = round(tempo, 6)
+                        if not 1 <= tempo <= 360:
+                            raise ValueError(f"MusicXML sound tempo out of supported range (1..360 BPM): {tempo}")
+                        tempos[cursor_ticks] = round(tempo, 6)
                 elif kind == "direction":
                     for descendant in element.iter():
                         if _local(descendant.tag) == "sound" and descendant.attrib.get("tempo"):
@@ -504,8 +551,9 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                                 tempo = float("nan")
                             if not math.isfinite(tempo):
                                 raise ValueError("MusicXML sound tempo must be finite")
-                            if 1 <= tempo <= 360:
-                                tempos[cursor_ticks] = round(tempo, 6)
+                            if not 1 <= tempo <= 360:
+                                raise ValueError(f"MusicXML sound tempo out of supported range (1..360 BPM): {tempo}")
+                            tempos[cursor_ticks] = round(tempo, 6)
                 elif kind == "note":
                     is_grace = _child(element, "grace") is not None
                     if is_grace:
