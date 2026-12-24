@@ -70,16 +70,28 @@ export function bpmAt(project: TempoProject, ticks: number): number {
   return points[points.length - 1].bpm
 }
 
+function safePpq(project: TempoProject): number {
+  const raw = Number(project?.ppq)
+  return Number.isFinite(raw) && raw > 0 ? raw : 480
+}
+
+function clampExpArg(arg: number): number {
+  if (!Number.isFinite(arg)) return 0
+  return Math.max(-50, Math.min(50, arg))
+}
+
 function linearPieceSeconds(project: TempoProject, tickSpan: number, startBpm: number, endBpm: number): number {
+  const ppq = safePpq(project)
   if (!tickSpan) return 0
-  if (Math.abs(endBpm - startBpm) < 1e-9) return tickSpan / project.ppq * 60 / startBpm
-  return 60 / project.ppq * tickSpan / (endBpm - startBpm) * Math.log(endBpm / startBpm)
+  if (Math.abs(endBpm - startBpm) < 1e-9) return tickSpan / ppq * 60 / startBpm
+  return 60 / ppq * tickSpan / (endBpm - startBpm) * Math.log(endBpm / startBpm)
 }
 
 function segmentShapeSeconds(project: TempoProject, startTicks: number, endTicks: number, startBpm: number, endBpm: number, linear: boolean, curveMidBpm?: number | null, startRatio = 0, endRatio = 1): number {
+  const ppq = safePpq(project)
   const fullSpan = endTicks - startTicks
   if (!fullSpan || endRatio <= startRatio) return 0
-  if (!linear) return fullSpan * (endRatio - startRatio) / project.ppq * 60 / startBpm
+  if (!linear) return fullSpan * (endRatio - startRatio) / ppq * 60 / startBpm
   const ratioSpan = endRatio - startRatio
   if (curveMidBpm == null) {
     const pieceStart = startBpm + (endBpm - startBpm) * startRatio
@@ -110,15 +122,19 @@ function segmentSeconds(project: TempoProject, startTicks: number, endTicks: num
 }
 
 function invertLinearSegment(project: TempoProject, seconds: number, startTicks: number, endTicks: number, startBpm: number, endBpm: number): number {
+  const ppq = safePpq(project)
   const span = endTicks - startTicks
-  if (Math.abs(endBpm - startBpm) < 1e-9) return startTicks + seconds * startBpm / 60 * project.ppq
-  const bpm = startBpm * Math.exp(seconds * project.ppq / 60 * (endBpm - startBpm) / span)
-  return startTicks + span * (bpm - startBpm) / (endBpm - startBpm)
+  if (span <= 0) return startTicks
+  if (Math.abs(endBpm - startBpm) < 1e-9) return startTicks + seconds * startBpm / 60 * ppq
+  const bpm = startBpm * Math.exp(clampExpArg(seconds * ppq / 60 * (endBpm - startBpm) / span))
+  return Math.max(startTicks, Math.min(endTicks, startTicks + span * (bpm - startBpm) / (endBpm - startBpm)))
 }
 
 function invertCurvedSegment(project: TempoProject, seconds: number, startTicks: number, endTicks: number, startBpm: number, endBpm: number, curveMidBpm: number): number {
+  const ppq = safePpq(project)
   const pieces = 64
   const fullSpan = endTicks - startTicks
+  if (fullSpan <= 0) return startTicks
   let elapsed = 0
   let previousBpm = curveBpmAt(startBpm, endBpm, 0, curveMidBpm)
   for (let index = 1; index <= pieces; index++) {
@@ -127,12 +143,12 @@ function invertCurvedSegment(project: TempoProject, seconds: number, startTicks:
     const pieceSeconds = linearPieceSeconds(project, fullSpan / pieces, previousBpm, bpm)
     if (seconds <= elapsed + pieceSeconds + 1e-12) {
       let offset: number
-      if (Math.abs(bpm - previousBpm) < 1e-9) offset = (seconds - elapsed) * previousBpm / 60 * project.ppq
+      if (Math.abs(bpm - previousBpm) < 1e-9) offset = (seconds - elapsed) * previousBpm / 60 * ppq
       else {
-        const localBpm = previousBpm * Math.exp((seconds - elapsed) * project.ppq / 60 * (bpm - previousBpm) / (fullSpan / pieces))
+        const localBpm = previousBpm * Math.exp(clampExpArg((seconds - elapsed) * ppq / 60 * (bpm - previousBpm) / (fullSpan / pieces)))
         offset = (fullSpan / pieces) * (localBpm - previousBpm) / (bpm - previousBpm)
       }
-      return startTicks + fullSpan * (index - 1) / pieces + offset
+      return Math.max(startTicks, Math.min(endTicks, startTicks + fullSpan * (index - 1) / pieces + offset))
     }
     elapsed += pieceSeconds
     previousBpm = bpm
@@ -141,9 +157,10 @@ function invertCurvedSegment(project: TempoProject, seconds: number, startTicks:
 }
 
 export function ticksToSeconds(project: TempoProject, ticks: number): number {
+  const ppq = safePpq(project)
   const points = normalizedTempoMap(project)
   const first = points[0]
-  if (ticks <= first.ticks) return (ticks - first.ticks) / project.ppq * 60 / first.bpm
+  if (ticks <= first.ticks) return (ticks - first.ticks) / ppq * 60 / first.bpm
   let elapsed = 0
   let previous = first
   for (const point of points.slice(1)) {
@@ -152,18 +169,19 @@ export function ticksToSeconds(project: TempoProject, ticks: number): number {
         const ratio = (ticks - previous.ticks) / Math.max(1e-9, point.ticks - previous.ticks)
         return elapsed + segmentShapeSeconds(project, previous.ticks, point.ticks, previous.bpm, point.bpm, true, point.curve_mid_bpm, 0, ratio)
       }
-      return elapsed + (ticks - previous.ticks) / project.ppq * 60 / previous.bpm
+      return elapsed + (ticks - previous.ticks) / ppq * 60 / previous.bpm
     }
     elapsed += segmentSeconds(project, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve === 'linear', point.curve_mid_bpm)
     previous = point
   }
-  return elapsed + (ticks - previous.ticks) / project.ppq * 60 / previous.bpm
+  return elapsed + (ticks - previous.ticks) / ppq * 60 / previous.bpm
 }
 
 export function secondsToTicks(project: TempoProject, seconds: number): number {
+  const ppq = safePpq(project)
   const points = normalizedTempoMap(project)
   const first = points[0]
-  if (seconds <= 0) return first.ticks + seconds * first.bpm / 60 * project.ppq
+  if (seconds <= 0) return first.ticks + seconds * first.bpm / 60 * ppq
   let elapsed = 0
   let previous = first
   for (const point of points.slice(1)) {
@@ -173,12 +191,12 @@ export function secondsToTicks(project: TempoProject, seconds: number): number {
         if (point.curve_mid_bpm == null) return invertLinearSegment(project, seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm)
         return invertCurvedSegment(project, seconds - elapsed, previous.ticks, point.ticks, previous.bpm, point.bpm, point.curve_mid_bpm)
       }
-      return previous.ticks + (seconds - elapsed) * previous.bpm / 60 * project.ppq
+      return previous.ticks + (seconds - elapsed) * previous.bpm / 60 * ppq
     }
     elapsed += segment
     previous = point
   }
-  return previous.ticks + (seconds - elapsed) * previous.bpm / 60 * project.ppq
+  return previous.ticks + (seconds - elapsed) * previous.bpm / 60 * ppq
 }
 
 export function secondsBetweenTicks(project: TempoProject, startTicks: number, endTicks: number): number {

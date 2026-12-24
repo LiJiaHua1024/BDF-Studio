@@ -15,6 +15,7 @@ import { closeAudioContextRef } from '../audioContextCleanup'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { readSystemClipboardTextSafe } from '../clipboard'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { chooseArrangementSnapDelta, type ArrangementSnapEdge } from '../arrangementSnap'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { hasActiveTextSelection } from '../clipboard'
@@ -408,7 +409,7 @@ async function readSystemArrangementClipboard(): Promise<{ snapshot: Arrangement
 function loadArrangementClipboard(): ArrangementClipboardSnapshot {
   const empty: ArrangementClipboardSnapshot = { audio: [], midi: [], vocalRange: [], vocalWhole: null }
   try {
-    const raw = localStorage.getItem(ARRANGEMENT_CLIPBOARD_STORAGE_KEY)
+    const raw = safeStorageGet(ARRANGEMENT_CLIPBOARD_STORAGE_KEY)
     if (!raw) return empty
     const parsed = JSON.parse(raw)
     if (!parsed || parsed.version !== 1) return empty
@@ -790,11 +791,7 @@ export default function ArrangementView(props: Props) {
       vocalRange: vocalRangeClipboardRef.current,
       vocalWhole: vocalWholeClipClipboardRef.current,
     }
-    try {
-      localStorage.setItem(ARRANGEMENT_CLIPBOARD_STORAGE_KEY, JSON.stringify({ version: 1, ...snapshot }))
-    } catch {
-      // Clipboard persistence is progressive enhancement; copying remains memory-local if storage is unavailable.
-    }
+    safeStorageSet(ARRANGEMENT_CLIPBOARD_STORAGE_KEY, JSON.stringify({ version: 1, ...snapshot }))
     try {
       if (navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(JSON.stringify(arrangementClipboardSystemPayload(snapshot))).catch(() => {})
@@ -6591,12 +6588,12 @@ export default function ArrangementView(props: Props) {
               value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(props.timeline.gridDivision ?? 4) : (props.timeline.gridMode ?? 'fixed')}
               onChange={value => {
                 if (value === 'off' || value.startsWith('auto-')) {
-                  window.localStorage.setItem('bdf_studio_grid_mode', value)
+                  safeStorageSet('bdf_studio_grid_mode', value)
                   props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
                 } else {
                   const division = Number(value)
-                  window.localStorage.setItem('bdf_studio_grid_mode', 'fixed')
-                  window.localStorage.setItem('bdf_studio_grid_division', String(division))
+                  safeStorageSet('bdf_studio_grid_mode', 'fixed')
+                  safeStorageSet('bdf_studio_grid_division', String(division))
                   props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
                 }
               }}

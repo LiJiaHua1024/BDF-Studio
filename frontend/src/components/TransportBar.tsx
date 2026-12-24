@@ -36,6 +36,7 @@ import {
 } from 'lucide-react'
 import { api, authedFetch, importAudioClip } from '../api'
 import { subscribeServerEvent } from '../eventStream'
+import { safeStorageGet, safeStorageGetAllowedNumber, safeStorageGetFiniteNumber, safeStorageSet } from '../safeStorage'
 import {
   desktopSessionToken,
   isDesktopWebView,
@@ -274,7 +275,7 @@ type LatencyEstimateInfo = {
 
 function readLatencyEstimateInfo(): LatencyEstimateInfo | null {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem('bdf_studio_record_latency_estimate') || 'null')
+    const parsed = JSON.parse(safeStorageGet('bdf_studio_record_latency_estimate') || 'null')
     if (!parsed || !Number.isFinite(Number(parsed.totalMs)) || !Number.isFinite(Number(parsed.inputMs)) || !Number.isFinite(Number(parsed.outputMs))) return null
     return {
       totalMs: Number(parsed.totalMs),
@@ -295,7 +296,7 @@ type StoredLatencyCalibrationMeasurement = LatencyCalibrationMeasurement & { app
 
 function readLatencyCalibrationMeasurement(): StoredLatencyCalibrationMeasurement | null {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem('bdf_studio_record_latency_acoustic_measurement') || 'null')
+    const parsed = JSON.parse(safeStorageGet('bdf_studio_record_latency_acoustic_measurement') || 'null')
     if (!parsed || !Number.isFinite(Number(parsed.latencyMs)) || !Number.isFinite(Number(parsed.appliedMs)) || !Number.isFinite(Number(parsed.confidence))) return null
     return {
       ...parsed,
@@ -343,20 +344,14 @@ export default function TransportBar(props: Props) {
   const [midiClockOpen, setMidiClockOpen] = useState(false)
   const [preCounting, setPreCounting] = useState(false)
   const [countInBeat, setCountInBeat] = useState('')
-  const [preCountBars, setPreCountBars] = useState(() => {
-    const value = Number(window.localStorage.getItem('bdf_studio_record_precount_bars') || 0)
-    return [0, 1, 2].includes(value) ? value : 0
-  })
-  const [latencyCompMs, setLatencyCompMs] = useState(() => {
-    const value = Number(window.localStorage.getItem('bdf_studio_record_latency_comp_ms') || 0)
-    return Number.isFinite(value) ? Math.max(0, Math.min(500, value)) : 0
-  })
+  const [preCountBars, setPreCountBars] = useState(() => safeStorageGetAllowedNumber('bdf_studio_record_precount_bars', [0, 1, 2], 0))
+  const [latencyCompMs, setLatencyCompMs] = useState(() => safeStorageGetFiniteNumber('bdf_studio_record_latency_comp_ms', 0, 0, 500))
   const [latencyEstimateBusy, setLatencyEstimateBusy] = useState(false)
   const [latencyEstimateError, setLatencyEstimateError] = useState('')
   const [latencyEstimate, setLatencyEstimate] = useState<LatencyEstimateInfo | null>(() => readLatencyEstimateInfo())
   const [latencyCalibrationOpen, setLatencyCalibrationOpen] = useState(false)
   const [latencyCalibrationMeasurement, setLatencyCalibrationMeasurement] = useState<StoredLatencyCalibrationMeasurement | null>(() => readLatencyCalibrationMeasurement())
-  const [autoPunchEnabled, setAutoPunchEnabled] = useState(() => window.localStorage.getItem('bdf_studio_record_auto_punch') === 'on')
+  const [autoPunchEnabled, setAutoPunchEnabled] = useState(() => safeStorageGet('bdf_studio_record_auto_punch') === 'on')
   const recorderRef = useRef<MediaRecorder | null>(null)
   const recordStreamRef = useRef<MediaStream | null>(null)
   const recordStartedAtRef = useRef(0)
@@ -485,8 +480,12 @@ export default function TransportBar(props: Props) {
     const stored: StoredLatencyCalibrationMeasurement = { ...measurement, appliedMs }
     setLatencyCompMs(appliedMs)
     setLatencyCalibrationMeasurement(stored)
-    window.localStorage.setItem('bdf_studio_record_latency_comp_ms', String(appliedMs))
-    window.localStorage.setItem('bdf_studio_record_latency_acoustic_measurement', JSON.stringify(stored))
+    try {
+      window.localStorage.setItem('bdf_studio_record_latency_comp_ms', String(appliedMs))
+    } catch {
+      safeStorageSet('bdf_studio_record_latency_comp_ms', String(appliedMs))
+    }
+    safeStorageSet('bdf_studio_record_latency_acoustic_measurement', JSON.stringify(stored))
   }
 
   async function estimateRecordingLatency() {
@@ -538,8 +537,8 @@ export default function TransportBar(props: Props) {
       }
       setLatencyCompMs(totalMs)
       setLatencyEstimate(info)
-      window.localStorage.setItem('bdf_studio_record_latency_comp_ms', String(totalMs))
-      window.localStorage.setItem('bdf_studio_record_latency_estimate', JSON.stringify(info))
+      safeStorageSet('bdf_studio_record_latency_comp_ms', String(totalMs))
+      safeStorageSet('bdf_studio_record_latency_estimate', JSON.stringify(info))
     } catch (error: any) {
       setLatencyEstimateError(error?.message || String(error))
     } finally {
@@ -1681,7 +1680,7 @@ export default function TransportBar(props: Props) {
                     onChange={raw => {
                       const value = Number(raw)
                       setPreCountBars(value)
-                      window.localStorage.setItem('bdf_studio_record_precount_bars', String(value))
+                      safeStorageSet('bdf_studio_record_precount_bars', String(value))
                     }}
                     options={[
                       { value: '0', label: t('Off') },
@@ -1697,7 +1696,7 @@ export default function TransportBar(props: Props) {
                     checked={autoPunchEnabled}
                     onChange={next => {
                       setAutoPunchEnabled(next)
-                      window.localStorage.setItem('bdf_studio_record_auto_punch', next ? 'on' : 'off')
+                      safeStorageSet('bdf_studio_record_auto_punch', next ? 'on' : 'off')
                     }}
                   />
                 </div>
@@ -1714,7 +1713,7 @@ export default function TransportBar(props: Props) {
                       value={latencyCompMs}
                       onCommit={value => {
                         setLatencyCompMs(value)
-                        window.localStorage.setItem('bdf_studio_record_latency_comp_ms', String(value))
+                        safeStorageSet('bdf_studio_record_latency_comp_ms', String(value))
                       }}
                     />
                     <span>ms</span>

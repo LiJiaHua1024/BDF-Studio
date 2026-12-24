@@ -200,7 +200,7 @@ export function planRoutingLatency(
   const trackOutputLatency = new Map(tracks.map(track => [track.id, latencyForEffects(track.effects, sampleRate)]))
   const busInternalLatency = new Map(buses.map(bus => [bus.id, latencyForEffects(bus.effects, sampleRate)]))
   const busById = new Map(buses.map(bus => [bus.id, bus]))
-  const fallbackSoloActive = tracks.some(track => track.solo) || Boolean(project.video_track?.solo)
+  const fallbackSoloActive = tracks.some(track => track.solo) || Boolean(project.video_track?.solo) || Boolean(project.chord_track?.solo)
   const audibleIds = audibleSourceTrackIds
     ? new Set(audibleSourceTrackIds)
     : new Set(tracks.filter(track => !track.mute && (!fallbackSoloActive || track.solo)).map(track => track.id))

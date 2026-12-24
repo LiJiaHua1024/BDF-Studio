@@ -1,4 +1,5 @@
 import { tr } from './i18n'
+import { safeStorageGet, safeStorageSet } from './safeStorage'
 
 export const SCALE_INTERVALS: Record<string, number[]> = {
   major: [0, 2, 4, 5, 7, 9, 11],
@@ -39,23 +40,18 @@ export function validScaleType(scaleType: string | null): string {
 }
 
 export function normalizeStoredScaleRoot(): number {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return 0
-    const raw = window.localStorage.getItem('bdf_studio_scale_root')
-    if (raw === null) return 0
-    const trimmed = raw.trim()
-    if (/^\d+$/.test(trimmed)) {
-      const parsed = Number(trimmed)
-      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 11) {
-        if (trimmed !== raw) window.localStorage.setItem('bdf_studio_scale_root', String(parsed))
-        return parsed
-      }
+  const raw = safeStorageGet('bdf_studio_scale_root')
+  if (raw === null) return 0
+  const trimmed = raw.trim()
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed)
+    if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 11) {
+      if (trimmed !== raw) safeStorageSet('bdf_studio_scale_root', String(parsed))
+      return parsed
     }
-    window.localStorage.setItem('bdf_studio_scale_root', '0')
-    return 0
-  } catch {
-    return 0
   }
+  safeStorageSet('bdf_studio_scale_root', '0')
+  return 0
 }
 
 export const SCALE_ROOT_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']

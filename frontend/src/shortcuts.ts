@@ -154,6 +154,16 @@ function keyNameFromAltEvent(event: KeyboardEvent): string | null {
   return null
 }
 
+function isMacPlatform(): boolean {
+  try {
+    if (typeof navigator === 'undefined') return false
+    const platform = String(navigator.platform || navigator.userAgent || '')
+    return /mac/i.test(platform)
+  } catch {
+    return false
+  }
+}
+
 export function chordFromEvent(event: KeyboardEvent): string | null {
   const rawKey = event.key || ''
   if (modifierKeyNames.has(rawKey.toLowerCase())) return null
@@ -161,7 +171,12 @@ export function chordFromEvent(event: KeyboardEvent): string | null {
   const key = altFallback || normalizeKeyName(rawKey)
   if (!key || modifierKeyNames.has(key.toLowerCase())) return null
   const parts: string[] = []
-  if (event.ctrlKey || event.metaKey) parts.push('Mod')
+  if (isMacPlatform()) {
+    if (event.metaKey) parts.push('Mod')
+    if (event.ctrlKey) parts.push('Ctrl')
+  } else if (event.ctrlKey || event.metaKey) {
+    parts.push('Mod')
+  }
   if (event.altKey) parts.push('Alt')
   if (event.shiftKey && !dropShiftForPrintablePunctuation(key)) parts.push('Shift')
   parts.push(key)
@@ -202,8 +217,12 @@ const listeners = new Set<() => void>()
 function persistOverrides() {
   memoryOverrides = { ...overrides }
   if (!canUseLocalStorage()) return
-  if (Object.keys(overrides).length) window.localStorage.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(overrides))
-  else window.localStorage.removeItem(SHORTCUT_STORAGE_KEY)
+  try {
+    if (Object.keys(overrides).length) window.localStorage.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(overrides))
+    else window.localStorage.removeItem(SHORTCUT_STORAGE_KEY)
+  } catch {
+    // Keep in-memory overrides when browser storage is restricted or full.
+  }
 }
 
 function emitShortcutsChanged() {

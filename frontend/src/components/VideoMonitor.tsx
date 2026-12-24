@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Clock, ExternalLink, Plus, X } from 'lucide-react'
 import { tStatus, useI18n } from '../i18n'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import type { Project, RenderJob } from '../types'
 import { secondsBetweenTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { api, renderFileUrl } from '../api'
@@ -40,17 +41,11 @@ interface Props {
 }
 
 function readStoredActiveSession(projectId: string): string {
-  try {
-    return window.localStorage.getItem(`bdf_studio_video_composer_active_${projectId}`) || ''
-  } catch {
-    return ''
-  }
+  return safeStorageGet(`bdf_studio_video_composer_active_${projectId}`) || ''
 }
 
 function writeStoredActiveSession(projectId: string, sessionId: string) {
-  try {
-    window.localStorage.setItem(`bdf_studio_video_composer_active_${projectId}`, sessionId)
-  } catch {}
+  safeStorageSet(`bdf_studio_video_composer_active_${projectId}`, sessionId)
 }
 
 export default function VideoMonitor(props: Props) {

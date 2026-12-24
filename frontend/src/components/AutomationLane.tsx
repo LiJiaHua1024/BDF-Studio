@@ -10,6 +10,7 @@ import { DawKnob, DawSelect, DawSlider } from './daw'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 import { hasActiveTextSelection } from '../clipboard'
 import { readSystemClipboardTextSafe } from '../clipboard'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 
 const KEY_WIDTH = 64
 
@@ -1122,13 +1123,13 @@ function AutomationLane(props: Props) {
 
   function persistAutomationClipboard(clipboard: AutomationClipboard) {
     const payload = JSON.stringify(automationClipboardPayload(clipboard))
-    try { window.localStorage.setItem(AUTOMATION_CLIPBOARD_STORAGE_KEY, payload) } catch {}
+    safeStorageSet(AUTOMATION_CLIPBOARD_STORAGE_KEY, payload)
     if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(payload).catch(() => {})
   }
 
   function readStoredAutomationClipboard() {
     try {
-      const text = window.localStorage.getItem(AUTOMATION_CLIPBOARD_STORAGE_KEY)
+      const text = safeStorageGet(AUTOMATION_CLIPBOARD_STORAGE_KEY)
       return text ? parseAutomationClipboardText(text).clipboard : null
     } catch { return null }
   }

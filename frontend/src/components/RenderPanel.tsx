@@ -16,6 +16,7 @@ import { DawAudioPlayer, DawCheckbox, DawColorSwatch, DawFileTrigger, DawSelect,
 import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
 import HandoffPanel from './HandoffPanel'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, revealDesktopPath, saveDesktopFileDialog } from '../desktopBridge'
 import { isImeComposing } from '../shortcuts'
 
@@ -240,12 +241,12 @@ function RenderPanel(props: Props) {
   const [lyricsNotice, setLyricsNotice] = useState('')
   const [lyricScrollTop, setLyricScrollTop] = useState(0)
   const [clockNow, setClockNow] = useState(() => Date.now())
-  const [fallbackAutoRender, setFallbackAutoRender] = useState(() => window.localStorage.getItem('bdf_studio.autoRender') === '1')
+  const [fallbackAutoRender, setFallbackAutoRender] = useState(() => safeStorageGet('bdf_studio.autoRender') === '1')
   const autoRender = props.autoRender !== undefined ? props.autoRender : fallbackAutoRender
   const setAutoRender = (enabled: boolean) => {
     if (props.onAutoRenderChange) props.onAutoRenderChange(enabled)
     else {
-      window.localStorage.setItem('bdf_studio.autoRender', enabled ? '1' : '0')
+      safeStorageSet('bdf_studio.autoRender', enabled ? '1' : '0')
       setFallbackAutoRender(enabled)
     }
   }

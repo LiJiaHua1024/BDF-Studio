@@ -7,6 +7,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, normalizeStoredScaleRoot, scalePitchClasses, validScaleType } from '../scales'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
@@ -125,7 +126,7 @@ function projectControllerLanes(project: Project, metadataKey: string): Controll
 
 function loadControllerLanes(storageKey = 'bdf_studio_midi_controller_lanes'): ControllerLaneState[] {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(storageKey) || '[]')
+    const parsed = JSON.parse(safeStorageGet(storageKey) || '[]')
     return normalizeControllerLanes(parsed) || [{ id: 'lane_1', key: 'velocity', height: VELOCITY_HEIGHT }]
   } catch {
     return [{ id: 'lane_1', key: 'velocity', height: VELOCITY_HEIGHT }]
@@ -245,7 +246,7 @@ function parseGmClipboardText(text: string): { snapshot: GeneralMidiClipboardSna
 
 function readStoredGmClipboard(): GeneralMidiClipboardSnapshot | null {
   try {
-    const raw = window.localStorage.getItem(GENERAL_MIDI_CLIPBOARD_STORAGE_KEY)
+    const raw = safeStorageGet(GENERAL_MIDI_CLIPBOARD_STORAGE_KEY)
     return raw ? parseGmClipboardText(raw).snapshot : null
   } catch {
     return null
@@ -287,7 +288,7 @@ export default function GeneralMidiEditor(props: Props) {
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
-  const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('bdf_studio_note_audition') !== 'off')
+  const [auditionEnabled, setAuditionEnabled] = useState(() => safeStorageGet('bdf_studio_note_audition') !== 'off')
   const pendingAdditiveNoteRef = useRef<{ noteId: string; wasSelected: boolean; startX: number; startY: number } | null>(null)
   const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
   const pasteSeqRef = useRef(0)
@@ -327,13 +328,13 @@ export default function GeneralMidiEditor(props: Props) {
     clipboardFocusRef.current = stored.focus
     setControlClipboardVersion(version => version + 1)
   }, [])
-  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
-  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_background') === 'on')
+  const [scaleMode, setScaleMode] = useState(() => safeStorageGet('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
+  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => safeStorageGet('bdf_studio_scale_background') === 'on')
   const [scaleRoot, setScaleRoot] = useState(() => normalizeStoredScaleRoot())
   const [clipNameDraft, setClipNameDraft] = useState<string | null>(null)
   const clipNameEscapedRef = useRef(false)
-  const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('bdf_studio_scale_type')))
-  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_fold') === 'on')
+  const [scaleType, setScaleType] = useState(() => validScaleType(safeStorageGet('bdf_studio_scale_type')))
+  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => safeStorageGet('bdf_studio_scale_fold') === 'on')
   const controllerLayoutMetadataKey = props.track.type === 'ai_instrument' ? 'ai_instrument_controller_lane_layout' : GM_CONTROLLER_LAYOUT_METADATA_KEY
   const controllerLayoutStorageKey = props.track.type === 'ai_instrument' ? 'bdf_studio_instrument_controller_lanes' : 'bdf_studio_midi_controller_lanes'
   const layoutScopeKey = `${props.project.id}|${controllerLayoutMetadataKey}`
@@ -403,7 +404,7 @@ export default function GeneralMidiEditor(props: Props) {
   function toggleAudition() {
     setAuditionEnabled(current => {
       const next = !current
-      window.localStorage.setItem('bdf_studio_note_audition', next ? 'on' : 'off')
+      safeStorageSet('bdf_studio_note_audition', next ? 'on' : 'off')
       return next
     })
   }
@@ -531,7 +532,7 @@ export default function GeneralMidiEditor(props: Props) {
   useEffect(() => {
     if (!controllerLayoutDirtyRef.current || appliedLayoutScopeRef.current !== layoutScopeKey) return
     const normalized = controlLanes.map(lane => ({ id: lane.id, key: lane.key, height: controllerLaneHeight(lane.height) }))
-    window.localStorage.setItem(controllerLayoutStorageKey, JSON.stringify(normalized))
+    safeStorageSet(controllerLayoutStorageKey, JSON.stringify(normalized))
     const existing = projectControllerLanes(props.project, controllerLayoutMetadataKey)
     // Persisting layout is project state, so it must never be caused merely by
     // opening an editor. Legacy projects may contain score data that cannot pass
@@ -785,9 +786,7 @@ export default function GeneralMidiEditor(props: Props) {
     const snapshot = currentGmClipboardSnapshot()
     if (!snapshot || !(snapshot.focus === 'note' ? snapshot.note : snapshot.controller)) return
     const payload = JSON.stringify({ application: 'bdf-studio', kind: GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND, version: 1, ...snapshot })
-    try {
-      window.localStorage.setItem(GENERAL_MIDI_CLIPBOARD_STORAGE_KEY, payload)
-    } catch {}
+    safeStorageSet(GENERAL_MIDI_CLIPBOARD_STORAGE_KEY, payload)
     if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(payload).catch(() => {})
   }
 
@@ -2442,21 +2441,21 @@ export default function GeneralMidiEditor(props: Props) {
           onToggleEnabled={() => {
             const next = !scaleBackgroundEnabled
             setScaleBackgroundEnabled(next)
-            window.localStorage.setItem('bdf_studio_scale_background', next ? 'on' : 'off')
+            safeStorageSet('bdf_studio_scale_background', next ? 'on' : 'off')
           }}
           onModeChange={value => {
             setScaleMode(value)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('bdf_studio_scale_mode', value)
-            window.localStorage.setItem('bdf_studio_scale_background', 'on')
+            safeStorageSet('bdf_studio_scale_mode', value)
+            safeStorageSet('bdf_studio_scale_background', 'on')
           }}
           onRootChange={value => {
             setScaleRoot(value)
-            window.localStorage.setItem('bdf_studio_scale_root', String(value))
+            safeStorageSet('bdf_studio_scale_root', String(value))
           }}
           onScaleTypeChange={value => {
             setScaleType(value)
-            window.localStorage.setItem('bdf_studio_scale_type', value)
+            safeStorageSet('bdf_studio_scale_type', value)
           }}
           foldEnabled={scaleFoldEnabled}
           foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
@@ -2465,8 +2464,8 @@ export default function GeneralMidiEditor(props: Props) {
             const next = !scaleFoldEnabled
             setScaleFoldEnabled(next)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('bdf_studio_scale_fold', next ? 'on' : 'off')
-            window.localStorage.setItem('bdf_studio_scale_background', 'on')
+            safeStorageSet('bdf_studio_scale_fold', next ? 'on' : 'off')
+            safeStorageSet('bdf_studio_scale_background', 'on')
           }}
         />
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />

@@ -12,6 +12,7 @@ import { vocalAutomationPointsForLane, vocalClipAutomationBounds, writeVocalAuto
 import { noteHasSingableContent } from '../vocalGuidePreview'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
 import { SCALE_ROOT_NAMES, normalizeStoredScaleRoot, scalePitchClasses, validScaleType } from '../scales'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
@@ -352,7 +353,7 @@ function parsePianoClipboardText(text: string): { notes: Note[] | null; error: s
 
 function readStoredPianoNoteClipboard(): Note[] {
   try {
-    const raw = window.localStorage.getItem(PIANO_NOTE_CLIPBOARD_STORAGE_KEY)
+    const raw = safeStorageGet(PIANO_NOTE_CLIPBOARD_STORAGE_KEY)
     if (!raw) return []
     return parsePianoClipboardText(raw).notes || []
   } catch {
@@ -449,13 +450,13 @@ export default function PianoRoll(props: Props) {
   const keyboardCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const [tool, setTool] = useState<Tool>('select')
-  const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('bdf_studio_note_audition') !== 'off')
-  const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
-  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_background') === 'on')
+  const [auditionEnabled, setAuditionEnabled] = useState(() => safeStorageGet('bdf_studio_note_audition') !== 'off')
+  const [scaleMode, setScaleMode] = useState(() => safeStorageGet('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
+  const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => safeStorageGet('bdf_studio_scale_background') === 'on')
   const [scaleRoot, setScaleRoot] = useState(() => normalizeStoredScaleRoot())
-  const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('bdf_studio_scale_type')))
-  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_fold') === 'on')
-  const [autoFillLyric, setAutoFillLyric] = useState(() => window.localStorage.getItem('bdf_studio_auto_fill_lyric') !== 'off')
+  const [scaleType, setScaleType] = useState(() => validScaleType(safeStorageGet('bdf_studio_scale_type')))
+  const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => safeStorageGet('bdf_studio_scale_fold') === 'on')
+  const [autoFillLyric, setAutoFillLyric] = useState(() => safeStorageGet('bdf_studio_auto_fill_lyric') !== 'off')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
   const newlyCreatedNoteIdRef = useRef<string | null>(null)
   const emptyGridClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
@@ -650,7 +651,7 @@ export default function PianoRoll(props: Props) {
   const modulationDragRef = useRef<{ noteId: string; startY: number; original: number; moved: boolean } | null>(null)
   const [renderedF0, setRenderedF0] = useState<RenderedF0Curve | null>(null)
   const [predictedF0, setPredictedF0] = useState<DiffSingerPredictedF0 | null>(null)
-  const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => window.localStorage.getItem('bdf_studio_show_phoneme_strip') === 'on')
+  const [showPhonemeStrip, setShowPhonemeStrip] = useState(() => safeStorageGet('bdf_studio_show_phoneme_strip') === 'on')
   const [syncingPhonemes, setSyncingPhonemes] = useState(false)
   const [bakingAiPitch, setBakingAiPitch] = useState(false)
   const pianoPhonemeDragRef = useRef<{
@@ -2495,7 +2496,7 @@ export default function PianoRoll(props: Props) {
   function toggleAudition() {
     setAuditionEnabled(current => {
       const next = !current
-      window.localStorage.setItem('bdf_studio_note_audition', next ? 'on' : 'off')
+      safeStorageSet('bdf_studio_note_audition', next ? 'on' : 'off')
       return next
     })
   }
@@ -3620,9 +3621,7 @@ export default function PianoRoll(props: Props) {
   }
 
   function persistPianoNoteClipboard(notes: Note[]) {
-    try {
-      window.localStorage.setItem(PIANO_NOTE_CLIPBOARD_STORAGE_KEY, JSON.stringify(pianoClipboardPayload(notes)))
-    } catch {}
+    safeStorageSet(PIANO_NOTE_CLIPBOARD_STORAGE_KEY, JSON.stringify(pianoClipboardPayload(notes)))
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(JSON.stringify(pianoClipboardPayload(notes))).catch(() => {})
     }
@@ -4278,7 +4277,7 @@ export default function PianoRoll(props: Props) {
         detail: { projectId: reqProjectId, trackId: reqTrackId, payload: result.predicted },
       }))
       setShowPhonemeStrip(true)
-      window.localStorage.setItem('bdf_studio_show_phoneme_strip', 'on')
+      safeStorageSet('bdf_studio_show_phoneme_strip', 'on')
       setPitchReadout(t('Synced AI phoneme boundaries ({count} notes)', { count: result.updated_notes }))
       window.setTimeout(() => setPitchReadout(null), 2200)
     } catch (error) {
@@ -4649,12 +4648,12 @@ export default function PianoRoll(props: Props) {
               value={(props.timeline.gridMode ?? 'fixed') === 'fixed' ? String(gridDivision) : (props.timeline.gridMode ?? 'fixed')}
               onChange={value => {
                 if (value === 'off' || value.startsWith('auto-')) {
-                  window.localStorage.setItem('bdf_studio_grid_mode', value)
+                  safeStorageSet('bdf_studio_grid_mode', value)
                   props.onTimelineChange({ ...props.timeline, gridMode: value as GridSnapMode })
                 } else {
                   const division = Number(value)
-                  window.localStorage.setItem('bdf_studio_grid_mode', 'fixed')
-                  window.localStorage.setItem('bdf_studio_grid_division', String(division))
+                  safeStorageSet('bdf_studio_grid_mode', 'fixed')
+                  safeStorageSet('bdf_studio_grid_division', String(division))
                   props.onTimelineChange({ ...props.timeline, gridMode: 'fixed', gridDivision: division })
                 }
               }}
@@ -4720,7 +4719,7 @@ export default function PianoRoll(props: Props) {
                 onClick={() => {
                   const next = !showPhonemeStrip
                   setShowPhonemeStrip(next)
-                  window.localStorage.setItem('bdf_studio_show_phoneme_strip', next ? 'on' : 'off')
+                  safeStorageSet('bdf_studio_show_phoneme_strip', next ? 'on' : 'off')
                 }}
                 title={t('Toggle inline phoneme timing strip below vocal notes')}
               >
@@ -4786,7 +4785,7 @@ export default function PianoRoll(props: Props) {
                       checked={autoFillLyric}
                       onChange={checked => {
                         setAutoFillLyric(checked)
-                        window.localStorage.setItem('bdf_studio_auto_fill_lyric', checked ? 'on' : 'off')
+                        safeStorageSet('bdf_studio_auto_fill_lyric', checked ? 'on' : 'off')
                       }}
                       label={t('Auto-fill lyric on new notes')}
                     />
@@ -4809,21 +4808,21 @@ export default function PianoRoll(props: Props) {
           onToggleEnabled={() => {
             const next = !scaleBackgroundEnabled
             setScaleBackgroundEnabled(next)
-            window.localStorage.setItem('bdf_studio_scale_background', next ? 'on' : 'off')
+            safeStorageSet('bdf_studio_scale_background', next ? 'on' : 'off')
           }}
           onModeChange={value => {
             setScaleMode(value)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('bdf_studio_scale_mode', value)
-            window.localStorage.setItem('bdf_studio_scale_background', 'on')
+            safeStorageSet('bdf_studio_scale_mode', value)
+            safeStorageSet('bdf_studio_scale_background', 'on')
           }}
           onRootChange={value => {
             setScaleRoot(value)
-            window.localStorage.setItem('bdf_studio_scale_root', String(value))
+            safeStorageSet('bdf_studio_scale_root', String(value))
           }}
           onScaleTypeChange={value => {
             setScaleType(value)
-            window.localStorage.setItem('bdf_studio_scale_type', value)
+            safeStorageSet('bdf_studio_scale_type', value)
           }}
           foldEnabled={scaleFoldEnabled}
           foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
@@ -4832,8 +4831,8 @@ export default function PianoRoll(props: Props) {
             const next = !scaleFoldEnabled
             setScaleFoldEnabled(next)
             setScaleBackgroundEnabled(true)
-            window.localStorage.setItem('bdf_studio_scale_fold', next ? 'on' : 'off')
-            window.localStorage.setItem('bdf_studio_scale_background', 'on')
+            safeStorageSet('bdf_studio_scale_fold', next ? 'on' : 'off')
+            safeStorageSet('bdf_studio_scale_background', 'on')
           }}
         />
         <canvas

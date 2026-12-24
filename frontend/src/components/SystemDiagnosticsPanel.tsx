@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { tStatus, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure } from './daw'
 import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
@@ -73,17 +74,15 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [dsError, setDsError] = useState('')
   const mirrorExplicitRef = useRef(false)
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
-    try {
-      const saved = window.localStorage.getItem('bdf_studio.chinaMirror')
-      if (saved === '1') {
-        mirrorExplicitRef.current = true
-        return true
-      }
-      if (saved === '0') {
-        mirrorExplicitRef.current = true
-        return false
-      }
-    } catch {}
+    const saved = safeStorageGet('bdf_studio.chinaMirror')
+    if (saved === '1') {
+      mirrorExplicitRef.current = true
+      return true
+    }
+    if (saved === '0') {
+      mirrorExplicitRef.current = true
+      return false
+    }
     return locale === 'zh-CN' || (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh'))
   })
   const logRef = useRef<HTMLPreElement | null>(null)
@@ -429,9 +428,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const handleToggleChinaMirror = useCallback((next: boolean) => {
     mirrorExplicitRef.current = true
     setUseChinaMirror(next)
-    try {
-      window.localStorage.setItem('bdf_studio.chinaMirror', next ? '1' : '0')
-    } catch {}
+    safeStorageSet('bdf_studio.chinaMirror', next ? '1' : '0')
   }, [])
 
   useEffect(() => {

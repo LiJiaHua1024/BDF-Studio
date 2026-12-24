@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
-import { subscribeServerEvents } from '../eventStream'
+import { subscribeServerEvents, subscribeServerReconnect } from '../eventStream'
+import { safeStorageGet, safeStorageGetFiniteNumber, safeStorageSet } from '../safeStorage'
 import { DawAudioPlayer } from './daw'
 import { chordTrack } from '../chords'
 import {
@@ -291,12 +292,8 @@ export default function SubWindowApp(props: Props) {
 
   const [crossWindowConflict, setCrossWindowConflict] = useState<{ remote: Project; message: string } | null>(null)
   const [uiZoom, setUiZoom] = useState(() => {
-    try {
-      const raw = Number(window.localStorage.getItem('bdf_studio_ui_zoom') || '1')
-      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100)) : 1
-    } catch {
-      return 1
-    }
+    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, 0.8, 1.6)
+    return Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100))
   })
   const uiZoomRef = useRef(uiZoom)
   uiZoomRef.current = uiZoom
@@ -304,7 +301,7 @@ export default function SubWindowApp(props: Props) {
     const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 100) / 100))
     uiZoomRef.current = clamped
     setUiZoom(clamped)
-    try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}
+    safeStorageSet('bdf_studio_ui_zoom', String(clamped))
     void applyDesktopOrCssZoom(clamped)
   }, [])
   const projectRef = useRef<Project | null>(null)
@@ -424,7 +421,7 @@ export default function SubWindowApp(props: Props) {
     const isCurrentLoad = () => generation === projectLoadGenerationRef.current
     const list = await api.listProjects()
     if (!isCurrentLoad()) return
-    const remembered = window.localStorage.getItem('bdf_studio_current_project_id')
+    const remembered = safeStorageGet('bdf_studio_current_project_id')
     const openableProjects = list.filter(item => !item.corrupt && item.openable !== false)
     const rememberedValid = remembered && openableProjects.some(item => item.id === remembered) ? remembered : null
     const preferredValid = preferredId && openableProjects.some(item => item.id === preferredId) ? preferredId : null
@@ -611,9 +608,35 @@ export default function SubWindowApp(props: Props) {
           }
         } catch {}
       },
+      catalog_install_error: event => {
+        try {
+          const data = JSON.parse(event.data)
+          const msg = String(data.payload?.error || '').trim()
+          if (msg) setError(msg)
+        } catch {}
+      },
+    })
+    const unsubReconnect = subscribeServerReconnect(() => {
+      const current = projectRef.current
+      if (current) {
+        const loadGen = projectLoadGenerationRef.current
+        void api.getProject(current.id).then(fetched => {
+          if (projectLoadGenerationRef.current !== loadGen) return
+          reconcileIncomingProjectRef.current(fetched)
+        }).catch(() => {})
+      }
+      const jSeq = ++jobsPollSeqRef.current
+      void api.jobs().then(list => {
+        if (jobsPollSeqRef.current === jSeq) setJobs(list)
+      }).catch(() => {})
+      const iSeq = ++installPollSeqRef.current
+      void api.systemInstallStatus().then(state => {
+        if (installPollSeqRef.current === iSeq) setInstallState(state)
+      }).catch(() => {})
     })
     return () => {
       unsubscribe()
+      unsubReconnect()
     }
   }, [setProjectRef])
 

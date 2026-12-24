@@ -40,6 +40,19 @@ export function fillBlankNoteLyrics(notes: Note[], language?: string | null): nu
   return changed
 }
 
+export function withFilledBlankNoteLyrics(notes: readonly Note[], language?: string | null): { notes: Note[]; changed: number } {
+  const token = defaultBeginnerLyric(language)
+  let changed = 0
+  const next = notes.map(note => {
+    if (!(note.lyric || '').trim()) {
+      changed += 1
+      return { ...note, lyric: token, phonemes: [] }
+    }
+    return note
+  })
+  return { notes: next, changed }
+}
+
 export interface PitchComfortBand {
   lowMidi: number
   highMidi: number

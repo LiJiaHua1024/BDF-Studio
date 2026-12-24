@@ -1933,10 +1933,13 @@ def _render_lyrics_composition(
             vinyl_x = vinyl_layout["vinyl_x"]
             vinyl_y = vinyl_layout["vinyl_y"]
             vinyl_asset = asset_dir / "bdf-studio-generated-vinyl.png"
+            mask_asset = asset_dir / "bdf-studio-generated-spectrum-mask.png"
             guide_asset = asset_dir / "bdf-studio-generated-spectrum-guide.png"
             _write_vinyl_png(vinyl_asset, 512, accent, primary)
+            _write_annulus_mask_png(mask_asset, 512)
             _write_annulus_guide_png(guide_asset, 512, accent)
             vinyl_input = add_input(["-loop", "1", "-framerate", "30", "-protocol_whitelist", "file,pipe", "-i", str(vinyl_asset)])
+            mask_input = add_input(["-loop", "1", "-framerate", "30", "-protocol_whitelist", "file,pipe", "-i", str(mask_asset)])
             guide_input = add_input(["-loop", "1", "-framerate", "30", "-protocol_whitelist", "file,pipe", "-i", str(guide_asset)])
             spectrum_audio = next_audio_input()
             polar_expr_u = "mod(abs(atan2(Y-100,X-100))/PI*179,179)"
@@ -1945,14 +1948,15 @@ def _render_lyrics_composition(
             filter_chains.extend([
                 (
                     f"[{spectrum_audio}]showfreqs=s=180x64:mode=bar:ascale=sqrt:fscale=log:colors={accent_ffmpeg}|{accent_ffmpeg}:cmode=combined,"
-                    f"format=rgba,pad=200:200:0:0:black@0,"
+                    f"format=rgb24,pad=200:200:0:0:black,"
                     f"geq="
                     f"r='if({polar_cond},r({polar_expr_u},{polar_expr_v}),0)':"
                     f"g='if({polar_cond},g({polar_expr_u},{polar_expr_v}),0)':"
-                    f"b='if({polar_cond},b({polar_expr_u},{polar_expr_v}),0)':"
-                    f"a='if({polar_cond},if(gt(r({polar_expr_u},{polar_expr_v})+g({polar_expr_u},{polar_expr_v})+b({polar_expr_u},{polar_expr_v}),12),235,0),0)',"
-                    f"scale={ring_size}x{ring_size}:flags=bilinear[vinylradial]"
+                    f"b='if({polar_cond},b({polar_expr_u},{polar_expr_v}),0)',"
+                    f"scale={ring_size}x{ring_size}:flags=bilinear,format=rgb24[vinylradial_rgb]"
                 ),
+                f"[{mask_input}:v]scale={ring_size}x{ring_size},format=gray,format=rgb24[vinylmask]",
+                "[vinylradial_rgb][vinylmask]blend=all_mode=multiply,format=rgba,colorkey=0x000000:0.018:0.0,colorchannelmixer=aa=0.92[vinylradial]",
                 f"[{guide_input}:v]scale={ring_size}x{ring_size},format=rgba[spectrumguide]",
                 f"[{vinyl_input}:v]format=rgba,scale={vinyl_size}x{vinyl_size}{f',rotate=a=t*0.85:ow={vinyl_size}:oh={vinyl_size}:c=none' if motion else ''}[vinylspin]",
                 f"{composite}[spectrumguide]overlay=x={ring_x}:y={ring_y}:format=auto:eof_action=pass[vinylguidebase]",

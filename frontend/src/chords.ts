@@ -136,7 +136,7 @@ function pianoNote(sampleRate: number, midi: number, durationSeconds: number): F
 const chordBufferCache = new Map<string, Promise<AudioBuffer>>()
 
 export function chordPlaybackCacheKey(project: Project, sampleRate: number): string {
-  return JSON.stringify({ sampleRate, ppq: project.ppq, bpm: project.bpm, tempo: project.tempo_map, chords: project.chord_track || null })
+  return JSON.stringify({ sampleRate, ppq: project.ppq, bpm: project.bpm, tempo: project.tempo_map, clips: project.chord_track?.clips || [] })
 }
 
 export function renderChordPlaybackBuffer(ctx: BaseAudioContext, project: Project): Promise<AudioBuffer> {

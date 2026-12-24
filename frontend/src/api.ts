@@ -52,14 +52,36 @@ function formatApiErrorBody(status: number, rawText: string): string {
 }
 
 const API_TOKEN_STORAGE_KEY = 'bdf_studio_api_token'
+let memoryApiToken = ''
 
 function storedApiToken(): string {
-  if (typeof window === 'undefined') return ''
+  if (typeof window === 'undefined') return memoryApiToken
   try {
-    return window.sessionStorage?.getItem(API_TOKEN_STORAGE_KEY) || ''
+    const val = window.sessionStorage?.getItem(API_TOKEN_STORAGE_KEY)
+    if (val) {
+      memoryApiToken = val
+      return val
+    }
+    return memoryApiToken
   } catch {
-    return ''
+    return memoryApiToken
   }
+}
+
+function saveStoredApiToken(token: string): void {
+  memoryApiToken = token
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage?.setItem(API_TOKEN_STORAGE_KEY, token)
+  } catch {}
+}
+
+function clearStoredApiToken(): void {
+  memoryApiToken = ''
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage?.removeItem(API_TOKEN_STORAGE_KEY)
+  } catch {}
 }
 
 export function getApiAuthHeaders(): Record<string, string> {
@@ -105,9 +127,7 @@ export function bootstrapApiToken(): string {
     const tokenFromUrl = (params.get('token') || '').trim()
     const token = tokenFromUrl || storedApiToken()
     if (tokenFromUrl) {
-      try {
-        window.sessionStorage?.setItem(API_TOKEN_STORAGE_KEY, tokenFromUrl)
-      } catch {}
+      saveStoredApiToken(tokenFromUrl)
       params.delete('token')
       const remaining = params.toString()
       const cleanUrl = `${window.location?.pathname || '/'}${remaining ? `?${remaining}` : ''}${window.location?.hash || ''}`
@@ -196,22 +216,46 @@ export function recentLocalProjectMutation() {
   return localProjectMutationInFlight > 0 || Date.now() - lastLocalProjectMutationAt < 1000
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+const DEFAULT_REQUEST_TIMEOUT_MS = 120000
+const READONLY_PROJECT_POST_RE = /^\/api\/projects\/[^/?#]+\/(?:export\/abc|speech\/parse|speech\/preview-line|render\/music-enhance\/analyze)(?:$|\?)/
+
+async function request<T>(url: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const method = (init?.method || 'GET').toUpperCase()
+  const urlPath = url.split('?')[0]
+  const isReadonlyProjectPost = method === 'POST' && READONLY_PROJECT_POST_RE.test(urlPath)
   const projectMutation =
     method !== 'GET'
+    && !isReadonlyProjectPost
     && (url.includes('/api/projects/') || /^\/api\/desktop\/import\/(audio-clip|audio-files|midi-clips|video)(\?|$)/.test(url))
-  const isSaveProject = method === 'PUT' && /^\/api\/projects\/[^/?#]+$/.test(url.split('?')[0])
+  const isSaveProject = method === 'PUT' && /^\/api\/projects\/[^/?#]+$/.test(urlPath)
   let serverProject: Project | undefined
   if (projectMutation) {
     localProjectMutationInFlight += 1
     emitLocalProjectMutation({ phase: 'start', isSaveProject })
   }
+  const timeoutMs = init?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  const controller = typeof AbortController !== 'undefined' && timeoutMs > 0 ? new AbortController() : null
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let onExternalAbort: (() => void) | undefined
+  if (controller) {
+    if (init?.signal) {
+      if (init.signal.aborted) {
+        controller.abort()
+      } else {
+        onExternalAbort = () => controller.abort()
+        init.signal.addEventListener('abort', onExternalAbort, { once: true })
+      }
+    }
+    timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+  }
   try {
-    const response = await authedFetch(url, init)
+    const fetchInit: RequestInit | undefined = controller
+      ? { ...(init || {}), signal: controller.signal }
+      : init
+    const response = await authedFetch(url, fetchInit)
     if (!response.ok) {
       if (response.status === 401 && typeof window !== 'undefined') {
-        try { window.sessionStorage?.removeItem(API_TOKEN_STORAGE_KEY) } catch {}
+        clearStoredApiToken()
       }
       const text = await response.text()
       throw new Error(formatApiErrorBody(response.status, text))
@@ -221,11 +265,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     try {
       data = (rawBody ? JSON.parse(rawBody) : {}) as T
     } catch {
-      throw new Error(`Invalid JSON response from ${url.split('?')[0]}`)
+      throw new Error(`Invalid JSON response from ${urlPath}`)
     }
     if (projectMutation) serverProject = extractServerProject(data)
     return data
   } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
+    if (onExternalAbort && init?.signal) init.signal.removeEventListener('abort', onExternalAbort)
     if (projectMutation) {
       localProjectMutationInFlight = Math.max(0, localProjectMutationInFlight - 1)
       lastLocalProjectMutationAt = Date.now()

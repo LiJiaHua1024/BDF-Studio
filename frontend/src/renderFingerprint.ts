@@ -1,5 +1,5 @@
 import type { Project, Track, VocalClip } from './types'
-import { bpmAt, normalizedTempoMap } from './tempo'
+import { bpmAt, normalizedSignatureMap, normalizedTempoMap } from './tempo'
 
 function numberText(value: number): string {
   if (value === 0) return '0'
@@ -476,3 +476,50 @@ export function vocalRenderPathUsableForPlayback(project: Project, track: Track)
   if (track.render_fingerprint && track.render_fingerprint !== vocalRenderInputHash(project, track)) return false
   return true
 }
+
+export function instrumentRenderInputHash(project: Project, track: Track): string {
+  const clips = [...(track.midi_clips || [])]
+    .sort((a, b) => Number(a.start_ticks) - Number(b.start_ticks) || String(a.id).localeCompare(String(b.id)))
+    .map(clip => {
+      const copy: Record<string, any> = { ...clip }
+      delete copy.id
+      if (Array.isArray(copy.notes)) {
+        copy.notes = copy.notes.map((note: any) => {
+          if (!note || typeof note !== 'object') return note
+          const noteCopy = { ...note }
+          delete noteCopy.id
+          return noteCopy
+        })
+      }
+      return copy
+    })
+  const payload = {
+    backend: track.instrument_backend ?? 'auto',
+    instrument: track.instrument_name ?? null,
+    midi_program: track.midi_program ?? 0,
+    midi_clips: clips,
+    ppq: project.ppq,
+    signature_map: normalizedSignatureMap(project).map(point => ({
+      bar: Math.trunc(Number(point.bar ?? 0)),
+      numerator: Math.trunc(Number(point.numerator ?? 4)),
+      denominator: Math.trunc(Number(point.denominator ?? 4)),
+    })),
+    tempo_map: normalizedTempoMap(project).map(point => ({
+      ticks: Math.trunc(Number(point.ticks ?? 0)),
+      bpm: Number(point.bpm ?? project.bpm),
+      curve: point.curve || 'step',
+      curve_mid_bpm: point.curve_mid_bpm ?? null,
+    })),
+    instrument_unison_enabled: Boolean(track.instrument_unison_enabled),
+    instrument_unison_offset_ms: Number(track.instrument_unison_offset_ms ?? 14),
+    instrument_unison_spread: Number(track.instrument_unison_spread ?? 0.55),
+    instrument_unison_layers: (track.instrument_unison_layers || []).map((layer: any) => {
+      const copy: Record<string, any> = { ...layer }
+      delete copy.id
+      return copy
+    }),
+  }
+  return fnv1a64(canonicalJson(payload))
+}
+
+export const instrument_render_input_hash = instrumentRenderInputHash

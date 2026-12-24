@@ -40,6 +40,7 @@ export interface Note {
   duration_ticks: number
   pitch: number
   lyric: string
+  lyric_verses?: Record<string, string>
   language?: string | null
   velocity: number
   phonemes: Phoneme[]
@@ -501,6 +502,7 @@ export interface ChordClip {
 export interface ChordTrackState {
   visible: boolean
   mute: boolean
+  solo?: boolean
   volume: number
   clips: ChordClip[]
 }
@@ -724,11 +726,28 @@ export interface SoundPoolEntry {
   created_at: number
 }
 
+export type RenderMode =
+  | 'svs_score'
+  | 'svs_melody'
+  | 'svc'
+  | 'separate'
+  | 'vocal2bgm'
+  | 'repaint'
+  | 'text2music'
+  | 'instrument_layer'
+  | 'add_layer'
+  | 'instrument_render'
+  | 'extract_stem'
+  | 'cover'
+  | 'music_enhance'
+  | 'sound_generate'
+  | 'speech_generate'
+
 export interface RenderJob {
   id: string
   project_id: string
   track_id?: string | null
-  mode: string
+  mode: RenderMode
   status: 'queued' | 'running' | 'completed' | 'failed' | 'canceled'
   progress: number
   clip_progress?: Record<string, number>
@@ -756,13 +775,19 @@ export interface RenderJob {
   lyrics?: string
   caption?: string
   source_audio?: string | null
+  reference_voice?: string | null
   music_track_classes?: string[]
   music_track?: string
   cover_strength?: number | null
+  repaint_strength?: number | null
   sound_pitch_shift?: number
   sound_loudness?: number
+  sound_loop_ready?: boolean
+  sound_loop_crossfade_ms?: number
+  sound_loop_beats?: number
   speech_voice?: string
   speech_voices?: string[]
+  speech_rows?: Array<Record<string, unknown>>
   speech_speed?: number
   speech_pitch?: number
   speech_loudness?: number

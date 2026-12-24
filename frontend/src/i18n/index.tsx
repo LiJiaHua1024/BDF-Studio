@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { translateDynamicZh, ZH_CN_MESSAGES } from './zhCN'
 
 export type UiLocale = 'en' | 'zh-CN'
@@ -33,12 +34,8 @@ export function resolveInitialLocale(): UiLocale {
   } catch {
     // Ignore malformed query string
   }
-  try {
-    const stored = normalizeLocaleToken(window.localStorage.getItem(UI_LOCALE_STORAGE_KEY))
-    if (stored) return stored
-  } catch {
-    // Ignore storage access errors
-  }
+  const stored = normalizeLocaleToken(safeStorageGet(UI_LOCALE_STORAGE_KEY))
+  if (stored) return stored
   try {
     const candidates = Array.isArray(window.navigator?.languages) && window.navigator.languages.length
       ? window.navigator.languages
@@ -188,11 +185,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const setLocale = useCallback((next: UiLocale) => {
     syncActiveLocale(next)
-    try {
-      window.localStorage.setItem(UI_LOCALE_STORAGE_KEY, next)
-    } catch {
-      // Ignore storage access errors
-    }
+    safeStorageSet(UI_LOCALE_STORAGE_KEY, next)
     setLocaleState(next)
   }, [])
 
@@ -200,11 +193,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     setLocaleState(prev => {
       const next: UiLocale = prev === 'zh-CN' ? 'en' : 'zh-CN'
       syncActiveLocale(next)
-      try {
-        window.localStorage.setItem(UI_LOCALE_STORAGE_KEY, next)
-      } catch {
-        // Ignore storage access errors
-      }
+      safeStorageSet(UI_LOCALE_STORAGE_KEY, next)
       return next
     })
   }, [])

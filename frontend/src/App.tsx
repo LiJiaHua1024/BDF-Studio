@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { AlertTriangle, Check, Copy, Sparkles, X } from 'lucide-react'
 import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
 import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
-import { subscribeServerEvents } from './eventStream'
+import { subscribeServerEvents, subscribeServerReconnect } from './eventStream'
+import { safeStorageGet, safeStorageGetAllowedNumber, safeStorageGetEnum, safeStorageGetFiniteNumber, safeStorageGetInt, safeStorageSet } from './safeStorage'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
 import FlashScorePanel from './components/FlashScorePanel'
@@ -1368,7 +1369,12 @@ export default function App() {
   const [clipEditorPinnedCandidates, setClipEditorPinnedCandidates] = useState<{ kind: 'audio' | 'midi' | 'vocal'; trackId: string; clipId: string; anchorTicks: number }[]>([])
   const [playing, setPlaying] = useState(false)
   const [videoMonitorOpen, setVideoMonitorOpen] = useState(false)
-  const [timeline, setTimeline] = useState<TimelineState>({ scrollTicks: 0, pxPerBeat: 112, gridDivision: Number(window.localStorage.getItem('bdf_studio_grid_division') || 4), gridMode: (window.localStorage.getItem('bdf_studio_grid_mode') || 'fixed') as TimelineState['gridMode'] })
+  const [timeline, setTimeline] = useState<TimelineState>(() => ({
+    scrollTicks: 0,
+    pxPerBeat: 112,
+    gridDivision: safeStorageGetInt('bdf_studio_grid_division', 4, 1, 16),
+    gridMode: safeStorageGetEnum('bdf_studio_grid_mode', ['fixed', 'off', 'auto-narrow', 'auto-medium', 'auto-wide'] as const, 'fixed') as TimelineState['gridMode'],
+  }))
   const timelineRef = useRef(timeline)
   const pendingTimelineRef = useRef<TimelineState | null>(null)
   const pendingScrollSourceRef = useRef<string | undefined>(undefined)
@@ -1391,15 +1397,15 @@ export default function App() {
   const [sourceClipId, setSourceClipId] = useState<string | undefined>()
   const [loopRange, setLoopRange] = useState<{ start: number; end: number } | null>(null)
   const [loopEnabled, setLoopEnabled] = useState(false)
-  const [followPlayback, setFollowPlayback] = useState(() => window.localStorage.getItem('bdf_studio_follow_playback') !== 'off')
+  const [followPlayback, setFollowPlayback] = useState(() => safeStorageGet('bdf_studio_follow_playback') !== 'off')
   const [followSuspended, setFollowSuspended] = useState(false)
   const followSuspendedRef = useRef(followSuspended)
   followSuspendedRef.current = followSuspended
-  const [globalTracksVisible, setGlobalTracksVisible] = useState(() => window.localStorage.getItem('bdf_studio_global_tracks') !== 'off')
-  const [clipEditorVisible, setClipEditorVisible] = useState(() => window.localStorage.getItem('bdf_studio_clip_editor') !== 'hidden')
+  const [globalTracksVisible, setGlobalTracksVisible] = useState(() => safeStorageGet('bdf_studio_global_tracks') !== 'off')
+  const [clipEditorVisible, setClipEditorVisible] = useState(() => safeStorageGet('bdf_studio_clip_editor') !== 'hidden')
   const [studioDrawerTab, setStudioDrawerTab] = useState<StudioDrawerTab | null>(null)
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false)
-  const [drawerPinned, setDrawerPinned] = useState(() => window.localStorage.getItem('bdf_studio.studioDrawerPinned') === '1')
+  const [drawerPinned, setDrawerPinned] = useState(() => safeStorageGet('bdf_studio.studioDrawerPinned') === '1')
   const [arrangementScoreSelection, setArrangementScoreSelection] = useState<ArrangementScoreSelection | null>(null)
   const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics | null>(null)
   const [installState, setInstallState] = useState<BootstrapInstallState | null>(null)
@@ -1413,7 +1419,7 @@ export default function App() {
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
   const lastTransportSyncAtRef = useRef(0)
   const [autoRenderPref, setAutoRenderPref] = useState<'auto' | 'on' | 'off'>(() => {
-    const saved = window.localStorage.getItem('bdf_studio.autoRender')
+    const saved = safeStorageGet('bdf_studio.autoRender')
     if (saved === '1') return 'on'
     if (saved === '0') return 'off'
     return 'auto'
@@ -1437,7 +1443,7 @@ export default function App() {
   const toggleDrawerPinned = useCallback(() => {
     setDrawerPinned(current => {
       const next = !current
-      window.localStorage.setItem('bdf_studio.studioDrawerPinned', next ? '1' : '0')
+      safeStorageSet('bdf_studio.studioDrawerPinned', next ? '1' : '0')
       return next
     })
   }, [])
@@ -1491,10 +1497,10 @@ export default function App() {
   }, [studioDrawerTab, drawerPinned])
 
   const setClipEditorVisibility = useCallback((visible: boolean) => {
-    window.localStorage.setItem('bdf_studio_clip_editor', visible ? 'visible' : 'hidden')
+    safeStorageSet('bdf_studio_clip_editor', visible ? 'visible' : 'hidden')
     setClipEditorVisible(visible)
   }, [])
-  const [metronomeEnabled, setMetronomeEnabled] = useState(() => window.localStorage.getItem('bdf_studio_metronome') === 'on')
+  const [metronomeEnabled, setMetronomeEnabled] = useState(() => safeStorageGet('bdf_studio_metronome') === 'on')
   const metronomeEnabledRef = useRef(false)
   const metronomeTimer = useRef<number | null>(null)
   const metronomeSessions = useRef<{ id: number; project: Project; startTicks: number; startContextTime: number; endContextTime?: number; scheduled: Set<number> }[]>([])
@@ -1538,12 +1544,8 @@ export default function App() {
   const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string }>({ open: false, busy: false, error: '' })
   const [uiZoom, setUiZoom] = useState(() => {
     normalizeStoredScaleRoot()
-    try {
-      const raw = Number(window.localStorage.getItem('bdf_studio_ui_zoom') || '1')
-      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100)) : 1
-    } catch {
-      return 1
-    }
+    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, 0.8, 1.6)
+    return Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100))
   })
   const uiZoomRef = useRef(uiZoom)
   uiZoomRef.current = uiZoom
@@ -1553,7 +1555,7 @@ export default function App() {
     const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 100) / 100))
     uiZoomRef.current = clamped
     setUiZoom(clamped)
-    try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}
+    safeStorageSet('bdf_studio_ui_zoom', String(clamped))
     void applyDesktopOrCssZoom(clamped)
     setUiZoomNotice(`${Math.round(clamped * 100)}%`)
     if (uiZoomTimerRef.current) window.clearTimeout(uiZoomTimerRef.current)
@@ -1561,18 +1563,18 @@ export default function App() {
   }, [])
   const lastPlayedVocalClipIdRef = useRef<string | undefined>(undefined)
   const [importingAudio, setImportingAudio] = useState(false)
-  const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => window.localStorage.getItem('bdf_studio_virtual_midi') === 'on')
-  const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => Number(window.localStorage.getItem('bdf_studio_virtual_midi_octave') || 0))
-  const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => Number(window.localStorage.getItem('bdf_studio_virtual_midi_velocity') || 96))
+  const [virtualKeyboardActive, setVirtualKeyboardActive] = useState(() => safeStorageGet('bdf_studio_virtual_midi') === 'on')
+  const [virtualKeyboardOctave, setVirtualKeyboardOctave] = useState(() => safeStorageGetInt('bdf_studio_virtual_midi_octave', 0, -3, 3))
+  const [virtualKeyboardVelocity, setVirtualKeyboardVelocity] = useState(() => safeStorageGetInt('bdf_studio_virtual_midi_velocity', 96, 1, 127))
   const [midiRecording, setMidiRecording] = useState(false)
   const [midiInputDevices, setMidiInputDevices] = useState<{ id: string; name: string }[]>([])
-  const [midiClockEnabled, setMidiClockEnabled] = useState(() => window.localStorage.getItem('bdf_studio_midi_clock_enabled') === 'on')
+  const [midiClockEnabled, setMidiClockEnabled] = useState(() => safeStorageGet('bdf_studio_midi_clock_enabled') === 'on')
   const [midiAccessState, setMidiAccessState] = useState<'idle' | 'connecting' | 'connected' | 'denied'>('idle')
-  const [midiConnectRequested, setMidiConnectRequested] = useState(() => window.localStorage.getItem('bdf_studio_midi_clock_enabled') === 'on')
-  const [midiClockInputId, setMidiClockInputId] = useState(() => window.localStorage.getItem('bdf_studio_midi_clock_input') || '')
+  const [midiConnectRequested, setMidiConnectRequested] = useState(() => safeStorageGet('bdf_studio_midi_clock_enabled') === 'on')
+  const [midiClockInputId, setMidiClockInputId] = useState(() => safeStorageGet('bdf_studio_midi_clock_input') || '')
   const [midiClockStatus, setMidiClockStatus] = useState<MidiClockStatusSnapshot>(() => midiClockStatusSnapshot(createMidiClockState()))
   const [handoffExternalAudioHint, setHandoffExternalAudioHint] = useState<{ fileName: string; path: string; receivedAt: number } | null>(null)
-  const [mixerOpen, setMixerOpen] = useState(() => window.localStorage.getItem('bdf_studio_mixer_open') === 'on')
+  const [mixerOpen, setMixerOpen] = useState(() => safeStorageGet('bdf_studio_mixer_open') === 'on')
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
   const inputMonitorGraphsRef = useRef<Map<string, { ctx: AudioContext; stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; failedEffectSignature?: string; meterOwner: object }>>(new Map())
@@ -1683,7 +1685,7 @@ export default function App() {
       value.render_job_awareness = awareness
     }
     projectRef.current = value
-    if (value?.id) window.localStorage.setItem('bdf_studio_current_project_id', value.id)
+    if (value?.id) safeStorageSet('bdf_studio_current_project_id', value.id)
     setProject(value)
   }, [])
 
@@ -2069,7 +2071,7 @@ export default function App() {
             if (kind) {
               try {
                 const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopToken || desktopSessionToken())
-                if (imported?.id) window.localStorage.setItem('bdf_studio_current_project_id', imported.id)
+                if (imported?.id) safeStorageSet('bdf_studio_current_project_id', imported.id)
               } catch {
                 // Fall back to standard workspace boot if CLI file association import fails.
               }
@@ -2081,7 +2083,7 @@ export default function App() {
         const workspaceWasEmpty = list.length === 0
         let current: Project
         let projectSummaries = list
-        const rememberedId = window.localStorage.getItem('bdf_studio_current_project_id')
+        const rememberedId = safeStorageGet('bdf_studio_current_project_id')
         const remembered = rememberedId && loadableProjects.some(item => item.id === rememberedId) ? rememberedId : null
         if (loadableProjects.length) current = await api.getProject(remembered || loadableProjects[0].id)
         else {
@@ -2097,7 +2099,7 @@ export default function App() {
           workspaceWasEmpty,
           projectCount: list.length,
           project: current,
-          dismissed: window.localStorage.getItem(FIRST_RUN_WELCOME_DISMISSED_KEY) === '1',
+          dismissed: safeStorageGet(FIRST_RUN_WELCOME_DISMISSED_KEY) === '1',
           hasCorruptProjects: list.some(item => item.corrupt),
         })
         if (!cancelled) {
@@ -2344,6 +2346,16 @@ export default function App() {
       diffsinger_library: () => {
         api.systemDiagnostics().then(setDiagnostics).catch(() => {})
       },
+      soundfont_library: () => {
+        api.systemDiagnostics().then(setDiagnostics).catch(() => {})
+      },
+      catalog_install_error: event => {
+        try {
+          const data = JSON.parse(event.data)
+          const msg = String(data.payload?.error || '').trim()
+          if (msg) setError(msg)
+        } catch {}
+      },
       handoff: event => {
         try {
           const data = JSON.parse(event.data)
@@ -2366,9 +2378,23 @@ export default function App() {
         } catch {}
       },
     })
+    const unsubReconnect = subscribeServerReconnect(() => {
+      if (disposed) return
+      api.listProjects().then(list => { if (!disposed) setProjectList(list) }).catch(() => {})
+      const activeId = projectRef.current?.id
+      if (activeId) {
+        api.getProject(activeId).then(fetched => {
+          if (!disposed) reconcileSseProjectRef.current(fetched)
+        }).catch(() => {})
+      }
+      api.jobs().then(list => { if (!disposed) setJobs(list) }).catch(() => {})
+      api.systemDiagnostics().then(diag => { if (!disposed) setDiagnostics(diag) }).catch(() => {})
+      api.systemInstallStatus().then(status => { if (!disposed) setInstallState(status) }).catch(() => {})
+    })
     return () => {
       disposed = true
       unsubscribe()
+      unsubReconnect()
     }
   }, [setProjectRef, applyLoopFromProject])
 
@@ -2561,7 +2587,7 @@ export default function App() {
   const effectiveAutoRender = autoRenderPref === 'on' || (autoRenderPref === 'auto' && Boolean(diagnostics && !diagnostics.fixture_mode))
 
   const handleAutoRenderChange = useCallback((enabled: boolean) => {
-    window.localStorage.setItem('bdf_studio.autoRender', enabled ? '1' : '0')
+    safeStorageSet('bdf_studio.autoRender', enabled ? '1' : '0')
     setAutoRenderPref(enabled ? 'on' : 'off')
   }, [])
 
@@ -2711,7 +2737,7 @@ export default function App() {
         try {
           const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopSessionToken())
           if (imported?.id) {
-            window.localStorage.setItem('bdf_studio_current_project_id', imported.id)
+            safeStorageSet('bdf_studio_current_project_id', imported.id)
             const [list, loaded] = await Promise.all([api.listProjects(), api.getProject(imported.id)])
             setProjectList(list)
             setProjectRef(loaded)
@@ -2976,7 +3002,7 @@ export default function App() {
   )
 
   const completeFirstRunWelcome = useCallback(() => {
-    window.localStorage.setItem(FIRST_RUN_WELCOME_DISMISSED_KEY, '1')
+    safeStorageSet(FIRST_RUN_WELCOME_DISMISSED_KEY, '1')
     setFirstRunWelcomeOpen(false)
     setFirstRunBusy('')
     setFirstRunError('')
@@ -3816,7 +3842,7 @@ export default function App() {
     const playbackZero = !session.playbackWasRunning && session.playbackStartMs !== null
       ? session.playbackStartMs
       : session.startMs
-    const latencyCompMs = Math.max(0, Math.min(500, Number(window.localStorage.getItem('bdf_studio_record_latency_comp_ms') || 0) || 0))
+    const latencyCompMs = safeStorageGetFiniteNumber('bdf_studio_record_latency_comp_ms', 0, 0, 500)
     const events = session.completed.flatMap(event => {
       const startSeconds = Math.max(0, (event.startMs - playbackZero - latencyCompMs) / 1000)
       const endSeconds = Math.max(startSeconds, (event.endMs - playbackZero - latencyCompMs) / 1000)
@@ -4032,7 +4058,7 @@ export default function App() {
   function toggleVirtualKeyboard() {
     setVirtualKeyboardActive(value => {
       const next = !value
-      window.localStorage.setItem('bdf_studio_virtual_midi', next ? 'on' : 'off')
+      safeStorageSet('bdf_studio_virtual_midi', next ? 'on' : 'off')
       if (!next) {
         const held = Array.from(new Set(virtualKeysDownRef.current.values()))
         virtualKeysDownRef.current.clear()
@@ -4045,7 +4071,7 @@ export default function App() {
   const toggleMixer = useCallback(() => {
     setMixerOpen(value => {
       const next = !value
-      window.localStorage.setItem('bdf_studio_mixer_open', next ? 'on' : 'off')
+      safeStorageSet('bdf_studio_mixer_open', next ? 'on' : 'off')
       return next
     })
   }, [])
@@ -5846,13 +5872,13 @@ export default function App() {
         if (key === 'z' || key === 'x') {
           setVirtualKeyboardOctave(value => {
             const next = Math.max(-3, Math.min(3, value + (key === 'x' ? 1 : -1)))
-            window.localStorage.setItem('bdf_studio_virtual_midi_octave', String(next))
+            safeStorageSet('bdf_studio_virtual_midi_octave', String(next))
             return next
           })
         } else {
           setVirtualKeyboardVelocity(value => {
             const next = Math.max(1, Math.min(127, value + (key === 'v' ? 10 : -10)))
-            window.localStorage.setItem('bdf_studio_virtual_midi_velocity', String(next))
+            safeStorageSet('bdf_studio_virtual_midi_velocity', String(next))
             return next
           })
         }
@@ -5902,7 +5928,7 @@ export default function App() {
 
   useEffect(() => {
     midiClockEnabledRef.current = midiClockEnabled
-    window.localStorage.setItem('bdf_studio_midi_clock_enabled', midiClockEnabled ? 'on' : 'off')
+    safeStorageSet('bdf_studio_midi_clock_enabled', midiClockEnabled ? 'on' : 'off')
     if (!midiClockEnabled) {
       resetMidiClockTransport(midiClockRef.current)
       publishMidiClockStatus()
@@ -5911,7 +5937,7 @@ export default function App() {
 
   useEffect(() => {
     midiClockInputIdRef.current = midiClockInputId
-    window.localStorage.setItem('bdf_studio_midi_clock_input', midiClockInputId)
+    safeStorageSet('bdf_studio_midi_clock_input', midiClockInputId)
     resetMidiClockTransport(midiClockRef.current)
     publishMidiClockStatus()
   }, [midiClockInputId, publishMidiClockStatus])
@@ -6481,13 +6507,13 @@ export default function App() {
           if (followSuspended) {
             setFollowSuspended(false)
             setFollowPlayback(true)
-            window.localStorage.setItem('bdf_studio_follow_playback', 'on')
+            safeStorageSet('bdf_studio_follow_playback', 'on')
             return
           }
-          setFollowPlayback(value => { const next = !value; window.localStorage.setItem('bdf_studio_follow_playback', next ? 'on' : 'off'); return next })
+          setFollowPlayback(value => { const next = !value; safeStorageSet('bdf_studio_follow_playback', next ? 'on' : 'off'); return next })
         }}
         metronomeEnabled={metronomeEnabled}
-        onMetronomeToggle={() => setMetronomeEnabled(value => { const next = !value; window.localStorage.setItem('bdf_studio_metronome', next ? 'on' : 'off'); return next })}
+        onMetronomeToggle={() => setMetronomeEnabled(value => { const next = !value; safeStorageSet('bdf_studio_metronome', next ? 'on' : 'off'); return next })}
         onTitleChange={title => updateProject(next => { next.title = title }, false)}
         onBpmChange={bpm => updateProject(next => {
           const clamped = Math.max(1, Math.min(360, bpm))
@@ -6601,7 +6627,7 @@ export default function App() {
           onResetLoudness={resetLoudness}
           onSoloTrack={soloTrackAce}
           globalTracksVisible={globalTracksVisible}
-          onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; window.localStorage.setItem('bdf_studio_global_tracks', next ? 'on' : 'off'); return next })}
+          onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; safeStorageSet('bdf_studio_global_tracks', next ? 'on' : 'off'); return next })}
           chordTrackVisible={project.chord_track?.visible !== false}
           onChordTrackToggle={() => updateProject(next => { chordTrack(next).visible = !chordTrack(next).visible }, false)}
           videoTrackVisible={project.video_track?.visible === true}

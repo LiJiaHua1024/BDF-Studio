@@ -10,6 +10,7 @@ import { vocalRenderIsStale } from '../renderFingerprint'
 import { frozenTrackIsFresh } from '../freeze'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { SCALE_ROOT_NAMES, SCALE_TYPES, normalizeStoredScaleRoot, validScaleType } from '../scales'
+import { safeStorageGet } from '../safeStorage'
 import { DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
 
 interface Props {
@@ -63,7 +64,7 @@ function storedScaleRoot(): number {
 }
 
 function storedScaleType(): string {
-  return validScaleType(window.localStorage.getItem('bdf_studio_scale_type'))
+  return validScaleType(safeStorageGet('bdf_studio_scale_type'))
 }
 
 const TRACK_TYPE_LABEL_KEYS: Record<Track['type'], string> = {

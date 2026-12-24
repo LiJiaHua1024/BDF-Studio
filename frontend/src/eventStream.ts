@@ -12,6 +12,19 @@ let reconnectDelayMs = 1000
 const MAX_RECONNECT_DELAY_MS = 15000
 const listenersByEvent = new Map<string, Set<EventListenerFn>>()
 const boundEventTypes = new Set<string>()
+const reconnectListeners = new Set<() => void>()
+let hasConnectedOnce = false
+let needsResyncOnOpen = false
+
+function notifyReconnectListeners() {
+  for (const fn of [...reconnectListeners]) {
+    try {
+      fn()
+    } catch {
+      // Isolate reconnect resync listener errors.
+    }
+  }
+}
 
 function dispatchEvent(type: string, event: Event) {
   const listeners = listenersByEvent.get(type)
@@ -38,10 +51,13 @@ function clearReconnectTimer() {
   }
 }
 
-function closeSharedSource() {
+function closeSharedSource(markResync = false) {
   activeGeneration += 1
   opening = false
   clearReconnectTimer()
+  if (markResync && hasConnectedOnce) {
+    needsResyncOnOpen = true
+  }
   if (sharedSource) {
     sharedSource.close()
     sharedSource = null
@@ -67,13 +83,24 @@ function bindPageLifecycle() {
   if (lifecycleBound || typeof window === 'undefined') return
   lifecycleBound = true
   const onPageHide = () => {
-    closeSharedSource()
+    closeSharedSource(true)
   }
   const onPageShow = () => {
     if (refCount > 0) ensureSharedSource()
   }
+  const onVisibilityChange = () => {
+    if (typeof document === 'undefined') return
+    if (document.visibilityState === 'hidden' || document.hidden) {
+      closeSharedSource(true)
+    } else if (refCount > 0) {
+      ensureSharedSource()
+    }
+  }
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('pageshow', onPageShow)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
 }
 
 function ensureSharedSource() {
@@ -103,11 +130,22 @@ function ensureSharedSource() {
       if (source !== sharedSource) return
       reconnectDelayMs = 1000
       clearReconnectTimer()
+      const shouldResync = needsResyncOnOpen
+      hasConnectedOnce = true
+      needsResyncOnOpen = false
+      if (shouldResync) {
+        notifyReconnectListeners()
+      }
+    })
+    source.addEventListener('resync_required', event => {
+      if (source !== sharedSource) return
+      dispatchEvent('resync_required', event)
+      notifyReconnectListeners()
     })
     source.addEventListener('error', () => {
       if (source !== sharedSource) return
       if (source.readyState === EventSource.CLOSED && refCount > 0) {
-        closeSharedSource()
+        closeSharedSource(true)
         scheduleReconnect()
       }
     })
@@ -148,6 +186,13 @@ export function subscribeServerEvent(eventType: string, listener: EventListenerF
     if (refCount === 0) {
       closeSharedSource()
     }
+  }
+}
+
+export function subscribeServerReconnect(listener: () => void): () => void {
+  reconnectListeners.add(listener)
+  return () => {
+    reconnectListeners.delete(listener)
   }
 }
 

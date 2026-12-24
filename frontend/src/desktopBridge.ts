@@ -20,8 +20,11 @@ export function parseDesktopChromeMode(search: string): DesktopChromeMode | null
 }
 
 export function isFramelessDesktopChrome(search?: string): boolean {
-  const effective = search ?? (typeof window !== 'undefined' ? window.location.search : '')
-  return parseDesktopChromeMode(effective) === 'frameless'
+  if (search !== undefined) {
+    return parseDesktopChromeMode(search) === 'frameless'
+  }
+  if (typeof window === 'undefined' || !isTauriDesktop()) return false
+  return parseDesktopChromeMode(window.location.search) === 'frameless'
 }
 
 export function parseSubWindowParams(search: string): ParsedSubWindowParams {
@@ -88,15 +91,12 @@ async function invokeTauriCommand<T>(cmd: string, args?: Record<string, unknown>
 
 export function isTauriDesktop(): boolean {
   if (typeof window === 'undefined') return false
-  if (readTauriInvoke() !== null) return true
-  const params = new URLSearchParams(window.location.search.startsWith('?') ? window.location.search.slice(1) : window.location.search)
-  return params.get('shell') === 'tauri'
+  return readTauriInvoke() !== null
 }
 
 export function isDesktopWebView(): boolean {
   if (typeof window === 'undefined') return false
-  if (isTauriDesktop()) return true
-  return parseSubWindowParams(window.location.search).isDesktop
+  return isTauriDesktop()
 }
 
 export async function takeInitialDesktopOpenFile(): Promise<string | null> {
@@ -421,10 +421,14 @@ export interface StudioSyncChannel {
 export function createStudioSyncChannel(): StudioSyncChannel {
   const ChannelClass = typeof BroadcastChannel !== 'undefined' ? BroadcastChannel : null
   const channel = ChannelClass ? new ChannelClass('bdf-studio-sync') : null
+  const senderId = `win_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`
+  let outSeq = 0
+  const lastSeqBySender = new Map<string, number>()
   return {
     post(message: StudioSyncMessage) {
       try {
-        channel?.postMessage(message)
+        outSeq += 1
+        channel?.postMessage({ ...message, __syncSender: senderId, __syncSeq: outSeq })
       } catch {
         // Ignore closed-channel races during teardown.
       }
@@ -432,9 +436,16 @@ export function createStudioSyncChannel(): StudioSyncChannel {
     subscribe(listener: (message: StudioSyncMessage) => void) {
       if (!channel) return () => {}
       const onMessage = (event: MessageEvent) => {
-        if (event.data && typeof event.data === 'object' && 'type' in event.data) {
-          listener(event.data as StudioSyncMessage)
+        if (!event.data || typeof event.data !== 'object' || !('type' in event.data)) return
+        const payload = event.data as Record<string, unknown>
+        const remoteSender = typeof payload.__syncSender === 'string' ? payload.__syncSender : ''
+        const remoteSeq = typeof payload.__syncSeq === 'number' && Number.isFinite(payload.__syncSeq) ? payload.__syncSeq : null
+        if (remoteSender && remoteSeq !== null) {
+          const prev = lastSeqBySender.get(remoteSender) ?? 0
+          if (remoteSeq <= prev) return
+          lastSeqBySender.set(remoteSender, remoteSeq)
         }
+        listener(event.data as StudioSyncMessage)
       }
       channel.addEventListener('message', onMessage)
       return () => channel.removeEventListener('message', onMessage)

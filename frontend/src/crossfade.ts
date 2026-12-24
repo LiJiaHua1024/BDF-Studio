@@ -5,6 +5,7 @@ export interface CrossfadeInterval {
   endTicks: number
   role: 'outgoing' | 'incoming'
   otherClipId: string
+  touchesClipEnd?: boolean
 }
 
 function orderedClips(track: Track) {
@@ -28,6 +29,7 @@ export function crossfadeIntervals(track: Track, clip: AudioClip): CrossfadeInte
       endTicks: end,
       role: (positions.get(clip.id) || 0) < (positions.get(other.id) || 0) ? 'outgoing' : 'incoming',
       otherClipId: other.id,
+      touchesClipEnd: end >= clipEnd,
     })
   }
   return intervals
@@ -37,6 +39,9 @@ export function crossfadeGainFromIntervals(intervals: CrossfadeInterval[], posit
   if (!intervals.length) return 1
   let gain = 1
   for (const interval of intervals) {
+    if (interval.role === 'outgoing' && interval.touchesClipEnd && positionTicks > interval.endTicks) {
+      return 0
+    }
     if (positionTicks < interval.startTicks || positionTicks > interval.endTicks) continue
     const progress = Math.max(0, Math.min(1, (positionTicks - interval.startTicks) / Math.max(1e-9, interval.endTicks - interval.startTicks)))
     gain *= interval.role === 'outgoing' ? Math.cos(progress * Math.PI / 2) : Math.sin(progress * Math.PI / 2)
