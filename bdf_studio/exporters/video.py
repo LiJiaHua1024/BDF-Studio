@@ -53,7 +53,7 @@ def _resolve(path_value: str) -> Path:
 
 
 def probe_video_export_source(path: Path) -> dict:
-    cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
+    cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-print_format", "json", "-show_format", "-show_streams", str(path)]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **subprocess_no_window_kwargs())
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -334,7 +334,11 @@ def export_project_video(
         tempdir = Path(temporary)
         master = tempdir / "master.wav"
         export_master_wav(project, master, sample_rate=sample_rate, start_ticks=start, end_ticks=end)
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-i", str(master)]
+        cmd = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-protocol_whitelist", "file,pipe", "-i", str(source),
+            "-protocol_whitelist", "file,pipe", "-i", str(master),
+        ]
         filter_parts: list[str] = []
         if copy_video:
             map_video = "0:v:0"

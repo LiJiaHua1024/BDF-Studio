@@ -18,16 +18,30 @@ _INT_FIELDS = {
 }
 _FLOAT_FIELDS = {"visualizer_opacity": (0.2, 0.9)}
 _BOOL_FIELDS = {"background_motion", "show_title", "show_brand", "lyric_bold"}
+KARAOKE_SCENE_TEMPLATE_IDS = frozenset(
+    {
+        "custom",
+        "stage-lights",
+        "aurora-pop",
+        "broadcast-clean",
+        "minimal-focus",
+        "minimal-lyric-card",
+        "vertical-karaoke",
+        "vinyl-spectrum",
+        "live-stage-pulse",
+    }
+)
 _ENUM_FIELDS = {
     "background_theme": {"midnight", "ember", "forest", "monochrome"},
     "lyric_position": {"bottom", "center", "top"},
     "background_effect": {"clean", "texture", "grid", "stage", "aurora", "broadcast", "minimal_card", "vertical_card", "vinyl", "stage_pulse"},
     "aspect_ratio": {"16:9", "9:16"},
+    "scene_template": set(KARAOKE_SCENE_TEMPLATE_IDS),
     "visualizer": {"off", "waveform", "spectrum"},
     "visualizer_position": {"bottom", "center", "top"},
 }
 _COLOR_FIELDS = {"sung_color", "unsung_color", "primary_color", "accent_color", "visualizer_color"}
-_TEXT_FIELDS = {"scene_template", "font_family"}
+_TEXT_FIELDS = {"font_family"}
 _ALLOWED_FIELDS = set(_INT_FIELDS) | set(_FLOAT_FIELDS) | _BOOL_FIELDS | set(_ENUM_FIELDS) | _COLOR_FIELDS | _TEXT_FIELDS
 
 

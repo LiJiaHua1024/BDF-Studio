@@ -60,6 +60,16 @@ def _iter_true_peak_chunks(samples: np.ndarray, oversample: int = 4, chunk_frame
         count = (end - start) * factor
         sub = upsampled[head : head + count]
         os_peak = np.max(np.abs(sub).reshape(end - start, factor, x.shape[1]), axis=(1, 2))
+        if (start == 0 or end == total) and len(chunk) >= 2:
+            # libswresample / ffmpeg ebur128 uses odd-symmetric boundary reflection, which
+            # can produce higher Gibbs overshoot on abrupt high-frequency edges (e.g. fs/4).
+            edge_pad = min(overlap, len(chunk) - 1)
+            reflected = np.pad(chunk, ((edge_pad, edge_pad), (0, 0)), mode="reflect")
+            up_ref = resample_poly(reflected, factor, 1, axis=0)
+            ref_head = (edge_pad + (start - lo)) * factor
+            ref_sub = up_ref[ref_head : ref_head + count]
+            ref_peak = np.max(np.abs(ref_sub).reshape(end - start, factor, x.shape[1]), axis=(1, 2))
+            os_peak = np.maximum(os_peak, ref_peak)
         sample_peak = np.max(np.abs(x[start:end]), axis=1)
         yield start, end, np.maximum(sample_peak, os_peak)
 
@@ -134,7 +144,7 @@ def normalize_loudness(samples: np.ndarray, sample_rate: int, target_lufs: float
 def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
     probe = subprocess.run(
         [
-            "ffprobe", "-v", "error", "-print_format", "json",
+            "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-print_format", "json",
             "-show_entries", "stream=codec_type,sample_rate,channels", str(path),
         ],
         capture_output=True,
@@ -155,7 +165,7 @@ def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
         raise ValueError("audio file has no decodable audio stream")
     decoded = subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-map", "0:a:0",
+            "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", str(path), "-vn", "-map", "0:a:0",
             "-f", "f32le", "-acodec", "pcm_f32le", "-ac", str(channels), "-",
         ],
         capture_output=True,
@@ -391,11 +401,11 @@ def export_video_with_lyrics(audio_path: Path, lyrics_path: Path, output_path: P
         f"x=(w-text_w)/2:y=h*0.82:box=1:boxcolor=black@0.35:boxborderw=18"
     )
     cmd = [
-        "ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x111118:s={width}x{height}",
-        "-i", str(audio_path), "-vf", filter_expr,
+        "ffmpeg", "-y", "-nostdin", "-f", "lavfi", "-i", f"color=c=0x111118:s={width}x{height}",
+        "-protocol_whitelist", "file,pipe", "-i", str(audio_path), "-vf", filter_expr,
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, **subprocess_no_window_kwargs())
-    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        subprocess.run(cmd, check=True, capture_output=True, timeout=300, **subprocess_no_window_kwargs())
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
         raise RuntimeError(f"ffmpeg MP4 export failed; {ffmpeg_install_hint('libx264')}") from exc

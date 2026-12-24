@@ -113,12 +113,12 @@ def _rubberband(segment: np.ndarray, sample_rate: int, *, tempo: float = 1.0, pi
             "formant=preserved:pitchq=quality:channels=together"
         )
         cmd = [
-            "ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(source),
+            "ffmpeg", "-hide_banner", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(source),
             "-af", af, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output),
         ]
         try:
-            subprocess.run(cmd, check=True, capture_output=True, **subprocess_no_window_kwargs())
-        except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=300, **subprocess_no_window_kwargs())
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
             detail = ""
             if isinstance(exc, subprocess.CalledProcessError):
                 detail = exc.stderr.decode("utf-8", "replace")[-500:]

@@ -96,11 +96,41 @@ def _color_hex(name: object) -> str:
     return _OPENUTAU_COLOR_HEX.get(str(name or ""), "#4EA6EA")
 
 
-def _pitch_curve(raw_points) -> list[PitchPoint]:
-    points = []
+_MAX_USTX_FILE_BYTES = 64 * 1024 * 1024
+
+
+def _pitch_curve(
+    raw_points,
+    *,
+    snap_first: bool = False,
+    expected_snap_cents: float | None = None,
+) -> list[PitchPoint]:
+    raw_entries: list[tuple[float, float]] = []
     for point in _array(raw_points, "pitch data"):
         point = _mapping(point, "pitch point")
-        points.append(PitchPoint(offset_ms=_floating(point.get("x", 0.0), "pitch x"), cents=_floating(point.get("y", 0.0), "pitch y") * 10.0))
+        raw_entries.append(
+            (_floating(point.get("x", 0.0), "pitch x"), _floating(point.get("y", 0.0), "pitch y") * 10.0)
+        )
+    if snap_first and raw_entries and expected_snap_cents is not None:
+        # Strip OpenUtau's generated default snap anchor BEFORE PitchPoint ±600c
+        # validation so contiguous leaps wider than 6 semitones import cleanly.
+        first_x, first_cents = raw_entries[0]
+        is_default_snap = abs(first_x - (-40.0)) <= 1e-3
+        is_shifted_snap = (
+            len(raw_entries) >= 2
+            and raw_entries[1][0] <= -40.0
+            and abs(first_x - (raw_entries[1][0] - 1.0)) <= 1e-2
+        )
+        clamped_expected = _clamp(expected_snap_cents, -600.0, 600.0)
+        if (is_default_snap or is_shifted_snap) and (
+            abs(first_cents - expected_snap_cents) <= 1.0
+            or abs(first_cents - clamped_expected) <= 1.0
+        ):
+            raw_entries.pop(0)
+    points = [
+        PitchPoint(offset_ms=offset_ms, cents=_clamp(cents, -600.0, 600.0))
+        for offset_ms, cents in raw_entries
+    ]
     # OpenUtau requires the two default points even for untouched notes. Do not
     # mistake those serializer defaults for intentional user-drawn pitch automation.
     if len(points) == 2 and points[0].offset_ms == -40 and points[0].cents == 0 and points[1].offset_ms == 40 and points[1].cents == 0:
@@ -153,23 +183,16 @@ def _import_note(
     raw_pitch = raw.get("pitch")
     raw_pitch = {} if raw_pitch is None else _mapping(raw_pitch, "note pitch")
     snap_first = _boolean(raw_pitch.get("snap_first", True), "pitch snap_first", default=True)
-    points = _pitch_curve(raw_pitch.get("data"))
     raw_position = _integer(raw.get("position", 0), "note position")
     start_ticks = max(0, part_position + raw_position)
     pitch = max(0, min(127, _integer(raw.get("tone", 60), "note tone")))
-    if snap_first and points:
-        # Only drop the first point when it matches OpenUtau's generated
-        # default snap anchor; preserve user-authored first pitch points.
-        contiguous = previous_note is not None and previous_note.end_ticks == start_ticks
-        expected_snap_cents = float((previous_note.pitch - pitch) * 100) if contiguous else 0.0
-        is_default_snap = abs(points[0].offset_ms - (-40.0)) <= 1e-3
-        is_shifted_snap = (
-            len(points) >= 2
-            and points[1].offset_ms <= -40.0
-            and abs(points[0].offset_ms - (points[1].offset_ms - 1.0)) <= 1e-2
-        )
-        if (is_default_snap or is_shifted_snap) and abs(points[0].cents - expected_snap_cents) <= 1.0:
-            points.pop(0)
+    contiguous = previous_note is not None and previous_note.end_ticks == start_ticks
+    expected_snap_cents = float((previous_note.pitch - pitch) * 100) if contiguous else 0.0
+    points = _pitch_curve(
+        raw_pitch.get("data"),
+        snap_first=snap_first,
+        expected_snap_cents=expected_snap_cents,
+    )
     if len(points) == 1 and points[0].offset_ms == 40 and points[0].cents == 0:
         points = []
     duration_ticks = max(1, _integer(raw.get("duration", 1), "note duration"))
@@ -330,6 +353,11 @@ def import_ustx(
 ) -> Project:
     """Import a real OpenUtau 0.10 USTX project into BDF Studio timeline semantics."""
     path = Path(path)
+    try:
+        if path.stat().st_size > _MAX_USTX_FILE_BYTES:
+            raise RuntimeError(f"invalid USTX project: file exceeds {_MAX_USTX_FILE_BYTES // (1024 * 1024)} MiB limit")
+    except OSError as exc:
+        raise RuntimeError(f"invalid USTX project: {exc}") from exc
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8").lstrip("\ufeff"))
     except (UnicodeDecodeError, yaml.YAMLError) as exc:

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import math
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -109,7 +111,8 @@ def _pitch_data(note: Note, previous_note: Note | None = None) -> list[dict[str,
         user_data = []
     if note.pitch_snap_first:
         contiguous = previous_note is not None and previous_note.end_ticks == note.start_ticks
-        snap_y = round((previous_note.pitch - note.pitch) * 10 if contiguous else 0, 4)
+        raw_snap_y = (previous_note.pitch - note.pitch) * 10 if contiguous else 0
+        snap_y = round(max(-60.0, min(60.0, float(raw_snap_y))), 4)
         first_x = -40
         if user_data and float(user_data[0]["x"]) <= -40:
             first_x = round(float(user_data[0]["x"]) - 1.0, 3)
@@ -144,7 +147,7 @@ def _curve_vectorized(points, abbr: str, tick_scale: float) -> dict[str, object]
         ticks_arr = ticks_arr[order]
         vals_arr = vals_arr[order]
 
-    xs = np.rint(ticks_arr * tick_scale).astype(np.int64).tolist()
+    xs = np.maximum(0, np.rint(ticks_arr * tick_scale).astype(np.int64)).tolist()
     if abbr == "dyn":
         ys = np.rint((np.clip(vals_arr, 0.0, 1.0) - 0.5) * 120.0).astype(np.int64).tolist()
     elif abbr == "pitd":
@@ -170,7 +173,7 @@ def _pitch_curve_ustx(points, notes: list[Note], tick_scale: float) -> dict[str,
     if not any(getattr(p, "absolute_pitch", None) is not None for p in points):
         return _curve_vectorized(points, "pitd", tick_scale)
     ordered = sorted(points, key=lambda p: p.ticks)
-    xs = [int(round(p.ticks * tick_scale)) for p in ordered]
+    xs = [max(0, int(round(p.ticks * tick_scale))) for p in ordered]
     ys = []
     for p in ordered:
         ref = _reference_pitch_at_tick(notes, float(p.ticks))
@@ -225,10 +228,31 @@ def _wave_part(project: Project, clip, track_index: int, tick_scale: float, outp
     duration = max(1, int(round(duration_ticks * tick_scale)))
     full_duration = max(1, int(round(full_source_ticks * tick_scale)))
     trim = max(0, full_duration - skip - duration)
+    source_resolved = source.resolve()
+    out_parent = output_path.parent.resolve()
     try:
-        relative_path = os.path.relpath(source.resolve(), output_path.parent.resolve())
+        rel_candidate = Path(os.path.relpath(source_resolved, out_parent))
     except (OSError, ValueError):
-        relative_path = str(source)
+        rel_candidate = None
+    if rel_candidate is not None and ".." not in rel_candidate.parts and not rel_candidate.is_absolute():
+        relative_path = rel_candidate.as_posix()
+    else:
+        # Colocate outside audio into a local Audio/ subfolder so exported USTX
+        # wave_part relative_path never emits '..' parent traversal rejected on re-import.
+        audio_dir = out_parent / "Audio"
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        dest = audio_dir / source_resolved.name
+        if dest.exists() and dest.resolve() != source_resolved:
+            try:
+                if dest.stat().st_size != source_resolved.stat().st_size:
+                    digest = hashlib.sha256(str(source_resolved).encode("utf-8")).hexdigest()[:8]
+                    dest = audio_dir / f"{digest}_{source_resolved.name}"
+            except OSError:
+                digest = hashlib.sha256(str(source_resolved).encode("utf-8")).hexdigest()[:8]
+                dest = audio_dir / f"{digest}_{source_resolved.name}"
+        if not dest.exists() or dest.resolve() != source_resolved:
+            shutil.copy2(source_resolved, dest)
+        relative_path = f"Audio/{dest.name}"
     return {
         "name": clip.label or source.name,
         "track_no": track_index,

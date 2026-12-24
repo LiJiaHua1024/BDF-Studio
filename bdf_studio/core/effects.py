@@ -175,10 +175,11 @@ def apply_master_limiter(data: np.ndarray, sample_rate: int, effect: EffectInsta
     release_coeff = math.exp(-1.0 / max(1.0, sample_rate * float(settings.release_ms) / 1000.0))
     reduction = _limiter_reduction_envelope(np.asarray(required, dtype=np.float64), attack_coeff, release_coeff)
     limited = np.asarray(gained * (10.0 ** (-reduction / 20.0))[:, None], dtype=np.float32)
-    measured_tp = true_peak_db(limited, sample_rate)
-    if measured_tp > ceiling_db:
+    safe_ceiling_db = ceiling_db - 0.05
+    measured_tp = true_peak_db(limited, sample_rate, oversample=4)
+    if measured_tp > safe_ceiling_db:
         limited = np.asarray(
-            limited.astype(np.float64) * (10.0 ** ((ceiling_db - measured_tp - 1e-5) / 20.0)),
+            limited.astype(np.float64) * (10.0 ** ((safe_ceiling_db - measured_tp - 1e-4) / 20.0)),
             dtype=np.float32,
         )
     return limited
