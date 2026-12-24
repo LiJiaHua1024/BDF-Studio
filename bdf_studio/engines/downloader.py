@@ -4,6 +4,8 @@ import inspect
 import os
 import re
 import shutil
+import stat
+import sys
 import subprocess
 import tempfile
 import zipfile
@@ -45,16 +47,32 @@ def _github_zip_urls(url: str) -> list[str]:
     ]
 
 
+def _log_stderr(message: str) -> None:
+    sys.stderr.write(f"{message}\n")
+    sys.stderr.flush()
+
+
+_MAX_SOURCE_ZIP_MEMBERS = 25000
+_MAX_SOURCE_ZIP_BYTES = 2 * 1024 * 1024 * 1024
+
+
 def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     stage_dir = Path(tempfile.mkdtemp(prefix=f".{destination.name}-extract-", dir=destination.parent))
     stage_root = stage_dir.resolve()
     try:
         with zipfile.ZipFile(archive_path, "r") as zf:
-            for info in zf.infolist():
+            infos = zf.infolist()
+            if len(infos) > _MAX_SOURCE_ZIP_MEMBERS:
+                raise ValueError(f"ZIP archive exceeds member limit ({_MAX_SOURCE_ZIP_MEMBERS})")
+            total_written = 0
+            for info in infos:
                 normalized = info.filename.replace("\\", "/")
                 if not normalized:
                     continue
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == stat.S_IFLNK:
+                    raise ValueError(f"Unsafe symlink entry in ZIP archive: {info.filename!r}")
                 if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
                     raise ValueError(f"Unsafe absolute path in ZIP archive: {info.filename!r}")
                 posix = PurePosixPath(normalized)
@@ -68,7 +86,14 @@ def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info, "r") as src, target.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        total_written += len(chunk)
+                        if total_written > _MAX_SOURCE_ZIP_BYTES:
+                            raise ValueError("ZIP archive exceeds uncompressed size limit")
+                        dst.write(chunk)
 
         entries = list(stage_dir.iterdir())
         if len(entries) == 1 and entries[0].is_dir():
@@ -77,7 +102,7 @@ def _safe_extract_zip(archive_path: Path, destination: Path) -> None:
             source_root = stage_dir
 
         if destination.exists():
-            destination.rmdir()
+            shutil.rmtree(destination)
         shutil.move(str(source_root), str(destination))
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
@@ -113,7 +138,7 @@ def _download_github_zip(url: str, destination: Path) -> Path:
                             for chunk in response.iter_bytes():
                                 if chunk:
                                     handle.write(chunk)
-                    print(f"Downloaded source archive from {candidate_url}; extracting to {destination}")
+                    _log_stderr(f"Downloaded source archive from {candidate_url}; extracting to {destination}")
                     _safe_extract_zip(archive_path, destination)
                     return destination
                 except Exception as exc:
@@ -130,7 +155,7 @@ def clone_or_update(url: str, destination: Path) -> Path:
     git_exe = find_git()
     if (destination / ".git").exists():
         if git_exe is None:
-            print(f"git not found; keeping existing source tree in {destination}")
+            _log_stderr(f"git not found; keeping existing source tree in {destination}")
             return destination
         status = subprocess.run(
             [git_exe, "-C", str(destination), "status", "--porcelain"],
@@ -142,12 +167,12 @@ def clone_or_update(url: str, destination: Path) -> Path:
             **subprocess_no_window_kwargs(),
         )
         if status.stdout.strip():
-            print(f"Keeping local downstream patches in {destination}; skipping git pull")
+            _log_stderr(f"Keeping local downstream patches in {destination}; skipping git pull")
         else:
             subprocess.run([git_exe, "-C", str(destination), "pull", "--ff-only"], check=True, **subprocess_no_window_kwargs())
     elif not destination.exists() or not any(destination.iterdir()):
         if git_exe is not None:
-            print(f"+ {git_exe} clone --depth 1 {url} {destination}")
+            _log_stderr(f"+ {git_exe} clone --depth 1 {url} {destination}")
             subprocess.run(
                 [git_exe, "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)],
                 check=True,
@@ -155,7 +180,7 @@ def clone_or_update(url: str, destination: Path) -> Path:
                 **subprocess_no_window_kwargs(),
             )
         else:
-            print(f"git not found; downloading source archive for {url}...")
+            _log_stderr(f"git not found; downloading source archive for {url}...")
             return _download_github_zip(url, destination)
     return destination
 

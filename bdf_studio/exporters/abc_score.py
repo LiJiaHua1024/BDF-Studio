@@ -172,22 +172,34 @@ def midi_to_abc_note(
     key_accidentals: dict[str, int] | None = None,
     prefer_flats: bool = False,
 ) -> str:
-    """Spell a MIDI pitch as an ABC pitch token, mutating bar_accidentals in place."""
+    """Spell a MIDI pitch as an ABC pitch token, mutating bar_accidentals per octave in place."""
     midi = max(0, min(127, int(pitch)))
     pc = midi % 12
     spelling = _FLAT_SPELLING if prefer_flats else _SHARP_SPELLING
     letter, alteration = spelling[pc]
+    key_map = key_accidentals or {}
 
-    # If the diatonic letter under the active bar accidental already matches this pc, reuse it cleanly.
-    current_bar_state = dict(bar_accidentals)
-    for candidate_letter in _NATURAL_PC:
-        state_alt = current_bar_state.get(candidate_letter, 0)
-        if (_NATURAL_PC[candidate_letter] + state_alt) % 12 == pc:
-            letter = candidate_letter
-            alteration = state_alt
+    for candidate_letter, nat_pc in _NATURAL_PC.items():
+        matched = False
+        for cand_alt in (1, -1, 0):
+            if (nat_pc + cand_alt) % 12 != pc:
+                continue
+            cand_oct = ((midi - cand_alt) // 12) - 5
+            oct_key = f"{candidate_letter}:{cand_oct}"
+            state_alt = bar_accidentals.get(oct_key, bar_accidentals.get(candidate_letter, key_map.get(candidate_letter, 0)))
+            if state_alt == cand_alt and (oct_key in bar_accidentals or candidate_letter in bar_accidentals or candidate_letter in key_map):
+                letter = candidate_letter
+                alteration = cand_alt
+                matched = True
+                break
+        if matched:
             break
 
-    active_alt = bar_accidentals.get(letter, 0)
+    diatonic_midi = midi - alteration
+    octave = (diatonic_midi // 12) - 5  # C4 (60) -> 0 -> 'C'; C5 (72) -> 1 -> 'c'
+    oct_key = f"{letter}:{octave}"
+    default_alt = bar_accidentals.get(letter, key_map.get(letter, 0))
+    active_alt = bar_accidentals.get(oct_key, default_alt)
     prefix = ""
     if alteration != active_alt:
         if alteration == 1:
@@ -196,12 +208,10 @@ def midi_to_abc_note(
             prefix = "_"
         else:
             prefix = "="
-        bar_accidentals[letter] = alteration
-    elif key_accidentals and letter not in bar_accidentals and alteration != key_accidentals.get(letter, 0):
-        bar_accidentals[letter] = alteration
+        bar_accidentals[oct_key] = alteration
+    elif key_accidentals and oct_key not in bar_accidentals and alteration != key_map.get(letter, 0):
+        bar_accidentals[oct_key] = alteration
 
-    diatonic_midi = midi - alteration
-    octave = (diatonic_midi // 12) - 5  # C4 (60) -> 0 -> 'C'; C5 (72) -> 1 -> 'c'
     if octave <= 0:
         token = letter + ("," * (-octave))
     elif octave == 1:

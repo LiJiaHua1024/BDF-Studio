@@ -38,7 +38,8 @@ def _monophonic_notes(notes: list[Note]) -> list[Note]:
     for note in notes:
         if note.start_ticks < latest_end:
             overlapped.add(note.id)
-        latest_end = max(latest_end, note.end_ticks)
+        else:
+            latest_end = max(latest_end, note.end_ticks)
     for index in range(len(notes) - 2, -1, -1):
         following = notes[index + 1]
         note = notes[index]
@@ -121,7 +122,7 @@ def import_ufdata(path: Path, title: str | None = None, *, default_title: str | 
     """Import a UtaFormatix `.ufdata` JSON project at 480 ticks/beat."""
     path = Path(path)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"invalid Ufdata JSON: {exc}") from exc
     format_version = _integer(raw.get("formatVersion", 0), "formatVersion") if isinstance(raw, dict) else 0

@@ -282,6 +282,8 @@ def export_midi(project: Project, output_path: Path) -> Path:
                             ev_append(((t_ev << 28) | (2 << 24) | seq, pw_status, pw_tbl[val14]))
                             seq += 1
                     elif key.startswith("cc"):
+                        if not key[2:].isdigit() or not (0 <= int(key[2:]) <= 127):
+                            raise ValueError(f"unsupported MIDI controller curve key: {key}")
                         ctrl_shift = (int(key[2:]) & 0x7F) << 7
                         for point in points:
                             if point.tick > clip_dur:
@@ -342,7 +344,12 @@ def export_midi(project: Project, output_path: Path) -> Path:
         events.sort()
         track_chunks.append(_serialize_track_chunk(events, leading_raw=leading_name))
 
-    header = b"MThd" + struct.pack(">IHhh", 6, 1, len(track_chunks), int(project.ppq))
+    ppq_val = int(project.ppq)
+    if ppq_val < 1 or ppq_val > 32767:
+        raise ValueError("Standard MIDI file PPQ division must be between 1 and 32767")
+    if len(track_chunks) > 65535:
+        raise ValueError("Standard MIDI file track count exceeds 65535")
+    header = b"MThd" + struct.pack(">IHHh", 6, 1, len(track_chunks), ppq_val)
     atomic_write_bytes(output_path, header + b"".join(track_chunks))
     return output_path
 

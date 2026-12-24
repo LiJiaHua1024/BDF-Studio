@@ -99,10 +99,10 @@ def _ffmpeg_loudness_measurement(path: Path) -> dict[str, float]:
         "-af", f"loudnorm=I={LOUDNESS_TARGET_LUFS}:TP={LOUDNESS_TRUE_PEAK_TARGET_DBTP}:LRA={LOUDNESS_LRA_TARGET}:print_format=json", "-f", "null", "-",
     ]
     try:
-        result = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
+        result = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **subprocess_no_window_kwargs())
     except FileNotFoundError as exc:
         raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
-    except subprocess.CalledProcessError as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"ffmpeg loudness measurement failed: {exc.stderr[-500:]}") from exc
     match = re.search(r'\{\s*"input_i"\s*:.*?\}', result.stderr, re.S)
     if not match:
@@ -151,10 +151,10 @@ def _run_two_pass_loudnorm(input_path: Path, output_path: Path, sample_rate: int
         "-af", loudnorm, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
     ]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
+        subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **subprocess_no_window_kwargs())
     except FileNotFoundError as exc:
         raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
-    except subprocess.CalledProcessError as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError(f"ffmpeg loudness normalization failed: {exc.stderr[-700:]}") from exc
     output = _ffmpeg_loudness_measurement(output_path)
     if not _measurement_is_compliant(output):
@@ -188,10 +188,10 @@ def _run_adaptive_peak_limited_master(input_path: Path, output_path: Path, sampl
             "-af", chain, "-ar", str(sample_rate), "-c:a", "pcm_s24le", str(output_path),
         ]
         try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
+            subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **subprocess_no_window_kwargs())
         except FileNotFoundError as exc:
             raise RuntimeError(f"ffmpeg is required for standards-compliant -14 LUFS/-1 dBTP master export ({ffmpeg_install_hint()})") from exc
-        except subprocess.CalledProcessError as exc:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f"ffmpeg adaptive peak-limited mastering failed: {exc.stderr[-700:]}") from exc
         last_measurement = _ffmpeg_loudness_measurement(output_path)
         if _measurement_is_compliant(last_measurement):
@@ -999,7 +999,7 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
             raise ValueError("project contains no audible or rendered audio frames to export")
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(staged)]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **subprocess_no_window_kwargs())
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError(f"ffmpeg {fmt.upper()} encode failed: {exc}") from exc
         if result.returncode != 0:
@@ -1083,7 +1083,7 @@ def export_stems_zip(project: Project, output_path: Path, sample_rate: int = 480
                 manifest["skipped"].append({"track_id": track.id, "track_name": track.name, "reason": "no audible decoded audio"})
                 continue
             base = sanitize_filename_component(
-                re.sub(r"[^A-Za-z0-9._-]+", "_", track.name).strip("._") or f"track_{index}",
+                re.sub(r"[^\w.-]+", "_", track.name).strip("._") or f"track_{index}",
                 fallback=f"track_{index}",
             )
             name = f"{index:02d}_{base}.wav"
@@ -1118,8 +1118,8 @@ def _ass_timestamp(seconds: float) -> str:
 def _ass_escape(text: str) -> str:
     return (
         text.replace("\\", "\\\\")
-        .replace("{", "\\{")
-        .replace("}", "\\}")
+        .replace("{", "｛")
+        .replace("}", "｝")
         .replace("\n", "\\N")
     )
 
@@ -1900,8 +1900,8 @@ def _render_lyrics_composition(
             ])
         try:
             try:
-                subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())
-            except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+                subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, **subprocess_no_window_kwargs())
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as exc:
                 detail = ""
                 if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
                     detail = " ffmpeg stderr tail:\n" + str(exc.stderr)[-2000:]

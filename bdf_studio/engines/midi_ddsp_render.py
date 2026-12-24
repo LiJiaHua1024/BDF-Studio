@@ -142,7 +142,31 @@ def apply_midi_controller_overrides(
     return {"applied": applied}
 
 
-def apply_midi_pitch_bend(q_pitch: Any, instrument: Any, *, frame_rate: int = FRAME_RATE, bend_range_semitones: float = 2.0) -> Any:
+def _extract_rpn0_bend_ranges(instrument: Any, default_range: float) -> list[tuple[float, float]]:
+    controls = sorted(list(getattr(instrument, "control_changes", None) or []), key=lambda c: float(c.time))
+    msb: int | None = None
+    lsb: int | None = None
+    coarse: int = int(default_range)
+    fine: int = 0
+    timeline: list[tuple[float, float]] = []
+    for cc in controls:
+        num = int(cc.number)
+        val = int(cc.value) & 0x7F
+        t = float(cc.time)
+        if num == 101:
+            msb = val
+        elif num == 100:
+            lsb = val
+        elif num == 6 and msb == 0 and lsb == 0:
+            coarse = val
+            timeline.append((t, max(0.0, float(coarse) + float(fine) / 100.0)))
+        elif num == 38 and msb == 0 and lsb == 0:
+            fine = val
+            timeline.append((t, max(0.0, float(coarse) + float(fine) / 100.0)))
+    return timeline
+
+
+def apply_midi_pitch_bend(q_pitch: Any, instrument: Any, *, frame_rate: int = FRAME_RATE, bend_range_semitones: float | None = None) -> Any:
     """Apply MIDI pitch-bend events onto voiced frames of q_pitch in semitones."""
     import numpy as np
 
@@ -153,9 +177,21 @@ def apply_midi_pitch_bend(q_pitch: Any, instrument: Any, *, frame_rate: int = FR
     n_frames = output.shape[1]
     if n_frames <= 0:
         return output
+    base_range = 2.0 if bend_range_semitones is None else float(bend_range_semitones)
+    rpn_ranges = _extract_rpn0_bend_ranges(instrument, base_range) if bend_range_semitones is None else []
     ordered = sorted(bends, key=lambda item: float(item.time))
     times = np.array([float(item.time) for item in ordered], dtype=np.float64)
-    semitones = np.array([float(item.pitch) / 8192.0 * float(bend_range_semitones) for item in ordered], dtype=np.float64)
+    ranges_at_bend = []
+    for item in ordered:
+        bt = float(item.time)
+        active_r = base_range
+        for rt, rv in rpn_ranges:
+            if rt <= bt + 1e-6:
+                active_r = rv
+            else:
+                break
+        ranges_at_bend.append(active_r)
+    semitones = np.array([float(item.pitch) / 8192.0 * r for item, r in zip(ordered, ranges_at_bend)], dtype=np.float64)
     frame_times = np.arange(n_frames, dtype=np.float64) / float(frame_rate)
     bend_curve = np.interp(frame_times, times, semitones, left=0.0, right=float(semitones[-1])).astype(np.float32)
     voiced = output[0, :, 0] > 0.0

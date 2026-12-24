@@ -298,7 +298,7 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[li
             "--output",
             str(payload_path),
         ]
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, **subprocess_no_window_kwargs())
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, check=False, **subprocess_no_window_kwargs())
         if proc.returncode != 0 or not payload_path.exists():
             detail = (proc.stderr or proc.stdout or "transcription worker exited without output").strip()[-1000:]
             raise RuntimeError(f"isolated lyric transcription failed: {detail}")

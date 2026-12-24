@@ -86,27 +86,53 @@ def default_diffsinger_dirs(data_dir: Path | None = None) -> tuple[Path, Path]:
     return voicebanks_dir, vocoders_dir
 
 
-def _read_yaml_file(path: Path) -> dict[str, Any]:
-    raw = path.read_bytes()
-    for enc in ("utf-8-sig", "utf-8", "cp932"):
-        try:
-            loaded = yaml.safe_load(raw.decode(enc))
-            return dict(loaded) if isinstance(loaded, dict) else {}
-        except UnicodeDecodeError:
-            continue
-        except yaml.YAMLError as exc:
-            raise ValueError(f"invalid YAML in {path.name}: {exc}") from exc
-    return {}
-
-
-def _read_text_with_fallback(path: Path) -> str:
-    raw = path.read_bytes()
-    for enc in ("utf-8-sig", "utf-8", "cp932", "latin-1"):
+def _decode_cjk_bytes(raw: bytes) -> str | None:
+    for enc in ("utf-8-sig", "utf-8"):
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:
             continue
-    return ""
+    try:
+        s_sjis = raw.decode("cp932")
+    except UnicodeDecodeError:
+        s_sjis = None
+    try:
+        s_gb2312 = raw.decode("gb2312")
+    except UnicodeDecodeError:
+        s_gb2312 = None
+    if s_sjis is not None:
+        has_hw_kata = any("｡" <= ch <= "ﾟ" for ch in s_sjis)
+        if s_gb2312 is not None and (has_hw_kata or not any("぀" <= ch <= "ヿ" for ch in s_sjis)):
+            return s_gb2312
+        return s_sjis
+    if s_gb2312 is not None:
+        return s_gb2312
+    for enc in ("gbk", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def _read_yaml_file(path: Path) -> dict[str, Any]:
+    raw = path.read_bytes()
+    decoded = _decode_cjk_bytes(raw)
+    if decoded is None:
+        return {}
+    try:
+        loaded = yaml.safe_load(decoded)
+        return dict(loaded) if isinstance(loaded, dict) else {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid YAML in {path.name}: {exc}") from exc
+
+
+def _read_text_with_fallback(path: Path) -> str:
+    raw = path.read_bytes()
+    decoded = _decode_cjk_bytes(raw)
+    if decoded is not None:
+        return decoded
+    return raw.decode("latin-1", errors="replace")
 
 
 def _parse_character_metadata(vb_dir: Path, config_dir: Path) -> dict[str, Any]:
@@ -400,7 +426,13 @@ def _validate_zip_member(info: zipfile.ZipInfo) -> PurePosixPath:
     if any(part in {"", ".", ".."} for part in parts if part != "."):
         if any(part == ".." for part in parts):
             raise ValueError(f"path traversal archive entry rejected: {info.filename!r}")
-    clean = PurePosixPath(*[p for p in parts if p not in {"", "."}])
+    cleaned_parts = [p for p in parts if p not in {"", "."}]
+    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+    for part in cleaned_parts:
+        stem = part.split(".", 1)[0].strip().upper()
+        if stem in reserved:
+            raise ValueError(f"Windows reserved filename rejected in archive: {info.filename!r}")
+    clean = PurePosixPath(*cleaned_parts)
     return clean
 
 
