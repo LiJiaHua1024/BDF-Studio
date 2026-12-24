@@ -176,7 +176,7 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   '{count} Cell/Beat': '每拍 {count} 格',
   'Lang': '语种',
   'Per-note lyric language; blank inherits the track language': '单音符歌词语种；留空则继承所在人声轨语种',
-  'Gender': '声线性别 (Gender)',
+  'Gender': '声线性别',
   'Advanced': '高级控制',
   'AI Pitch': 'AI 音高',
   'Track Lang': '跟随轨道',
@@ -420,4 +420,5 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'Enter lyrics; each CJK character maps to the next note, - extends the note, _ leaves a blank lyric': '输入整句歌词；每个汉字分配到下一个音符，- 表示延音，_ 表示空歌词',
   'Offset pasted tempo points by +{ticks}t to avoid overwriting existing points': '已将粘贴的速度点偏移 +{ticks}t 以避免覆盖现有速度点',
   'A tempo point already exists at tick {tick}; choose a different tick': '位置 {tick}t 已存在速度点，请选择其他位置',
+  'MIDI CC must be an integer between 0 and 127': 'MIDI CC 编号必须为 0 至 127 的整数',
 }

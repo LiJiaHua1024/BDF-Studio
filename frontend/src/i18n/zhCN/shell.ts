@@ -138,7 +138,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   '.mid, .midi, .musicxml, .xml, .mxl project import': '导入 .mid, .midi, .musicxml, .xml, .mxl 工程/乐谱',
   'OpenUtau or UtaFormatix vocal project': '导入 OpenUtau 或 UtaFormatix 人声工程',
   'Transcribing audio…': '正在转录音频…',
-  'Import/transcribe wav, mp3, flac, or browser audio': '导入或转录 wav、mp3、flac 或浏览器支持的音频',
+  'Import/transcribe wav, mp3, flac, or browser audio': '导入或转录 wav、mp3、flac 等常见音频格式',
   'Export audio, video, or score': '导出音频、视频或乐谱',
   'Open/close Studio Inspector drawer': '打开/收起工作室检查器',
   'Toggle Studio Drawer': '切换工作室抽屉',
@@ -558,5 +558,10 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Please save the project before importing.': '请先保存工程后再导入。',
   'Please save or resolve conflicts on the current project before switching projects.': '切换工程前请先保存当前工程或解决冲突。',
   'Unable to play audio: {reason}': '无法播放音频：{reason}',
+  'Untitled BDF Studio Project': '未命名 BDF Studio 工程',
+  'Reset all custom shortcuts to defaults?': '确认将全部自定义快捷键恢复为默认设置吗？',
+  'Unable to save custom shortcut in local storage.': '无法将自定义快捷键写入本地存储。',
+  'Unable to reset custom shortcuts in local storage.': '无法重置本地存储中的自定义快捷键。',
+  'Unable to reset custom shortcut in local storage.': '无法重置本地存储中的该自定义快捷键。',
 
 }

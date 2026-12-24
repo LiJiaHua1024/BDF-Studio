@@ -6,7 +6,7 @@ import SpeechStoryboard, { type SpeechVoiceOption } from './SpeechStoryboard'
 import type { SpeechStoryboardRowPayload } from '../api'
 import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudioUrl } from '../api'
 import { subscribeServerEvents } from '../eventStream'
-import { tStatus, useI18n } from '../i18n'
+import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import { barForTick, bpmAt, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, DiffSingerVoicebank, DiffSingerVocoder, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
@@ -2805,7 +2805,7 @@ function RenderPanel(props: Props) {
                   : t('View Jobs')
               return (
                 <div className="v2-track-job-status is-error">
-                  <div className="v2-track-job-error-text">{t('Vocal render failed: {error}', { error: selectedTrackVocalJob.error || selectedTrackVocalJob.message })}</div>
+                  <div className="v2-track-job-error-text">{t('Vocal render failed: {error}', { error: formatRuntimeMessage(selectedTrackVocalJob.error || selectedTrackVocalJob.message, locale) })}</div>
                   <div className="v2-track-job-actions">
                     <button type="button" onClick={() => setTab(actionTab)}>{actionLabel}</button>
                     <button
@@ -3556,7 +3556,7 @@ function RenderPanel(props: Props) {
           <div key={job.id} className={`job-card ${job.status}`}>
             <div className="job-row"><strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}</strong><span>{tStatus(job.status, locale)} · {Math.round(job.progress * 100)}%</span></div>
             <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
-            <div className="job-message">{job.error || job.message}</div>
+            <div className="job-message">{formatRuntimeMessage(job.error || job.message, locale)}</div>
             {(job.status === 'failed' || Boolean(job.error)) && (
               <div className="job-error-actions">
                 <button

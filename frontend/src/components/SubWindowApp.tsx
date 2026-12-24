@@ -15,7 +15,7 @@ import {
   shouldSuppressDesktopShortcut,
   type StudioSyncChannel,
 } from '../desktopBridge'
-import { tr, tStatus, useI18n } from '../i18n'
+import { formatRuntimeMessage, tr, tStatus, useI18n } from '../i18n'
 import { frozenTrackLockViolation } from '../freeze'
 import { canonicalJson } from '../renderFingerprint'
 import { hasActiveTextSelection, isCopyableContextMenuTarget } from '../clipboard'
@@ -452,7 +452,7 @@ export default function SubWindowApp(props: Props) {
       lastUndoableEditRef.current = { key: '', time: 0 }
       return
     }
-    const created = await api.createProject('Untitled BDF Studio Project')
+    const created = await api.createProject(tr('Untitled BDF Studio Project'))
     if (!isCurrentLoad()) return
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current)
@@ -1190,7 +1190,7 @@ export default function SubWindowApp(props: Props) {
                   <span>{tStatus(job.status, locale)} · {Math.round(job.progress * 100)}%</span>
                 </div>
                 <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>
-                <div className="job-message">{job.error || job.message}</div>
+                <div className="job-message">{formatRuntimeMessage(job.error || job.message, locale)}</div>
                 <div className="job-timing">{jobTiming(job)}</div>
                 {(job.status === 'queued' || job.status === 'running') && (
                   <button

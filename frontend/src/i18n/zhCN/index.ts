@@ -21,6 +21,12 @@ const DYNAMIC_ZH_RULES: readonly DynamicRule[] = [
   [/^(\d+) clip(?:s)?$/, (_m, n) => `${n} 个片段`],
   [/^Saved local template “(.+)”$/, (_m, name) => `已保存本地模板「${name}」`],
   [/^(.+) timed out$/, (_m, label) => `${label} 已超时`],
+  [/^vocal clip (\d+)\/(\d+): waiting for (.+) VRAM slot$/, (_m, i, n, engine) => `人声片段 ${i}/${n}：正在等待 ${engine} 显存槽位`],
+  [/^vocal clip (\d+)\/(\d+): cache reuse$/, (_m, i, n) => `人声片段 ${i}/${n}：复用缓存`],
+  [/^vocal clip (\d+)\/(\d+): complete$/, (_m, i, n) => `人声片段 ${i}/${n}：已完成`],
+  [/^vocal clip (\d+)\/(\d+): (.+)$/, (_m, i, n, msg) => `人声片段 ${i}/${n}：${translateDynamicZh(msg) ?? ZH_CN_MESSAGES[msg] ?? msg}`],
+  [/^waiting for (.+) VRAM slot$/, (_m, engine) => `正在等待 ${engine} 显存槽位`],
+  [/^Invalid number for (.+): "(.+)"$/, (_m, label, val) => `「${label}」的数值无效：「${val}」`],
 ]
 
 export function translateDynamicZh(text: string): string | null {

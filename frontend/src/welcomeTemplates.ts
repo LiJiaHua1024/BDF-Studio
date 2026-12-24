@@ -11,7 +11,7 @@ function automationHasPoints(automation: unknown): boolean {
   return Object.values(automation as Record<string, unknown>).some(arrayHasItems)
 }
 
-const BLANK_STARTER_TITLES = new Set(['Untitled BDF Studio Project'])
+const BLANK_STARTER_TITLES = new Set(['Untitled BDF Studio Project', '未命名 BDF Studio 工程'])
 
 function isDefaultTempoAndMeter(project: Project): boolean {
   if (typeof project.bpm === 'number' && Math.abs(project.bpm - 120) > 1e-6) return false

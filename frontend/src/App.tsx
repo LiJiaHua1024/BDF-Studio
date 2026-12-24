@@ -32,7 +32,7 @@ import { normalizeStoredScaleRoot } from './scales'
 import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BusTrack, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
-import { tr, useI18n } from './i18n'
+import { formatRuntimeMessage, tr, useI18n } from './i18n'
 import { videoTrack } from './video'
 import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForTrack, trackHasSingableNotes, vocalTrackUsesGuidePreview, type ClassifiedRenderFailure } from './vocalGuidePreview'
 import { cloneProjectForUpdate, frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
@@ -2085,7 +2085,7 @@ export default function App() {
         const remembered = rememberedId && loadableProjects.some(item => item.id === rememberedId) ? rememberedId : null
         if (loadableProjects.length) current = await api.getProject(remembered || loadableProjects[0].id)
         else {
-          current = await api.createProject('Untitled BDF Studio Project')
+          current = await api.createProject(tr('Untitled BDF Studio Project'))
           projectSummaries = await api.listProjects()
         }
         if (!current.tracks.length) {
@@ -2284,7 +2284,7 @@ export default function App() {
                 if (loadable.length) {
                   next = await api.getProject(loadable[0].id)
                 } else {
-                  next = await api.createProject('Untitled BDF Studio Project')
+                  next = await api.createProject(tr('Untitled BDF Studio Project'))
                   nextList = await api.listProjects().catch(() => list)
                   if (!nextList.some(item => item.id === next.id)) {
                     nextList = [{ id: next.id, title: next.title, bpm: next.bpm, track_count: next.tracks?.length, updated_at: next.updated_at }, ...nextList]
@@ -2966,7 +2966,7 @@ export default function App() {
   }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
   const createNewProject = useCallback(
-    () => activateNewProject(() => api.createProject('Untitled BDF Studio Project')),
+    () => activateNewProject(() => api.createProject(tr('Untitled BDF Studio Project'))),
     [activateNewProject],
   )
 
@@ -2998,7 +2998,7 @@ export default function App() {
   const startFirstRunBlank = useCallback(() => {
     void finishFirstRunAction('blank', async () => {
       if (isBlankDefaultProject(projectRef.current)) return projectRef.current
-      return activateNewProject(() => api.createProject('Untitled BDF Studio Project'))
+      return activateNewProject(() => api.createProject(tr('Untitled BDF Studio Project')))
     })
   }, [activateNewProject, finishFirstRunAction])
 
@@ -3012,7 +3012,7 @@ export default function App() {
       await finishFirstRunAction('flash', async () => {
         const active = isBlankDefaultProject(projectRef.current)
           ? projectRef.current
-          : await activateNewProject(() => api.createProject('Untitled BDF Studio Project'))
+          : await activateNewProject(() => api.createProject(tr('Untitled BDF Studio Project')))
         if (active) ok = true
         return active
       })
@@ -3114,7 +3114,7 @@ export default function App() {
       const loadable = list.filter(item => !item.corrupt && item.openable !== false)
       if (loadable.length) next = await api.getProject(loadable[0].id)
       else {
-        next = await api.createProject('Untitled BDF Studio Project')
+        next = await api.createProject(tr('Untitled BDF Studio Project'))
         list = await api.listProjects()
       }
       if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return
@@ -6874,7 +6874,7 @@ export default function App() {
                               data-testid="piano-vocal-render-progress"
                               className="v2-vocal-status-pill is-running"
                               onClick={() => setStudioDrawerTab('jobs')}
-                              title={`${trackJob.message || t('View render jobs')} · ${percent}%`}
+                              title={`${formatRuntimeMessage(trackJob.message, locale) || t('View render jobs')} · ${percent}%`}
                             >
                               <span>{trackJob.status === 'queued' ? t('Render queued…') : t('Rendering AI… {percent}%', { percent })}</span>
                               <i className="v2-vocal-status-progress" aria-hidden="true"><b style={{ width: `${percent}%` }} /></i>
@@ -6887,7 +6887,7 @@ export default function App() {
                               type="button"
                               className="v2-vocal-status-pill is-error"
                               onClick={() => setStudioDrawerTab(classifyRenderFailure(trackJob.error, { vocalEngineReady: diagnostics ? vocalEngineReady : undefined, musicEngineReady: diagnostics ? musicEngineReady : undefined }).actionKind === 'open_jobs' ? 'jobs' : 'system')}
-                              title={trackJob.error || trackJob.message}
+                              title={formatRuntimeMessage(trackJob.error || trackJob.message, locale)}
                             >
                               <AlertTriangle size={11} aria-hidden="true" />
                               <span>{t('Render Failed')}</span>

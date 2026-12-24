@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, Pause, Play, RefreshCw, Scissors, Sparkles, Square, Zap } from 'lucide-react'
 import { api } from '../api'
-import { tStatus, useI18n } from '../i18n'
+import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import type { FlashAbcExport, FlashStatus, Project, RenderJob } from '../types'
 import {
   decodeFlashPcmF32Stereo,
@@ -871,7 +871,7 @@ export default function FlashScorePanel(props: Props) {
                 {abcMeta?.warnings?.map((warn, idx) => (
                   <div key={idx} className="voice-warning">{warn}</div>
                 ))}
-                {abcError && <div className="add-layer-warning"><AlertTriangle size={12} aria-hidden="true" />{abcError}</div>}
+                {abcError && <div className="add-layer-warning"><AlertTriangle size={12} aria-hidden="true" />{formatRuntimeMessage(abcError, locale)}</div>}
               </div>
             </>
           )}

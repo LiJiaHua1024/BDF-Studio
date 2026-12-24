@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, GitCompareArrows, Music4, Play, Pause, Square, Wand2 } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
-import { tStatus, useI18n } from '../i18n'
+import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import type { Project, RenderJob } from '../types'
 import {
   ENHANCER_STYLE_PRESETS,
@@ -469,7 +469,7 @@ export default function MusicEnhancerPanel(props: Props) {
                   <button type="button" className="add-layer-small-button" disabled={cancelingJobId === job.id} onClick={() => void cancel(job)}>{cancelingJobId === job.id ? t('Canceling…') : t('Cancel')}</button>
                 </div>
               )}
-              {job.status === 'failed' && <div className="add-layer-error"><AlertTriangle size={13} aria-hidden="true" />{job.error || job.message || t('Generation failed')}</div>}
+              {job.status === 'failed' && <div className="add-layer-error"><AlertTriangle size={13} aria-hidden="true" />{formatRuntimeMessage(job.error || job.message) || t('Generation failed')}</div>}
               {job.status === 'canceled' && <div className="add-layer-muted">{t('Canceled before completion')}</div>}
               {job.status === 'completed' && (
                 <div className="enhancer-version-actions">

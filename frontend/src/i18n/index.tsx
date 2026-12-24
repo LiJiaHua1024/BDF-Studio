@@ -135,6 +135,21 @@ export function tStatus(status: string | undefined | null, locale: UiLocale = ac
   return mapped || trForLocale(locale, raw)
 }
 
+export function formatRuntimeMessage(raw: string | undefined | null, locale: UiLocale = activeLocale): string {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(line => line.trim()).filter(Boolean)
+  const tbIdx = lines.findIndex(line => line.startsWith('Traceback '))
+  const compact = tbIdx >= 0 && lines.length > tbIdx + 1
+    ? `${lines[0]} (${lines[lines.length - 1]})`
+    : lines.slice(0, 2).join(' ')
+  const redacted = compact
+    .replace(/[A-Za-z]:\\[^\s'",;)}\]]+/g, '[local-path]')
+    .replace(/(?:\/(?:Users|home|var|tmp|opt|etc|mnt|srv)\/[^\s'",;)}\]]+)/g, '[local-path]')
+    .slice(0, 260)
+  return trForLocale(locale, redacted)
+}
+
 export interface I18nContextValue {
   locale: UiLocale
   setLocale(next: UiLocale): void
