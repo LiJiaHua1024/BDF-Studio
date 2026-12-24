@@ -952,7 +952,7 @@ export default function TransportBar(props: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if ((matchesShortcut(event, 'transport.play-pause') || matchesShortcut(event, 'transport.continue-play')) && anyRecording) {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -1214,7 +1214,15 @@ export default function TransportBar(props: Props) {
   }
 
   function onTempoPointerCancel(event: React.PointerEvent<HTMLInputElement>) {
-    finishTempoDrag(event)
+    const drag = tempoDragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    tempoDragRef.current = null
+    if (drag.moved) {
+      event.preventDefault()
+      props.onBpmChange(drag.startBpm)
+      event.currentTarget.blur()
+    }
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
   }
 
   const dragRegionAttr = framelessDesktopChrome ? '' : undefined
@@ -1294,7 +1302,7 @@ export default function TransportBar(props: Props) {
           <span className="save-label">{props.saveState === 'saved' ? t('Saved') : props.saveState === 'saving' ? t('Saving…') : t('Retry')}</span>
         </button>
         {props.getLoudness && props.onResetLoudness && (
-          <CompactLoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} />
+          <CompactLoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} active={props.playing} />
         )}
       </div>
 

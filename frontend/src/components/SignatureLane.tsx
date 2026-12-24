@@ -221,9 +221,11 @@ export default function SignatureLane(props: Props) {
 
   function commitEditing(state = editing): boolean {
     if (!state) return true
-    const numerator = Math.round(Number(state.numerator))
-    const denominator = Math.round(Number(state.denominator))
-    if (!Number.isFinite(numerator) || numerator < 1 || numerator > 32 || !Number.isFinite(denominator) || !validDenominator(denominator)) {
+    const numRaw = state.numerator.trim()
+    const denRaw = state.denominator.trim()
+    const numerator = /^\d+$/.test(numRaw) ? Number(numRaw) : NaN
+    const denominator = /^\d+$/.test(denRaw) ? Number(denRaw) : NaN
+    if (!Number.isInteger(numerator) || numerator < 1 || numerator > 32 || !Number.isInteger(denominator) || !validDenominator(denominator)) {
       setEditError(t('Numerator must be 1–32; denominator must be a power of two from 1–32'))
       return false
     }
@@ -273,8 +275,8 @@ export default function SignatureLane(props: Props) {
       hoveringArrangementBodyRef.current = false
       setSelectedBar(null)
     }
-    window.addEventListener('pointerdown', onOutsidePointerDown)
-    return () => window.removeEventListener('pointerdown', onOutsidePointerDown)
+    window.addEventListener('pointerdown', onOutsidePointerDown, true)
+    return () => window.removeEventListener('pointerdown', onOutsidePointerDown, true)
   }, [])
 
   useEffect(() => {
@@ -309,7 +311,7 @@ export default function SignatureLane(props: Props) {
       )
       if ((hoveringOtherPanel || hoveringArrangementBodyRef.current) && !focusedInsideLane) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       const fixedPasteChord = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v'
       if (fixedPasteChord && clipboardRef.current) {
         const bar = Math.max(1, barForTick(props.project, props.playheadTicks))

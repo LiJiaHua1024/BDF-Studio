@@ -9,7 +9,7 @@ import type { HarmonyGenerateOptions, HarmonyMode, LoudnessReading, Project, Tra
 import { vocalRenderIsStale } from '../renderFingerprint'
 import { frozenTrackIsFresh } from '../freeze'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
-import { SCALE_ROOT_NAMES, SCALE_TYPES, validScaleType } from '../scales'
+import { SCALE_ROOT_NAMES, SCALE_TYPES, normalizeStoredScaleRoot, validScaleType } from '../scales'
 import { DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
 
 interface Props {
@@ -59,8 +59,7 @@ const HARMONY_MODE_OPTIONS: { value: HarmonyMode; label: string }[] = [
 ]
 
 function storedScaleRoot(): number {
-  const value = Number(window.localStorage.getItem('bdf_studio_scale_root') || 0)
-  return Number.isFinite(value) ? Math.max(0, Math.min(11, Math.round(value))) : 0
+  return normalizeStoredScaleRoot()
 }
 
 function storedScaleType(): string {
@@ -402,7 +401,7 @@ function TrackList(props: Props) {
     const key = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
       const keyName = event.key.toLowerCase()
       if (keyName === 't') {

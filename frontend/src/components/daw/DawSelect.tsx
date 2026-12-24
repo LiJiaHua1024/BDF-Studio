@@ -130,9 +130,13 @@ export function DawSelect(props: DawSelectProps) {
       setOpen(false)
       return
     }
-    if (event.altKey && event.key === 'ArrowDown') {
+    if (event.key === 'F4' || (event.altKey && event.key === 'ArrowDown')) {
       event.preventDefault()
       setOpen(prev => !prev)
+      return
+    }
+    if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End')) {
+      event.preventDefault()
       return
     }
     if (event.key === ' ' || event.key === 'Enter') {

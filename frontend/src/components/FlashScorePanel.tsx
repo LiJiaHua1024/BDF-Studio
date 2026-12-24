@@ -501,7 +501,16 @@ export default function FlashScorePanel(props: Props) {
           return
         }
       }
-      const seedVal = seedInput.trim() ? Number(seedInput) : null
+      const seedTrimmed = seedInput.trim()
+      if (seedTrimmed && !/^\d+$/.test(seedTrimmed)) {
+        setSessionError(t('Seed must be a non-negative integer'))
+        return
+      }
+      const seedVal = seedTrimmed ? Number(seedTrimmed) : null
+      if (seedVal !== null && (!Number.isSafeInteger(seedVal) || seedVal < 0)) {
+        setSessionError(t('Seed must be a non-negative integer'))
+        return
+      }
       const result = await api.createFlashSession(targetProjectId, {
         caption: caption.trim(),
         mode,
@@ -511,7 +520,7 @@ export default function FlashScorePanel(props: Props) {
         lyrics: lyricsDraft.trim() || null,
         score: mode === 'score' && abcDraft.trim() ? abcDraft.trim() : null,
         duration: parsedDur,
-        seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
+        seed: seedVal,
         streaming: true,
         use_abc: true,
       })
@@ -588,7 +597,16 @@ export default function FlashScorePanel(props: Props) {
       return
     }
     const sec = Number.isFinite(rawSec) ? Math.max(0, Math.min(600, rawSec)) : 0
-    const seedVal = seedInput.trim() ? Number(seedInput) : null
+    const seedTrimmed = seedInput.trim()
+    if (seedTrimmed && !/^\d+$/.test(seedTrimmed)) {
+      setSessionError(t('Seed must be a non-negative integer'))
+      return
+    }
+    const seedVal = seedTrimmed ? Number(seedTrimmed) : null
+    if (seedVal !== null && (!Number.isSafeInteger(seedVal) || seedVal < 0)) {
+      setSessionError(t('Seed must be a non-negative integer'))
+      return
+    }
     if (retakeMode === 'abc_prefix' && !retakeAbcPrefix.trim()) {
       setSessionError(t('Enter an ABC prefix before rewriting from score'))
       return
@@ -604,11 +622,11 @@ export default function FlashScorePanel(props: Props) {
       const payload = retakeMode === 'abc_prefix'
         ? {
             abc_prefix: retakeAbcPrefix.trim(),
-            seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
+            seed: seedVal,
           }
         : {
             seconds: sec,
-            seed: seedVal !== null && Number.isFinite(seedVal) ? Math.round(seedVal) : null,
+            seed: seedVal,
           }
       const result = await api.retakeFlashSession(sessionId, payload)
       if (activeProjectIdRef.current !== targetProjectId || sessionEpochRef.current !== epoch) return
@@ -902,7 +920,7 @@ export default function FlashScorePanel(props: Props) {
           <button
             type="button"
             className="add-layer-commit-button"
-            disabled={submitting || retaking || importing || sessionStatus === 'queued' || sessionStatus === 'running'}
+            disabled={Boolean(status && !status.available) || submitting || retaking || importing || sessionStatus === 'queued' || sessionStatus === 'running'}
             onClick={() => void startGeneration()}
           >
             <Sparkles size={13} aria-hidden="true" />

@@ -202,10 +202,8 @@ const listeners = new Set<() => void>()
 function persistOverrides() {
   memoryOverrides = { ...overrides }
   if (!canUseLocalStorage()) return
-  try {
-    if (Object.keys(overrides).length) window.localStorage.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(overrides))
-    else window.localStorage.removeItem(SHORTCUT_STORAGE_KEY)
-  } catch {}
+  if (Object.keys(overrides).length) window.localStorage.setItem(SHORTCUT_STORAGE_KEY, JSON.stringify(overrides))
+  else window.localStorage.removeItem(SHORTCUT_STORAGE_KEY)
 }
 
 function emitShortcutsChanged() {
@@ -311,8 +309,15 @@ export function setShortcutOverride(id: string, chordInput: string) {
   const chord = normalizeChord(chordInput)
   if (!definition?.customizable || !chord) throw new Error('shortcut is not customizable')
   if (findShortcutConflict(id, chord)) throw new Error('shortcut conflict')
+  const previous = overrides
   overrides = { ...overrides, [id]: chord }
-  persistOverrides()
+  try {
+    persistOverrides()
+  } catch (error) {
+    overrides = previous
+    memoryOverrides = { ...previous }
+    throw error
+  }
   emitShortcutsChanged()
 }
 
@@ -330,14 +335,28 @@ export function findResetShortcutConflict(id: string, overrideMap: Overrides = o
 export function resetShortcutOverride(id: string) {
   if (!(id in overrides)) return
   if (findResetShortcutConflict(id)) throw new Error('shortcut conflict')
+  const previous = overrides
   overrides = Object.fromEntries(Object.entries(overrides).filter(([key]) => key !== id))
-  persistOverrides()
+  try {
+    persistOverrides()
+  } catch (error) {
+    overrides = previous
+    memoryOverrides = { ...previous }
+    throw error
+  }
   emitShortcutsChanged()
 }
 
 export function resetAllShortcutOverrides() {
   if (!Object.keys(overrides).length) return
+  const previous = overrides
   overrides = {}
-  persistOverrides()
+  try {
+    persistOverrides()
+  } catch (error) {
+    overrides = previous
+    memoryOverrides = { ...previous }
+    throw error
+  }
   emitShortcutsChanged()
 }

@@ -14,6 +14,7 @@ import { MASTER_OUTPUT_TARGET, activeSends, routingOutputTarget, routingPatchCre
 
 interface Props {
   project: Project
+  playing?: boolean
   selectedTrackId?: string
   onSelect(trackId: string): void
   onPatchTrack(trackId: string, patch: Partial<Track>): void
@@ -2475,7 +2476,7 @@ export default function MixerPanel(props: Props) {
       </div>
       {loudnessOpen && props.getLoudness && props.onResetLoudness && (
         <div className="mixer-loudness-footer">
-          <LoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} />
+          <LoudnessMeter getReading={props.getLoudness} onReset={props.onResetLoudness} active={props.playing} />
         </div>
       )}
       {routingTarget && (

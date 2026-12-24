@@ -70,6 +70,7 @@ export function DawKnob(props: DawKnobProps) {
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (props.disabled || event.button !== 0) return
     event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
     dragRef.current = { pointerId: event.pointerId, startY: event.clientY, startVal: props.value, latest: props.value }
   }
@@ -89,6 +90,14 @@ export function DawKnob(props: DawKnobProps) {
     dragRef.current = null
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
     props.onCommit?.(drag.latest)
+  }
+
+  function onPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
+    if (drag.latest !== drag.startVal) props.onChange(drag.startVal)
   }
 
   function onDoubleClick() {
@@ -135,17 +144,30 @@ export function DawKnob(props: DawKnobProps) {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerCancel={onPointerCancel}
       onDoubleClick={onDoubleClick}
       onKeyDown={event => {
         if (props.disabled) return
         const step = props.step ?? span / 40
+        const pageStep = Math.max(step * 10, span / 10)
         if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
           event.preventDefault()
           updateFromValue(props.value + step, true)
         } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
           event.preventDefault()
           updateFromValue(props.value - step, true)
+        } else if (event.key === 'PageUp') {
+          event.preventDefault()
+          updateFromValue(props.value + pageStep, true)
+        } else if (event.key === 'PageDown') {
+          event.preventDefault()
+          updateFromValue(props.value - pageStep, true)
+        } else if (event.key === 'Home') {
+          event.preventDefault()
+          updateFromValue(props.min, true)
+        } else if (event.key === 'End') {
+          event.preventDefault()
+          updateFromValue(props.max, true)
         }
       }}
     >

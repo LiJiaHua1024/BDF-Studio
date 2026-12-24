@@ -16,7 +16,7 @@ import {
   type ShortcutCategory,
 } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
-import { DawModal } from './daw'
+import { DawModal, dawConfirm } from './daw'
 
 interface Props {
   open: boolean
@@ -39,6 +39,7 @@ export default function ShortcutHelp(props: Props) {
   const [recordingId, setRecordingId] = useState<string | null>(null)
   const [capturedChord, setCapturedChord] = useState<string | null>(null)
   const [resetConflict, setResetConflict] = useState<{ id: string; label: string } | null>(null)
+  const [storageError, setStorageError] = useState('')
   const captureRef = useRef<HTMLDivElement | null>(null)
   const overrides = getShortcutOverrides()
 
@@ -47,6 +48,7 @@ export default function ShortcutHelp(props: Props) {
       setRecordingId(null)
       setCapturedChord(null)
       setResetConflict(null)
+      setStorageError('')
     }
   }, [props.open])
 
@@ -103,6 +105,7 @@ export default function ShortcutHelp(props: Props) {
 
   function beginRecording(id: string) {
     setResetConflict(null)
+    setStorageError('')
     setRecordingId(id)
     setCapturedChord(null)
   }
@@ -122,10 +125,13 @@ export default function ShortcutHelp(props: Props) {
     if (!capturedChord) return
     try {
       setResetConflict(null)
+      setStorageError('')
       setShortcutOverride(id, capturedChord)
       setRecordingId(null)
       setCapturedChord(null)
-    } catch {}
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : t('Unable to save custom shortcut in local storage.'))
+    }
   }
 
   function onCaptureKey(id: string, event: React.KeyboardEvent) {
@@ -178,7 +184,27 @@ export default function ShortcutHelp(props: Props) {
       footer={
         <div className="shortcut-help-footer">
           <span>{t('Custom shortcuts are stored locally in this browser or desktop profile. Browser or operating-system reserved shortcuts may still take precedence.')}</span>
-          <button type="button" className="shortcut-reset-all" onClick={() => { setResetConflict(null); resetAllShortcutOverrides() }} disabled={!Object.keys(overrides).length}>
+          <button
+            type="button"
+            className="shortcut-reset-all"
+            onClick={async () => {
+              setResetConflict(null)
+              setStorageError('')
+              const confirmed = await dawConfirm(t('Reset all custom shortcuts to defaults?'), {
+                title: t('Reset all defaults'),
+                confirmLabel: t('Reset all defaults'),
+                cancelLabel: t('Cancel'),
+                danger: true,
+              })
+              if (!confirmed) return
+              try {
+                resetAllShortcutOverrides()
+              } catch (error) {
+                setStorageError(error instanceof Error ? error.message : t('Unable to reset custom shortcuts in local storage.'))
+              }
+            }}
+            disabled={!Object.keys(overrides).length}
+          >
             <RotateCcw size={12} aria-hidden="true" />{t('Reset all defaults')}
           </button>
         </div>
@@ -195,6 +221,7 @@ export default function ShortcutHelp(props: Props) {
           ))}
         </div>
       </div>
+      {storageError && <div className="shortcut-conflict" role="alert">{storageError}</div>}
       <div className="shortcut-list" id="shortcut-list-panel" role="tabpanel" aria-labelledby={`shortcut-category-${category}`} data-testid="shortcut-list">
         {filtered.map(definition => {
           const customized = Boolean(overrides[definition.id])
@@ -235,10 +262,12 @@ export default function ShortcutHelp(props: Props) {
                       onClick={() => {
                         try {
                           setResetConflict(null)
+                          setStorageError('')
                           resetShortcutOverride(definition.id)
-                        } catch {
+                        } catch (error) {
                           const conflictDef = findResetShortcutConflict(definition.id)
                           if (conflictDef) setResetConflict({ id: definition.id, label: conflictDef.label })
+                          else setStorageError(error instanceof Error ? error.message : t('Unable to reset custom shortcut in local storage.'))
                         }
                       }}
                     >

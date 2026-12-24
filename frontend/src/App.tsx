@@ -28,6 +28,7 @@ import { DawModal, dawConfirm } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale, vocalRenderPathUsableForPlayback } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
+import { normalizeStoredScaleRoot } from './scales'
 import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BusTrack, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
@@ -435,7 +436,7 @@ function recordedInstrumentMidiNotes(events: { pitch: number; velocity: number; 
       const startTicks = Math.max(0, event.startTicks - originTicks)
       const endTicks = Math.max(startTicks + 1, event.endTicks - originTicks)
       return {
-        id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
+        id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
         start_ticks: startTicks,
         duration_ticks: Math.max(1, endTicks - startTicks),
         pitch: event.pitch,
@@ -1536,6 +1537,7 @@ export default function App() {
   saveErrorRef.current = saveError
   const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string }>({ open: false, busy: false, error: '' })
   const [uiZoom, setUiZoom] = useState(() => {
+    normalizeStoredScaleRoot()
     try {
       const raw = Number(window.localStorage.getItem('bdf_studio_ui_zoom') || '1')
       return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100)) : 1
@@ -2801,6 +2803,16 @@ export default function App() {
       }
     }
   }, [scheduleSave, rememberUndoSignature, recordServerSnapshot])
+
+  const cancelTransaction = useCallback(() => {
+    const base = transactionBase.current
+    const current = projectRef.current
+    clearTransactionState()
+    if (base && current && base.id === current.id) {
+      setProject(base)
+      projectRef.current = base
+    }
+  }, [])
   endTransactionRef.current = endTransaction
 
   const reconcileMidiSelection = useCallback((target: Project) => {
@@ -5816,7 +5828,7 @@ export default function App() {
     }
     const editableTarget = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      return Boolean(target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]'))
+      return Boolean(target?.isContentEditable || target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]'))
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || editableTarget(event) || isShortcutCaptureEvent(event)) return
@@ -6077,7 +6089,7 @@ export default function App() {
     function onKey(event: KeyboardEvent) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement
-      const isTextEditingTarget = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || Boolean(target.closest('[contenteditable="true"], [role="dialog"]'))
+      const isTextEditingTarget = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || Boolean(target.closest('[contenteditable]:not([contenteditable="false"]), [role="dialog"]'))
       if (isTauriDesktop() && !isTextEditingTarget && (event.ctrlKey || event.metaKey) && !event.altKey) {
         const isZoomIn = event.key === '+' || event.key === '=' || event.code === 'Equal' || event.code === 'NumpadAdd'
         const isZoomOut = event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract'
@@ -6091,7 +6103,7 @@ export default function App() {
       const isUndoGesture = matchesShortcut(event, 'edit.undo')
       const isRedoGesture = matchesShortcut(event, 'edit.redo')
       const isRangeInput = target instanceof HTMLInputElement && target.type === 'range'
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.closest('[contenteditable="true"], [role="dialog"]')) {
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[contenteditable]:not([contenteditable="false"]), [role="dialog"]')) {
         if (target.classList.contains('lyric-editor') && matchesShortcut(event, 'help.shortcuts')) {
           event.preventDefault()
           ;(target as HTMLInputElement).blur()
@@ -6601,6 +6613,7 @@ export default function App() {
         {mixerOpen && (
           <MixerPanel
             project={project}
+            playing={playing}
             selectedTrackId={selectedTrack?.id}
             onSelect={setSelectedTrackId}
             onPatchTrack={patchTrack}
@@ -6798,11 +6811,12 @@ export default function App() {
                     onTimelineChange={handleUserTimelineChange}
                     beginTransaction={beginTransaction}
                     endTransaction={endTransaction}
+                    cancelTransaction={cancelTransaction}
                     updateProject={updateProject}
                     headerPrefix={clipHeaderPrefix}
                     headerSuffix={clipHeaderSuffix}
                     onCreateClip={(trackId, ticks) => {
-                      const id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
+                      const id = `midiclip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
                       updateProject(next => {
                         const track = next.tracks.find(item => item.id === trackId)
                         if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
@@ -6930,6 +6944,7 @@ export default function App() {
                       playheadTicks={coarsePlayheadTicks}
                       beginTransaction={beginTransaction}
                       endTransaction={endTransaction}
+                      cancelTransaction={cancelTransaction}
                       updateProject={updateProject}
                       timeline={timeline}
                       onTimelineChange={handleUserTimelineChange}

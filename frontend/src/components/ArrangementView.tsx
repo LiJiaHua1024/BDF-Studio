@@ -975,7 +975,7 @@ export default function ArrangementView(props: Props) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       if (!matchesShortcut(event, 'arrangement.loop-from-selection')) return
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       event.preventDefault()
       event.stopPropagation()
       if (props.loopEnabled) {
@@ -1011,7 +1011,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if (!arrangementHoverRef.current || !matchesShortcut(event, 'arrangement.consolidate') || !selectedClips.length) return
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -1029,7 +1029,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onClipboardShortcut = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if (!matchesShortcut(event, 'arrangement.copy') || hasActiveTextSelection()) return
       if (!arrangementHoverRef.current) return
       const handled = copyArrangementSelectionShortcut()
@@ -1044,7 +1044,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onArrangementPaste = (event: ClipboardEvent) => {
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (!arrangementHoverRef.current) return
       const text = event.clipboardData?.getData('text/plain') || ''
       const markedSystemPayload = text.includes('bdf-studio-arrangement-clipboard')
@@ -1064,7 +1064,7 @@ export default function ArrangementView(props: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       const targetElement = event.target as HTMLElement | null
       if (!matchesShortcut(event, 'arrangement.delete')) return
-      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || isShortcutCaptureEvent(event)) return
+      if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       const activeWarpSelection = Boolean(clipEditorTarget && warpMarkerSelection && warpMarkerSelection.clipId === clipEditorTarget.clipId && warpMarkerSelection.ids.length)
       if (!arrangementHoverRef.current || rangeSelection || activeWarpSelection) return
       if (selectedClips.length) {
@@ -1095,7 +1095,7 @@ export default function ArrangementView(props: Props) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
       if (matchesShortcut(event, 'arrangement.insert-warp-marker')) {
-        if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+        if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
         if (!clipEditorTarget) return
         const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
         const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
@@ -1108,7 +1108,7 @@ export default function ArrangementView(props: Props) {
         return
       }
       if (!matchesShortcut(event, 'arrangement.delete')) return
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (!clipEditorTarget || !warpMarkerSelection || warpMarkerSelection.clipId !== clipEditorTarget.clipId || !warpMarkerSelection.ids.length) return
       const track = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
       const clip = track?.clips.find(item => item.id === clipEditorTarget.clipId)
@@ -1130,7 +1130,7 @@ export default function ArrangementView(props: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (clipEditorTarget && warpMarkerSelection && warpMarkerSelection.clipId === clipEditorTarget.clipId && warpMarkerSelection.ids.length) return
       if (!matchesShortcut(event, 'arrangement.delete') || !rangeSelection || !arrangementHoverRef.current) return
       event.preventDefault()
@@ -1146,7 +1146,7 @@ export default function ArrangementView(props: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const targetElement = event.target as HTMLElement | null
-      if (targetElement?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (!matchesShortcut(event, 'arrangement.toggle-disabled')) return
       if (!arrangementHoverRef.current) return
       if (rangeSelection) {

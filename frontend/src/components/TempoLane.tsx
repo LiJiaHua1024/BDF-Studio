@@ -799,11 +799,15 @@ export default function TempoLane(props: Props) {
     setMenu(null)
   }
 
-  function writeDisplayLimit(key: 'tempo_display_min' | 'tempo_display_max', value: number) {
-    if (!Number.isFinite(value)) return
+  function writeDisplayLimit(key: 'tempo_display_min' | 'tempo_display_max', value: number): boolean {
+    if (!Number.isFinite(value)) return false
+    const bounded = Math.max(MIN_BPM, Math.min(MAX_BPM, value))
+    if (key === 'tempo_display_min' && bounded >= maximum) return false
+    if (key === 'tempo_display_max' && bounded <= minimum) return false
     props.updateProject(project => {
-      project.metadata = { ...(project.metadata || {}), [key]: Math.max(MIN_BPM, Math.min(MAX_BPM, value)) }
+      project.metadata = { ...(project.metadata || {}), [key]: bounded }
     }, false)
+    return true
   }
 
   function resetDisplayLimits() {
@@ -819,7 +823,7 @@ export default function TempoLane(props: Props) {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
       const inTempoLane = tempoHoverRef.current || Boolean(target?.closest('.tempo-lane, .tempo-editor, .tempo-context-menu'))
       if (!inTempoLane) return
       const key = event.key.toLowerCase()
@@ -898,8 +902,8 @@ export default function TempoLane(props: Props) {
       </div>
       {rangeOpen && (
         <div ref={rangePopoverRef} className="tempo-range-popover">
-          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="text" inputMode="decimal" defaultValue={minimum} onBlur={event => { const raw = event.target.value.trim(); if (!raw) { event.currentTarget.value = String(minimum); return } writeDisplayLimit('tempo_display_min', Number(raw)) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
-          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="text" inputMode="decimal" defaultValue={maximum} onBlur={event => { const raw = event.target.value.trim(); if (!raw) { event.currentTarget.value = String(maximum); return } writeDisplayLimit('tempo_display_max', Number(raw)) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Min')}<input key={`min-${minimum}`} aria-label={t('Tempo display minimum')} type="text" inputMode="decimal" defaultValue={minimum} onBlur={event => { const raw = event.target.value.trim(); if (!raw) { event.currentTarget.value = String(minimum); return } if (!writeDisplayLimit('tempo_display_min', Number(raw))) event.currentTarget.value = String(minimum) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
+          <label>{t('Max')}<input key={`max-${maximum}`} aria-label={t('Tempo display maximum')} type="text" inputMode="decimal" defaultValue={maximum} onBlur={event => { const raw = event.target.value.trim(); if (!raw) { event.currentTarget.value = String(maximum); return } if (!writeDisplayLimit('tempo_display_max', Number(raw))) event.currentTarget.value = String(maximum) }} onKeyDown={event => { if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur() }} /></label>
           <button onClick={resetDisplayLimits}>{t('Auto')}</button>
         </div>
       )}

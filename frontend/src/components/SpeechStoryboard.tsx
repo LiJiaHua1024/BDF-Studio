@@ -41,15 +41,20 @@ function isIntermediateNumericInput(raw: string): boolean {
 }
 
 function StoryboardNumericInput(props: {
+  ariaLabel: string
   value: number
   min: number
   max: number
   step: number
   integer?: boolean
+  onInvalid?(message: string): void
   onCommit(value: number): void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [focused, setFocused] = useState(false)
+  const [invalid, setInvalid] = useState(false)
+  const startValueRef = useRef<number>(props.value)
+  const escapedRef = useRef(false)
 
   useEffect(() => {
     if (!focused) setDraft(null)
@@ -62,30 +67,55 @@ function StoryboardNumericInput(props: {
 
   return (
     <input
+      aria-label={props.ariaLabel}
+      aria-invalid={invalid || undefined}
       type="text"
       inputMode="decimal"
       value={draft ?? String(props.value)}
       onFocus={() => {
+        escapedRef.current = false
+        startValueRef.current = props.value
         setFocused(true)
         setDraft(String(props.value))
       }}
       onChange={event => {
         const raw = event.target.value
         setDraft(raw)
-        if (isIntermediateNumericInput(raw)) return
+        if (isIntermediateNumericInput(raw)) {
+          setInvalid(false)
+          return
+        }
         const parsed = Number(raw.trim())
-        if (Number.isFinite(parsed) && parsed >= props.min && parsed <= props.max) {
+        if (!Number.isFinite(parsed)) {
+          setInvalid(true)
+          props.onInvalid?.(`Invalid number for ${props.ariaLabel}: "${raw.trim()}"`)
+          return
+        }
+        setInvalid(false)
+        props.onInvalid?.('')
+        if (parsed >= props.min && parsed <= props.max) {
           props.onCommit(props.integer ? Math.round(parsed) : parsed)
         }
       }}
       onBlur={() => {
         setFocused(false)
+        if (escapedRef.current) {
+          escapedRef.current = false
+          setInvalid(false)
+          setDraft(null)
+          return
+        }
         if (draft !== null) {
           const trimmed = draft.trim()
           if (trimmed !== '') {
             const parsed = Number(trimmed)
             if (Number.isFinite(parsed)) {
+              setInvalid(false)
+              props.onInvalid?.('')
               props.onCommit(normalize(parsed))
+            } else {
+              setInvalid(true)
+              props.onInvalid?.(`Invalid number for ${props.ariaLabel}: "${trimmed}"`)
             }
           }
         }
@@ -93,6 +123,18 @@ function StoryboardNumericInput(props: {
       }}
       onKeyDown={event => {
         if (isImeComposing(event.nativeEvent)) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          escapedRef.current = true
+          setInvalid(false)
+          props.onInvalid?.('')
+          setDraft(null)
+          setFocused(false)
+          if (startValueRef.current !== props.value) props.onCommit(startValueRef.current)
+          event.currentTarget.blur()
+          return
+        }
         if (event.key === 'Enter') {
           event.currentTarget.blur()
           return
@@ -102,6 +144,8 @@ function StoryboardNumericInput(props: {
           const current = draft !== null && Number.isFinite(Number(draft.trim())) ? Number(draft.trim()) : props.value
           const delta = event.key === 'ArrowUp' ? props.step : -props.step
           const next = normalize(Number((current + delta).toFixed(6)))
+          setInvalid(false)
+          props.onInvalid?.('')
           setDraft(String(next))
           props.onCommit(next)
         }
@@ -361,11 +405,13 @@ export default function SpeechStoryboard(props: Props) {
     }
   }, [flushPendingSave])
 
+  const [parsing, setParsing] = useState(false)
   const parseScript = useCallback(async () => {
-    if (!script.trim()) return
+    if (parsing || !script.trim()) return
     const targetProjectId = props.projectId
     const epoch = projectEpochRef.current
     const parseSeq = ++parseSeqRef.current
+    setParsing(true)
     setError('')
     try {
       const result = await api.speechParse(targetProjectId, script, props.defaultVoice)
@@ -375,23 +421,42 @@ export default function SpeechStoryboard(props: Props) {
       if (mountedRef.current && activeProjectIdRef.current === targetProjectId && projectEpochRef.current === epoch && parseSeqRef.current === parseSeq) {
         setError(readableError(exc))
       }
+    } finally {
+      if (mountedRef.current && parseSeqRef.current === parseSeq) setParsing(false)
     }
-  }, [props.defaultVoice, props.projectId, publish, script])
+  }, [parsing, props.defaultVoice, props.projectId, publish, script])
 
   const updateRow = useCallback((index: number, patch: Partial<SpeechStoryboardRowPayload>) => {
     publish(rowsLatest.current.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row))
   }, [publish])
 
   const addRow = useCallback(() => {
+    const last = rowsLatest.current[rowsLatest.current.length - 1]
     const existingVoices = Array.from(new Set(rowsLatest.current.map(row => row.voice).filter(Boolean)))
-    const voice = existingVoices.length >= 4 && !existingVoices.includes(props.defaultVoice)
-      ? existingVoices[existingVoices.length - 1]
-      : props.defaultVoice
-    publish([...rowsLatest.current, { voice, text: '', speed: 1, pitch: 0, pause_after_ms: 160 }])
+    const voice = last?.voice
+      ? last.voice
+      : existingVoices.length >= 4 && !existingVoices.includes(props.defaultVoice)
+        ? existingVoices[existingVoices.length - 1]
+        : props.defaultVoice
+    publish([
+      ...rowsLatest.current,
+      {
+        voice,
+        text: '',
+        speed: last ? last.speed : 1,
+        pitch: last ? last.pitch : 0,
+        pause_after_ms: last ? last.pause_after_ms : 160,
+      },
+    ])
   }, [props.defaultVoice, publish])
 
   const removeRow = useCallback((index: number) => {
-    if (auditioningRef.current >= index) stopAudition()
+    if (auditioningRef.current === index) {
+      stopAudition()
+    } else if (auditioningRef.current > index) {
+      auditioningRef.current -= 1
+      setAuditioning(curr => (curr > index ? curr - 1 : curr))
+    }
     publish(rowsLatest.current.filter((_, rowIndex) => rowIndex !== index))
   }, [publish, stopAudition])
 
@@ -454,7 +519,7 @@ export default function SpeechStoryboard(props: Props) {
             <button type="button" key={voice.id} className="speech-mention-button" onClick={() => setScript(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${voice.id} `)}>@{voice.id}</button>
           ))}
         </div>
-        <button type="button" className="secondary speech-parse-button" disabled={!script.trim()} onClick={() => void parseScript()}>{t('Parse into table rows')}</button>
+        <button type="button" className="secondary speech-parse-button" disabled={parsing || !script.trim()} onClick={() => void parseScript()}>{t('Parse into table rows')}</button>
       </DawDisclosure>
       {error && <div className="hint speech-storyboard-error" role="alert">{error}</div>}
       <div className="speech-storyboard-rows">
@@ -483,13 +548,13 @@ export default function SpeechStoryboard(props: Props) {
             />
             <div className="speech-row-controls">
               <label>{t('Speed')}
-                <StoryboardNumericInput min={0.5} max={2} step={0.05} value={row.speed} onCommit={speed => updateRow(index, { speed })} />
+                <StoryboardNumericInput ariaLabel={t('Speed')} min={0.5} max={2} step={0.05} value={row.speed} onInvalid={setError} onCommit={speed => updateRow(index, { speed })} />
               </label>
               <label>{t('Pitch st')}
-                <StoryboardNumericInput min={-12} max={12} step={1} value={row.pitch} onCommit={pitch => updateRow(index, { pitch })} />
+                <StoryboardNumericInput ariaLabel={t('Pitch st')} min={-12} max={12} step={1} value={row.pitch} onInvalid={setError} onCommit={pitch => updateRow(index, { pitch })} />
               </label>
               <label>{t('Pause ms')}
-                <StoryboardNumericInput min={0} max={5000} step={20} integer value={row.pause_after_ms} onCommit={pause_after_ms => updateRow(index, { pause_after_ms })} />
+                <StoryboardNumericInput ariaLabel={t('Pause ms')} min={0} max={5000} step={20} integer value={row.pause_after_ms} onInvalid={setError} onCommit={pause_after_ms => updateRow(index, { pause_after_ms })} />
               </label>
             </div>
           </div>

@@ -5,6 +5,7 @@ import type { LoudnessReading } from '../types'
 interface Props {
   getReading(): LoudnessReading
   onReset(): void
+  active?: boolean
 }
 
 function format(value: number) {
@@ -38,9 +39,10 @@ export default function LoudnessMeter(props: Props) {
 
   useEffect(() => {
     let raf = 0
+    let timer = 0
     let lastPaint = 0
-    const draw = (time = performance.now()) => {
-      if (time - lastPaint < 80) return
+    const draw = (time = performance.now(), force = false) => {
+      if (!force && time - lastPaint < 80) return
       lastPaint = time
       const canvas = canvasRef.current
       const reading = getReadingRef.current()
@@ -101,24 +103,28 @@ export default function LoudnessMeter(props: Props) {
         }
       }
     }
+    paintRef.current = () => draw(performance.now(), true)
     const tick = (time: number) => {
       draw(time)
       raf = requestAnimationFrame(tick)
     }
-    draw()
-    raf = requestAnimationFrame(tick)
-    const timer = window.setInterval(() => draw(), 250)
-    return () => {
-      cancelAnimationFrame(raf)
-      window.clearInterval(timer)
+    draw(performance.now(), true)
+    if (props.active !== false) {
+      raf = requestAnimationFrame(tick)
+      timer = window.setInterval(() => draw(), 250)
     }
-  }, [locale])
+    return () => {
+      paintRef.current = () => {}
+      if (raf) cancelAnimationFrame(raf)
+      if (timer) window.clearInterval(timer)
+    }
+  }, [locale, props.active])
 
   const reading = props.getReading()
   const unit = reading.exact48k ? 'LUFS' : 'LUFS≈'
   return (
     <div ref={panelRef} className="loudness-panel" title={panelTitle(reading, t)}>
-      <div className="loudness-head"><span ref={unitRef}>{t('Loudness')} {reading.available ? unit : t('unavailable')}</span><button onClick={props.onReset}>{t('Reset')}</button></div>
+      <div className="loudness-head"><span ref={unitRef}>{t('Loudness')} {reading.available ? unit : t('unavailable')}</span><button onClick={() => { props.onReset(); paintRef.current() }}>{t('Reset')}</button></div>
       <canvas ref={canvasRef} />
       <div className="loudness-values">
         <span ref={momentaryRef}>M {format(reading.momentary)}</span>
@@ -157,12 +163,12 @@ export function CompactLoudnessMeter(props: Props) {
     }
     paintRef.current = paint
     paint()
-    const timer = window.setInterval(() => paint(), 250)
+    const timer = props.active !== false ? window.setInterval(() => paint(), 250) : 0
     return () => {
       paintRef.current = () => {}
-      window.clearInterval(timer)
+      if (timer) window.clearInterval(timer)
     }
-  }, [locale])
+  }, [locale, props.active])
 
   const reading = props.getReading()
   return (

@@ -90,6 +90,7 @@ interface Props {
   playheadTicks: number
   beginTransaction(): void
   endTransaction(): void
+  cancelTransaction?(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean): void
   timeline: TimelineState
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
@@ -224,14 +225,12 @@ function AutomationLane(props: Props) {
     }
   }, [finishBreathPointerTx, laneLockedByFreeze])
 
-  const cancelActiveCanvasDrag = useCallback(() => {
+  const cancelTransactionRef = useRef(props.cancelTransaction)
+  cancelTransactionRef.current = props.cancelTransaction
+
+  const cancelActiveCanvasDrag = useCallback((rollback = true) => {
     selectionDragRef.current = null
-    const hadTransaction = canvasPointerTxRef.current || Boolean(
-      phonemeDragRef.current
-      || breathDragRef.current
-      || automationPointDragRef.current
-      || dragRef.current.drawing,
-    )
+    const hadTx = canvasPointerTxRef.current || Boolean(phonemeDragRef.current || breathDragRef.current || automationPointDragRef.current || dragRef.current.drawing)
     canvasPointerTxRef.current = false
     phonemeDragRef.current = null
     breathDragRef.current = null
@@ -239,7 +238,7 @@ function AutomationLane(props: Props) {
     dragRef.current.drawing = false
     dragRef.current.lineStart = undefined
     dragRef.current.lineEnd = undefined
-    if (hadTransaction) endTransactionRef.current()
+    if (hadTx) (rollback && cancelTransactionRef.current ? cancelTransactionRef.current : endTransactionRef.current)()
     if (canvasRef.current) canvasRef.current.style.cursor = 'crosshair'
     drawRef.current()
   }, [])
@@ -248,12 +247,12 @@ function AutomationLane(props: Props) {
 
   useEffect(() => () => finishBreathPointerTx(), [finishBreathPointerTx])
 
-  useEffect(() => () => cancelActiveCanvasDrag(), [cancelActiveCanvasDrag])
+  useEffect(() => () => cancelActiveCanvasDrag(false), [cancelActiveCanvasDrag])
 
   useEffect(() => {
     finishGlobalPointerTx()
     finishBreathPointerTx()
-    cancelActiveCanvasDrag()
+    cancelActiveCanvasDrag(false)
   }, [props.project.id, props.track?.id, props.clipId, tab, lane, finishGlobalPointerTx, finishBreathPointerTx, cancelActiveCanvasDrag])
 
   useEffect(() => {
@@ -1325,8 +1324,23 @@ function AutomationLane(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
+      if (
+        event.key === 'Escape'
+        && (
+          canvasPointerTxRef.current
+          || phonemeDragRef.current
+          || breathDragRef.current
+          || automationPointDragRef.current
+          || dragRef.current.drawing
+        )
+      ) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        cancelActiveCanvasDrag(true)
+        return
+      }
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
       if (!automationHoverRef.current || !selection || tab === 'breath' || hasActiveTextSelection()) return
       if (matchesShortcut(event, 'arrangement.copy')) {
         copyAutomationSelection()
@@ -1347,7 +1361,7 @@ function AutomationLane(props: Props) {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
       if (!automationHoverRef.current || tab === 'breath') return
       const text = event.clipboardData?.getData('text/plain') || ''
       const marked = text.includes(AUTOMATION_CLIPBOARD_KIND)

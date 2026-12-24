@@ -11,7 +11,7 @@ import { countBlankLyrics, defaultBeginnerLyric, fillBlankNoteLyrics, pitchComfo
 import { vocalAutomationPointsForLane, vocalClipAutomationBounds, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { noteHasSingableContent } from '../vocalGuidePreview'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
-import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
+import { SCALE_ROOT_NAMES, normalizeStoredScaleRoot, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
@@ -452,7 +452,7 @@ export default function PianoRoll(props: Props) {
   const [auditionEnabled, setAuditionEnabled] = useState(() => window.localStorage.getItem('bdf_studio_note_audition') !== 'off')
   const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_background') === 'on')
-  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('bdf_studio_scale_root') || 0))))
+  const [scaleRoot, setScaleRoot] = useState(() => normalizeStoredScaleRoot())
   const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('bdf_studio_scale_type')))
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_fold') === 'on')
   const [autoFillLyric, setAutoFillLyric] = useState(() => window.localStorage.getItem('bdf_studio_auto_fill_lyric') !== 'off')
@@ -4559,7 +4559,7 @@ export default function PianoRoll(props: Props) {
   const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
   pasteHandlerRef.current = (event: ClipboardEvent) => {
     const target = event.target as HTMLElement | null
-    if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+    if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     const text = event.clipboardData?.getData('text/plain') || ''
     const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
     const hoveringOtherPastePanel = Boolean(

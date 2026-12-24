@@ -6,7 +6,7 @@ import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../temp
 import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
-import { SCALE_ROOT_NAMES, scalePitchClasses, validScaleType } from '../scales'
+import { SCALE_ROOT_NAMES, normalizeStoredScaleRoot, scalePitchClasses, validScaleType } from '../scales'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
@@ -52,6 +52,7 @@ interface Props {
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
+  cancelTransaction?(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onCreateClip(trackId: string, ticks: number): void
   headerPrefix?: ReactNode
@@ -328,7 +329,9 @@ export default function GeneralMidiEditor(props: Props) {
   }, [])
   const [scaleMode, setScaleMode] = useState(() => window.localStorage.getItem('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_background') === 'on')
-  const [scaleRoot, setScaleRoot] = useState(() => Math.max(0, Math.min(11, Number(window.localStorage.getItem('bdf_studio_scale_root') || 0))))
+  const [scaleRoot, setScaleRoot] = useState(() => normalizeStoredScaleRoot())
+  const [clipNameDraft, setClipNameDraft] = useState<string | null>(null)
+  const clipNameEscapedRef = useRef(false)
   const [scaleType, setScaleType] = useState(() => validScaleType(window.localStorage.getItem('bdf_studio_scale_type')))
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => window.localStorage.getItem('bdf_studio_scale_fold') === 'on')
   const controllerLayoutMetadataKey = props.track.type === 'ai_instrument' ? 'ai_instrument_controller_lane_layout' : GM_CONTROLLER_LAYOUT_METADATA_KEY
@@ -894,7 +897,7 @@ export default function GeneralMidiEditor(props: Props) {
     }
     const start = Math.round(props.playheadTicks - clip.start_ticks)
     const pasted = clipboard.notes.map(note => ({
-      id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
+      id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
       start_ticks: start + note.start,
       duration_ticks: note.duration,
       pitch: note.pitch,
@@ -932,7 +935,7 @@ export default function GeneralMidiEditor(props: Props) {
     const maximum = Math.max(...selected.map(note => note.start_ticks + note.duration_ticks))
     const span = maximum - minimum
     const copies = selected.map(note => ({
-      id: `midinote_${crypto.randomUUID().slice(0, 12)}`,
+      id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
       start_ticks: note.start_ticks + span,
       duration_ticks: note.duration_ticks,
       pitch: note.pitch,
@@ -1682,7 +1685,7 @@ export default function GeneralMidiEditor(props: Props) {
         const duration = Math.max(1, Math.min(Math.max(1, Math.floor(cell / 2)), clip.duration_ticks - start))
         if (duration > 0) {
           const pitch = pitchForY(pos.y, rowHeight)
-          const id = `midinote_${crypto.randomUUID().slice(0, 12)}`
+          const id = `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
           props.beginTransaction()
           mutateClip(mutable => {
             mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
@@ -1712,7 +1715,7 @@ export default function GeneralMidiEditor(props: Props) {
     const duration = Math.max(1, Math.min(snapStep, clip.duration_ticks - start))
     if (duration <= 0) return
     const pitch = pitchForY(pos.y, rowHeight)
-    const id = `midinote_${crypto.randomUUID().slice(0, 12)}`
+    const id = `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
     props.beginTransaction()
     mutateClip(mutable => {
       mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
@@ -1979,7 +1982,10 @@ export default function GeneralMidiEditor(props: Props) {
     const hadTransaction = Boolean(controlDragRef.current || dragRef.current)
     controlDragRef.current = null
     dragRef.current = null
-    if (hadTransaction) props.endTransaction()
+    if (hadTransaction) {
+      if (props.cancelTransaction) props.cancelTransaction()
+      else props.endTransaction()
+    }
     if (canvasRef.current?.hasPointerCapture?.(event.pointerId)) {
       releasePointerCaptureSafe(event.pointerId)
     }
@@ -2007,7 +2013,7 @@ export default function GeneralMidiEditor(props: Props) {
         const start = Math.max(0, Math.min(clip.duration_ticks - 1, snapTicksToStep(localTickForX(x), musicalStep)))
         const duration = Math.max(1, Math.min(Math.max(1, Math.floor(cell / 2)), clip.duration_ticks - start))
         const pitch = pitchForY(y, 12)
-        const id = `midinote_${crypto.randomUUID().slice(0, 12)}`
+        const id = `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
         mutateClip(mutable => {
           mutable.notes.push({ id, start_ticks: start, duration_ticks: duration, pitch, velocity: 96 })
           mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
@@ -2042,7 +2048,7 @@ export default function GeneralMidiEditor(props: Props) {
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
       if (!editorHoverRef.current) return
       const text = event.clipboardData?.getData('text/plain') || ''
       const markedSystemPayload = text.includes(GENERAL_MIDI_SYSTEM_CLIPBOARD_KIND)
@@ -2060,7 +2066,7 @@ export default function GeneralMidiEditor(props: Props) {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
       const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
       const hoveringOtherPanel = Boolean(
         document.querySelector(
@@ -2174,7 +2180,7 @@ export default function GeneralMidiEditor(props: Props) {
       const copy = JSON.parse(JSON.stringify(source)) as typeof source
       copy.id = `midiclip_${crypto.randomUUID().slice(0, 12)}`
       copy.start_ticks = source.start_ticks + source.duration_ticks
-      copy.notes = copy.notes.map(note => ({ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}` }))
+      copy.notes = copy.notes.map(note => ({ ...note, id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}` }))
       copy.controller_curves = cloneMidiControllerCurves(copy.controller_curves)
       track.midi_clips = [...(track.midi_clips || []), copy].sort((a, b) => a.start_ticks - b.start_ticks)
     }, false)
@@ -2206,14 +2212,14 @@ export default function GeneralMidiEditor(props: Props) {
         if (noteEnd <= leftDuration) return []
         const start = Math.max(0, note.start_ticks - leftDuration)
         const noteRightEnd = noteEnd - leftDuration
-        return [{ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}`, start_ticks: start, duration_ticks: noteRightEnd - start }]
+        return [{ ...note, id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, start_ticks: start, duration_ticks: noteRightEnd - start }]
       })
       const leftCurves = sliceMidiControllerCurves(source.controller_curves, 0, leftDuration)
       const rightCurves = sliceMidiControllerCurves(source.controller_curves, leftDuration, source.duration_ticks)
       source.notes = visible.flatMap(note => {
         const noteEnd = note.start_ticks + note.duration_ticks
         if (note.start_ticks >= leftDuration) return []
-        return [{ ...note, id: `midinote_${crypto.randomUUID().slice(0, 12)}`, duration_ticks: Math.min(noteEnd, leftDuration) - note.start_ticks }]
+        return [{ ...note, id: `midinote_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, duration_ticks: Math.min(noteEnd, leftDuration) - note.start_ticks }]
       })
       source.controller_curves = leftCurves
       source.duration_ticks = leftDuration
@@ -2231,7 +2237,7 @@ export default function GeneralMidiEditor(props: Props) {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]') || !clip) return
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || !clip) return
       const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
       const hoveringOtherPanel = Boolean(
         document.querySelector(
@@ -2313,17 +2319,36 @@ export default function GeneralMidiEditor(props: Props) {
           setOtherCcInput(raw)
           const trimmed = raw.trim()
           if (!trimmed) return
+          if (!/^\d+$/.test(trimmed)) {
+            setClipboardError(t('MIDI CC must be an integer between 0 and 127'))
+            return
+          }
           const parsed = Number(trimmed)
-          if (!Number.isFinite(parsed)) return
-          const clamped = Math.max(0, Math.min(127, Math.round(parsed)))
-          if (clamped !== 1) updateActiveLaneKey(`cc${clamped}`)
+          if (!Number.isInteger(parsed) || parsed < 0 || parsed > 127) {
+            setClipboardError(t('MIDI CC must be an integer between 0 and 127'))
+            return
+          }
+          setClipboardError('')
+          if (parsed !== 1) updateActiveLaneKey(`cc${parsed}`)
         }} onBlur={() => {
-          const parsed = Number(otherCcInput.trim())
-          const clamped = Number.isFinite(parsed) && otherCcInput.trim() ? Math.max(0, Math.min(127, Math.round(parsed))) : otherController
-          updateActiveLaneKey(`cc${clamped}`)
-          setOtherCcInput(String(clamped))
+          const trimmed = otherCcInput.trim()
+          if (!trimmed) {
+            setClipboardError('')
+            setOtherCcInput(String(otherController))
+            return
+          }
+          const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN
+          if (!Number.isInteger(parsed) || parsed < 0 || parsed > 127) {
+            setClipboardError(t('MIDI CC must be an integer between 0 and 127'))
+            setOtherCcInput(String(otherController))
+            return
+          }
+          setClipboardError('')
+          updateActiveLaneKey(`cc${parsed}`)
+          setOtherCcInput(String(parsed))
         }} onKeyDown={event => {
           if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+          if (!isImeComposing(event) && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setClipboardError(''); setOtherCcInput(String(otherController)); event.currentTarget.blur() }
         }} />}
         {clip && props.track.type === 'ai_instrument' && (
           <DawSelect
@@ -2349,7 +2374,7 @@ export default function GeneralMidiEditor(props: Props) {
           />
         )}
         {!clip && <button className="primary" disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); return } props.onCreateClip(props.track.id, props.playheadTicks) }}>{t('Create clip at playhead')}</button>}
-        {clip && <input aria-label={t('MIDI clip name')} className="v2-gm-clip-name" disabled={isTrackFrozen} value={clip.name} onChange={event => { if (isTrackFrozen) return; mutateClip(mutable => { mutable.name = event.target.value }, false) }} />}
+        {clip && <input aria-label={t('MIDI clip name')} className="v2-gm-clip-name" disabled={isTrackFrozen} value={clipNameDraft ?? clip.name} onFocus={() => { clipNameEscapedRef.current = false; setClipNameDraft(clip.name) }} onChange={event => { if (isTrackFrozen) return; setClipNameDraft(event.target.value) }} onBlur={() => { const next = clipNameDraft; setClipNameDraft(null); if (clipNameEscapedRef.current) { clipNameEscapedRef.current = false; return } if (!isTrackFrozen && next !== null && next !== clip.name) mutateClip(mutable => { mutable.name = next }, false) }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') { event.currentTarget.blur() } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); clipNameEscapedRef.current = true; setClipNameDraft(null); event.currentTarget.blur() } }} />}
         {clipboardError && <span className="midi-clipboard-error" role="alert">{clipboardError}</span>}
         <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? t('Overlaps render as independent monophonic voice lanes · ') : ''}${t('MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato/brightness/volume/attack · stepped arp-fall transform')}` : t('BDF Studio piano preview · clip-local polyphonic MIDI · no vocal lyrics/phonemes')}</span>
         <div className="v2-toolbar-right">

@@ -80,7 +80,7 @@ test('W33-D4: SoundPool renameSeqRef, SubWindowApp switchSeq placement, RenderPa
 
   const flash = read('components/FlashScorePanel.tsx')
   assert.match(flash, /const statusSeqRef = useRef\(0\)/)
-  assert.match(flash, /disabled=\{submitting \|\| retaking \|\| importing \|\| sessionStatus === 'queued' \|\| sessionStatus === 'running'\}/)
+  assert.match(flash, /disabled=\{(?:Boolean\(status && !status\.available\) \|\| )?submitting \|\| retaking \|\| importing \|\| sessionStatus === 'queued' \|\| sessionStatus === 'running'\}/)
 
   const handoff = read('components/HandoffPanel.tsx')
   assert.match(handoff, /const settingsSeqRef = useRef\(0\)/)

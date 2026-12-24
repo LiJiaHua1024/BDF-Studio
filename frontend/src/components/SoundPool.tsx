@@ -150,8 +150,11 @@ export default function SoundPool(props: Props) {
     }
   }, [busyKey, props.onFlushSave, props.playheadTicks, props.project.id, props.selectedAudioTrackId, props.selectionStartTicks, t])
 
+  const renameCommittedRef = useRef<string>('')
   const commitRename = useCallback(async (entry: SoundPoolEntry) => {
-    const name = renameValue.trim()
+    if (renameCommittedRef.current === entry.id) return
+    renameCommittedRef.current = entry.id
+    const name = renameValue.trim().slice(0, 120)
     setRenamingId('')
     if (!name || name === entry.name) return
     const projectId = props.project.id
@@ -214,17 +217,18 @@ export default function SoundPool(props: Props) {
                 <input
                   className="sound-pool-rename-input"
                   autoFocus
+                  maxLength={120}
                   value={renameValue}
                   onChange={event => setRenameValue(event.target.value)}
                   onBlur={() => void commitRename(entry)}
                   onKeyDown={event => {
                     if (isImeComposing(event)) return
-                    if (event.key === 'Enter') void commitRename(entry)
-                    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setRenamingId('') }
+                    if (event.key === 'Enter') { event.preventDefault(); void commitRename(entry) }
+                    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); renameCommittedRef.current = entry.id; setRenamingId('') }
                   }}
                 />
               ) : (
-                <strong onDoubleClick={() => { setRenamingId(entry.id); setRenameValue(entry.name) }}>{entry.name}</strong>
+                <strong onDoubleClick={() => { renameCommittedRef.current = ''; setRenamingId(entry.id); setRenameValue(entry.name) }}>{entry.name}</strong>
               )}
               <span>
                 {entry.duration_seconds.toFixed(2)}s
@@ -235,7 +239,7 @@ export default function SoundPool(props: Props) {
             </div>
             <button type="button" className={`sound-pool-audition ${playingId === entry.id ? 'active' : ''}`} onClick={() => audition(entry)}>{playingId === entry.id ? t('Stop') : t('Play')}</button>
             <button type="button" className="sound-pool-place" disabled={busyKey === `place-${entry.id}`} onClick={() => void place(entry)}>{t('Reuse')}</button>
-            <button type="button" className="sound-pool-rename" disabled={Boolean(busyKey)} onClick={() => { setRenamingId(entry.id); setRenameValue(entry.name) }}>{t('Rename')}</button>
+            <button type="button" className="sound-pool-rename" disabled={Boolean(busyKey)} onClick={() => { renameCommittedRef.current = ''; setRenamingId(entry.id); setRenameValue(entry.name) }}>{t('Rename')}</button>
             <button type="button" className="danger sound-pool-delete" disabled={busyKey === `delete-${entry.id}`} onClick={() => void remove(entry)}>{t('Delete')}</button>
           </div>
         ))}

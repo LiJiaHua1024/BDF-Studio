@@ -379,7 +379,7 @@ export default function SubWindowApp(props: Props) {
       if (shouldSuppressDesktopShortcut(event)) event.preventDefault()
       if (isTauriDesktop() && (event.ctrlKey || event.metaKey) && !event.altKey) {
         const target = event.target as HTMLElement | null
-        if (target?.closest('input, textarea, select, [contenteditable="true"], .shortcut-capture')) return
+        if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .shortcut-capture')) return
         const isZoomIn = event.key === '+' || event.key === '=' || event.code === 'Equal' || event.code === 'NumpadAdd'
         const isZoomOut = event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract'
         const isZoomReset = event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0'
@@ -901,7 +901,7 @@ export default function SubWindowApp(props: Props) {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
       if (matchesShortcut(event, 'edit.redo')) {
         event.preventDefault()
         redoMutation()

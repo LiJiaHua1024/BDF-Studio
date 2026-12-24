@@ -585,7 +585,7 @@ export default function ChordLane(props: Props) {
     if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
     const target = event.target as HTMLElement | null
     if (
-      target?.closest('input,textarea,select,button,[role="button"],[role="listbox"],[role="option"],[contenteditable="true"],[role="dialog"],.chord-editor-panel,.chord-lane-controls,.chord-context-menu')
+      target?.closest('input,textarea,select,button,[role="button"],[role="listbox"],[role="option"],[contenteditable]:not([contenteditable="false"]),[role="dialog"],.chord-editor-panel,.chord-lane-controls,.chord-context-menu')
       || !selected
     ) return
     if (!matchesShortcut(event, 'arrangement.delete')) return

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { isImeComposing } from '../shortcuts'
 import { tickDurationSeconds } from '../tempo'
@@ -30,6 +30,8 @@ function PictureNumericInput(props: {
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [focused, setFocused] = useState(false)
+  const startValueRef = useRef<number>(props.value)
+  const escapedRef = useRef(false)
 
   useEffect(() => {
     if (!focused) setDraft(null)
@@ -48,6 +50,8 @@ function PictureNumericInput(props: {
       inputMode="decimal"
       value={draft ?? String(props.value)}
       onFocus={() => {
+        escapedRef.current = false
+        startValueRef.current = props.value
         setFocused(true)
         setDraft(String(props.value))
       }}
@@ -62,6 +66,11 @@ function PictureNumericInput(props: {
       }}
       onBlur={() => {
         setFocused(false)
+        if (escapedRef.current) {
+          escapedRef.current = false
+          setDraft(null)
+          return
+        }
         if (draft !== null) {
           const trimmed = draft.trim()
           if (trimmed !== '') {
@@ -75,6 +84,16 @@ function PictureNumericInput(props: {
       }}
       onKeyDown={event => {
         if (isImeComposing(event.nativeEvent)) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          escapedRef.current = true
+          setDraft(null)
+          setFocused(false)
+          if (startValueRef.current !== props.value) props.onCommit(startValueRef.current)
+          event.currentTarget.blur()
+          return
+        }
         if (event.key === 'Enter') {
           event.currentTarget.blur()
           return

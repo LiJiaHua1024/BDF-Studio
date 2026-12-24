@@ -34,7 +34,7 @@ export async function readSystemClipboardTextSafe(timeoutMs = 150): Promise<stri
 const COPYABLE_UI_SELECTOR = [
   'input',
   'textarea',
-  '[contenteditable="true"]',
+  '[contenteditable]:not([contenteditable="false"])',
   'pre',
   'code',
   '.sys-install-log',
