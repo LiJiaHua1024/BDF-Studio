@@ -470,8 +470,10 @@ class LocalSampleLibrary:
         for path in sorted(candidate_dir.glob("*.bdfproj")):
             try:
                 yield Project.load(path)
-            except Exception:
-                continue
+            except Exception as exc:
+                raise SampleInUseError(
+                    f"cannot verify sample references because project file '{path.name}' is corrupt or unreadable"
+                ) from exc
 
     def _assert_sample_unreferenced(
         self,

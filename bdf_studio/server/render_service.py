@@ -1247,6 +1247,8 @@ class RenderService:
 
     def enqueue_job(self, job_id: str) -> None:
         """Serialize server-triggered jobs so heavy engines never contend for VRAM."""
+        if self._queue_shutdown_sent:
+            raise RuntimeError("render service is shutting down and cannot enqueue new jobs")
         if job_id not in self.jobs:
             raise KeyError(f"render job not found: {job_id}")
         if job_id in self._enqueued_jobs:

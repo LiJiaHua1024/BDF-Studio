@@ -13,6 +13,7 @@ class _SubscriberQueue(asyncio.Queue):
         super().__init__(maxsize=maxsize)
         self._loop = loop
         self.closed = False
+        self.overflowed = False
         self._closed_event = asyncio.Event()
 
     def close(self) -> None:
@@ -97,6 +98,8 @@ class EventBus:
                 try:
                     target.put_nowait(event)
                 except asyncio.QueueFull:
+                    if isinstance(target, _SubscriberQueue):
+                        target.overflowed = True
                     self.unsubscribe(target)
 
             if running_loop is loop:

@@ -6,7 +6,13 @@ from collections.abc import Iterable
 from functools import lru_cache
 
 import numpy as np
-from numba import njit
+try:
+    from numba import njit
+except ModuleNotFoundError:
+    def njit(*args, **kwargs):
+        if args and callable(args[0]) and len(args) == 1 and not kwargs:
+            return args[0]
+        return lambda fn: fn
 from scipy.signal import fftconvolve, lfilter
 
 from bdf_studio.core.audio import true_peak_db, true_peak_per_sample

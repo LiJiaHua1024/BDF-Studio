@@ -1,6 +1,8 @@
 """Rotating UTF-8 runtime logging for the desktop shell."""
 from __future__ import annotations
 
+import re
+
 import io
 import logging
 import os
@@ -241,6 +243,15 @@ def read_log_tail(path: str | Path, *, max_bytes: int = 64 * 1024) -> dict[str, 
     text = raw.decode("utf-8", errors="replace")
     if result["truncated"] and "\n" in text:
         text = text.split("\n", 1)[1]
+    text = re.sub(r"([?&]token=)[^&\s]+", lambda m: m.group(1) + "[REDACTED]", text, flags=re.IGNORECASE)
+    text = re.sub(r"(X-BDF-Studio-Token\s*[:=]\s*)[^\s,]+", lambda m: m.group(1) + "[REDACTED]", text, flags=re.IGNORECASE)
+    try:
+        home_str = str(Path.home())
+        if home_str and len(home_str) > 3:
+            text = text.replace(home_str, "~")
+            text = text.replace(home_str.replace("\\", "/"), "~")
+    except Exception:
+        pass
     result["content"] = text
     return result
 

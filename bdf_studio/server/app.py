@@ -1240,7 +1240,7 @@ class RippleDeleteRangeRequest(StrictRequestModel):
 
 class PlaceMediaClipRequest(StrictRequestModel):
     media_name: str
-    start_ticks: int = 0
+    start_ticks: int = Field(default=0, ge=0)
     track_id: str | None = None
 
 
@@ -2040,7 +2040,10 @@ def system_install_cancel() -> dict[str, Any]:
 
 @app.get("/api/system/log")
 def system_runtime_log() -> dict[str, Any]:
-    return read_log_tail(desktop_log_path(DATA))
+    payload = read_log_tail(desktop_log_path(DATA))
+    if is_remote_mode():
+        payload["path"] = Path(str(payload.get("path") or "bdf-studio.log")).name
+    return payload
 
 
 @app.post("/api/system/log/open-directory")
@@ -3305,6 +3308,23 @@ def update_project(project_id: str, payload: dict[str, Any]):
     try:
         validate_chord_track(project)
         validate_video_track(project)
+        if project.metadata:
+            raw_ks = project.metadata.get("karaoke_style")
+            if raw_ks is not None:
+                validate_karaoke_style_patch(raw_ks)
+            raw_pl = project.metadata.get("playback_loop")
+            if raw_pl is not None:
+                if not isinstance(raw_pl, dict):
+                    raise ValueError("playback_loop metadata must be an object")
+                pl_s = raw_pl.get("start")
+                pl_e = raw_pl.get("end")
+                pl_en = raw_pl.get("enabled", True)
+                if isinstance(pl_s, bool) or not isinstance(pl_s, int) or pl_s < 0:
+                    raise ValueError("playback_loop start must be a non-negative integer")
+                if isinstance(pl_e, bool) or not isinstance(pl_e, int) or pl_e <= pl_s:
+                    raise ValueError("playback_loop end must be an integer greater than start")
+                if not isinstance(pl_en, bool):
+                    raise ValueError("playback_loop enabled must be a boolean")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     try:
@@ -3341,6 +3361,7 @@ def update_project_organization(project_id: str, request: ProjectOrganizationReq
     if request.folders is not None:
         metadata["folders"] = normalize_project_folders(request.folders)
     project.metadata = metadata
+    project.touch()
     project.save(store.path_for(project.id))
     publish_project(project)
     return project.model_dump(mode="json")

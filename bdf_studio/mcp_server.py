@@ -559,6 +559,9 @@ def notify_instrument_library(payload: dict) -> None:
 
 
 def dumps(value) -> str:
+    compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    if len(compact) > 65536:
+        return compact
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
 
 
@@ -1750,8 +1753,8 @@ def place_sound_pool_entry(project_id: str, entry_id: str, arrangement_start_tic
         notify_media(core_media_entry(destination), "created")
     result = placement["result"]
     return json.dumps({
-        "project": project.model_dump(mode="json"),
-        "tracks": [track.model_dump(mode="json") for track in result["tracks"]],
+        "project": {"id": project.id, "title": project.title, "updated_at": project.updated_at, "track_count": len(project.tracks)},
+        "track_ids": [track.id for track in result["tracks"]],
         "clips": [clip.model_dump(mode="json") for clip in result["clips"]],
         "entry": placement["entry"],
     }, ensure_ascii=False)
@@ -2679,12 +2682,15 @@ def set_room_size(project_id: str, room_size: str) -> str:
 
 
 def set_tempo_map(project_id: str, bpm: float | None = None, points: list[dict] | None = None) -> str:
+    if bpm is None and points is None:
+        raise ValueError("set_tempo_map requires at least bpm or points")
     store_obj = _store()
     uploads_dir = _uploads()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
         before = project.model_copy(deep=True)
-        tempo_map = editing.set_tempo_map(project, bpm, points or [])
+        effective_points = [pt.model_dump(mode="json") for pt in project.tempo_map] if points is None else points
+        tempo_map = editing.set_tempo_map(project, bpm, effective_points)
         retarget_warp_markers_for_tempo_change(before, project, uploads_dir)
         save_and_notify(project)
     return dumps({"bpm": project.bpm, "tempo_map": [point.model_dump(mode="json") for point in tempo_map]})
