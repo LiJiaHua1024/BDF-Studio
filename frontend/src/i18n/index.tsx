@@ -70,9 +70,20 @@ function interpolate(template: string, vars?: TranslationVars): string {
   ))
 }
 
+const EN_DISPLAY_LABELS: Record<string, string> = {
+  'Layer type Backing Vocals': 'Backing Vocals',
+  'Layer type Drums': 'Drums',
+  'Layer type Bass': 'Bass',
+  'Layer type Guitar': 'Guitar',
+  'Layer type Strings': 'Strings',
+  'Layer type Synth': 'Synth',
+  'Layer type Custom': 'Custom',
+}
+
 export function trForLocale(locale: UiLocale, key: string, vars?: TranslationVars): string {
   if (locale === 'en') {
-    return interpolate(key, vars)
+    const enLabel = EN_DISPLAY_LABELS[key] ?? key
+    return interpolate(enLabel, vars)
   }
   const translated = ZH_CN_MESSAGES[key]
   if (translated !== undefined) {
@@ -136,14 +147,21 @@ export function formatRuntimeMessage(raw: string | undefined | null, locale: UiL
   const text = String(raw || '').trim()
   if (!text) return ''
   const lines = text.replace(/\r\n?/g, '\n').split('\n').map(line => line.trim()).filter(Boolean)
-  const tbIdx = lines.findIndex(line => line.startsWith('Traceback '))
-  const compact = tbIdx >= 0 && lines.length > tbIdx + 1
-    ? `${lines[0]} (${lines[lines.length - 1]})`
-    : lines.slice(0, 2).join(' ')
+  const tbIdx = lines.findIndex(line => line.includes('Traceback (most recent call last)'))
+  let compact: string
+  if (tbIdx >= 0) {
+    const lead = tbIdx > 0 ? lines[0] : ''
+    const tail = [...lines].reverse().find(line =>
+      line && !line.startsWith('File ') && !line.startsWith('Traceback ') && !line.startsWith('^')
+    ) || lines[lines.length - 1]
+    compact = lead && lead !== tail ? `${lead}: ${tail}` : tail
+  } else {
+    compact = lines.slice(0, 2).join(' ')
+  }
   const redacted = compact
     .replace(/[A-Za-z]:\\[^\s'",;)}\]]+/g, '[local-path]')
     .replace(/(?:\/(?:Users|home|var|tmp|opt|etc|mnt|srv)\/[^\s'",;)}\]]+)/g, '[local-path]')
-    .slice(0, 260)
+    .slice(0, 220)
   return trForLocale(locale, redacted)
 }
 

@@ -18,6 +18,27 @@
   grid-template-columns: 68px 296px minmax(0, 1fr);
 }
 
+.workspace-grid.mixer-open .chord-lane-controls,
+.workspace-grid.mixer-open .video-lane-controls > .toggle,
+.workspace-grid.mixer-open .video-lane-controls > .bdf-slider {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  .workspace-grid[data-studio-drawer="open"] {
+    padding-right: 340px;
+  }
+}
+
+@media (max-width: 1120px) and (min-width: 960px) {
+  .workspace-grid[data-studio-drawer="open"] {
+    padding-right: 300px;
+  }
+  .studio-drawer-overlay {
+    width: 300px;
+  }
+}
+
 @media (min-width: 1101px) {
   .workspace-grid:has(.v2-fx-panel),
   .workspace-grid:has(.standalone-room-drawer) {
@@ -69,12 +90,15 @@
   background: var(--bdf-bg-canvas);
   border-bottom: 1px solid var(--bdf-border-subtle);
   box-shadow: none;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
 
 .transport-left {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   gap: 6px;
 }
 
@@ -672,7 +696,8 @@
   margin: 0;
   gap: 0;
   flex: 0 1 auto;
-  overflow-y: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
   background: #131417;
   box-sizing: border-box;
 }
@@ -800,15 +825,15 @@
   align-items: center;
   justify-content: center;
   align-self: flex-start;
-  margin-left: 5px;
+  margin-left: 3px;
   margin-top: 3px;
   flex: none;
 }
 
 .track-list.v2-track-rail .track-avatar-badge {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
   border-radius: 50%;
   border: 1.5px solid #0099d6;
   background: #1b1d23;
@@ -875,11 +900,14 @@
 
 .track-list.v2-track-rail .track-quick-actions {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 3px;
+  right: 1px;
   display: grid;
   grid-template-columns: 14px 14px;
-  gap: 2px;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 4px;
+  background: rgba(19, 20, 23, 0.92);
   z-index: 4;
 }
 
@@ -1197,7 +1225,7 @@
   max-height: 62px;
   box-sizing: border-box;
   margin: 0;
-  padding: 8px 6px;
+  padding: 3px 5px;
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 0;
@@ -1205,7 +1233,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 4px;
+  gap: 2px;
 }
 
 .mixer-panel.v2-mixer-panel .mixer-strips-inner > .mixer-strip:hover {
@@ -1227,24 +1255,27 @@
 }
 
 .v2-mixer-row1 {
-  height: 16px;
+  height: 14px;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .v2-mixer-row2 {
-  height: 22px;
+  height: auto;
+  min-height: 18px;
   display: flex;
   align-items: center;
-  gap: 2.5px;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  column-gap: 2.5px;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .mixer-panel.v2-mixer-panel .v2-mixer-row2 .toggle {
-  height: 20px;
-  min-width: 20px;
+  height: 18px;
+  min-width: 19px;
   padding: 0 4px;
   border: 0;
   border-radius: 4px;
@@ -1287,35 +1318,39 @@
 }
 
 .mixer-input-inline {
-  flex: 1 1 0;
+  flex: 1 0 100%;
   min-width: 0;
-  height: 20px;
+  height: 18px;
   display: flex;
   align-items: center;
-  gap: 2px;
-  overflow: hidden;
+  gap: 3px;
+  overflow: visible;
 }
 
 .mixer-input-inline .bdf-select {
-  min-width: 0;
-  flex: 1 1 0;
-  height: 20px;
+  min-width: 54px;
+  flex: 1 1 64px;
+  height: 18px;
   border-radius: 4px;
   background: #1a1c22;
-  border-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 .mixer-input-inline.midi-input .bdf-select {
-  min-width: 0;
+  min-width: 54px;
 }
 
 .mixer-input-inline .mixer-midi-connect-button {
   min-width: 0;
-  max-width: 64px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: none;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 9px;
+  line-height: 1;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
 }
 
 .mixer-input-inline .bdf-select-face {
@@ -1330,22 +1365,22 @@
 }
 
 .mixer-input-inline .mixer-midi-channel {
-  width: 34px;
-  min-width: 28px;
-  flex: 0 1 34px;
+  width: 46px;
+  min-width: 44px;
+  flex: 0 0 46px;
 }
 
 .mixer-input-inline .mixer-midi-mode {
-  width: 28px;
-  min-width: 24px;
-  flex: 0 1 28px;
+  width: 34px;
+  min-width: 32px;
+  flex: 0 0 34px;
 }
 
 .mixer-input-inline .mixer-audio-channel {
-  width: 30px;
-  min-width: 26px;
-  flex: 0 1 30px;
-  height: 20px;
+  width: 42px;
+  min-width: 34px;
+  flex: 0 0 42px;
+  height: 18px;
   font-size: 9px;
   border-radius: 4px;
   background: #121317;
@@ -1847,7 +1882,7 @@
 
 .v2-clip-editor-window .v2-clip-title-btn {
   flex: 0 1 auto;
-  max-width: 190px;
+  max-width: 260px;
   min-width: 0;
   height: 24px;
   padding: 0 6px;
@@ -1926,7 +1961,7 @@
 .v2-clip-editor-window .piano-roll-shell,
 .v2-clip-editor-window .general-midi-editor {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 112px;
   border: 0;
   border-radius: 0;
   background: #121316;
@@ -1939,22 +1974,24 @@
   position: relative;
   overflow: hidden;
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 76px;
 }
 
 .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
 .v2-clip-editor-window .general-midi-toolbar {
   position: relative;
   z-index: 12;
-  height: 38px;
-  min-height: 38px;
-  max-height: 38px;
-  padding: 0 10px;
-  gap: 6px;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  padding: 0 8px;
+  gap: 5px;
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   background: #17181c;
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
@@ -1965,9 +2002,14 @@
   align-items: center;
   gap: 6px;
   min-width: 72px;
-  max-width: 220px;
+  max-width: 240px;
   overflow: hidden;
   flex: 0 1 auto;
+}
+
+.v2-clip-editor-window .general-midi-toolbar .v2-toolbar-prefix {
+  max-width: 320px;
+  flex: 0 0 auto;
 }
 
 .v2-toolbar-sep {
@@ -2033,6 +2075,27 @@
   display: none;
 }
 
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool.tool-pitch-eraser {
+  position: relative;
+  color: #38bdf8;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool.tool-pitch-eraser::after {
+  content: 'F0';
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 6px;
+  font-weight: 800;
+  line-height: 1;
+  color: #7dd3fc;
+  pointer-events: none;
+}
+
+.v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool.tool-pitch-eraser.active::after {
+  color: #ffffff;
+}
+
 .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool.active,
 .v2-clip-editor-window .general-midi-toolbar .tool-group button.active {
   background: #0099d6;
@@ -2065,8 +2128,12 @@
 }
 
 .v2-editor-actions-wrap {
-  position: relative;
+  position: sticky;
+  right: 0;
   flex: none;
+  background: #17181c;
+  padding-left: 2px;
+  z-index: 3;
 }
 
 .v2-actions-trigger {
@@ -2090,10 +2157,10 @@
 }
 
 .v2-editor-actions-popover {
-  position: absolute;
+  position: fixed;
   top: 30px;
-  right: 0;
-  z-index: 80;
+  right: 12px;
+  z-index: 260;
   width: 236px;
   padding: 8px;
   border-radius: 9px;
@@ -2389,8 +2456,56 @@
 
 @media (max-height: 840px) {
   .automation-panel.v2-automation-panel {
-    height: 138px;
-    min-height: 138px;
+    height: 122px;
+    min-height: 122px;
+  }
+}
+
+@media (max-height: 760px) {
+  .arrangement-view {
+    height: 102px;
+  }
+  .automation-panel.v2-automation-panel {
+    height: 94px;
+    min-height: 94px;
+  }
+  .automation-header.v2-auto-bottom-bar {
+    height: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0 8px;
+  }
+  .v2-auto-pill-dock {
+    height: 22px;
+  }
+}
+
+@media (max-height: 640px) {
+  .arrangement-view {
+    height: 84px;
+  }
+  .tempo-lane,
+  .tempo-lane canvas,
+  .signature-lane,
+  .signature-lane canvas {
+    height: 34px;
+    min-height: 34px;
+  }
+  .chord-lane,
+  .chord-lane canvas {
+    height: 36px;
+  }
+  .video-lane,
+  .video-lane canvas {
+    height: 44px;
+  }
+  .center-workspace:not(.editor-collapsed),
+  .center-workspace.audio-editor-open {
+    padding-bottom: 50px;
+  }
+  .automation-panel.v2-automation-panel {
+    height: 78px;
+    min-height: 78px;
   }
 }
 
@@ -2402,7 +2517,10 @@
     gap: 4px;
   }
   .v2-toolbar-prefix {
-    max-width: 150px;
+    max-width: 170px;
+  }
+  .v2-clip-editor-window .general-midi-toolbar .v2-toolbar-prefix {
+    max-width: 280px;
   }
   .v2-toolbar-sep {
     margin: 0 1px;
@@ -2422,42 +2540,46 @@
 .workspace-grid.mixer-open .v2-clip-editor-window .general-midi-toolbar,
 .workspace-grid[data-studio-drawer="open"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
 .workspace-grid[data-studio-drawer="open"] .v2-clip-editor-window .general-midi-toolbar {
-  height: auto;
+  height: 34px;
   min-height: 34px;
-  max-height: none;
-  flex-wrap: wrap;
-  overflow: visible;
-  padding: 4px 8px;
-  gap: 3px 6px;
+  max-height: 34px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 0 6px;
+  gap: 4px;
 }
 
 .workspace-grid.mixer-open .v2-toolbar-right,
 .workspace-grid[data-studio-drawer="open"] .v2-toolbar-right {
-  flex: 0 1 auto;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
 }
 
 @media (max-width: 1260px) {
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
   .v2-clip-editor-window .general-midi-toolbar {
-    height: auto;
+    height: 34px;
     min-height: 34px;
-    max-height: none;
-    flex-wrap: wrap;
-    overflow: visible;
-    padding: 4px 8px;
-    gap: 3px 6px;
+    max-height: 34px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    padding: 0 6px;
+    gap: 4px;
   }
   .v2-toolbar-prefix {
     max-width: 150px;
   }
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group,
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
   .v2-toolbar-right {
-    flex: 0 1 auto;
-    flex-wrap: wrap;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
   }
 }
 
@@ -4241,29 +4363,93 @@
   color: #ffffff;
 }
 
-.bdf-render-alert {
+/* Shared fixed toast/alert stacks preventing corner collisions */
+.bdf-top-toast-stack {
   position: fixed;
   top: 48px;
   right: 16px;
   z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
   max-width: min(440px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.bdf-top-toast-stack.drawer-open {
+  right: 356px;
+  max-width: min(440px, calc(100vw - 376px));
+}
+
+.app-shell:has([data-studio-drawer="open"]) .record-error {
+  right: 356px;
+}
+
+.bdf-bottom-toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 68px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.bdf-bottom-toast-stack.drawer-open {
+  right: 356px;
+  max-width: min(480px, calc(100vw - 376px));
+}
+
+.bdf-bottom-toast-stack.above-editor-bar {
+  bottom: 72px;
+}
+
+.bdf-top-toast-stack > *,
+.bdf-bottom-toast-stack > * {
+  position: static;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  pointer-events: auto;
+}
+
+.bdf-bottom-toast-stack > .error-banner.global {
+  position: static;
+  right: auto;
+  bottom: auto;
+  margin-top: 0;
+}
+
+.bdf-render-alert {
+  position: static;
+  max-width: 100%;
+  max-height: 76px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: 10px;
-  background: rgba(39, 17, 20, 0.95);
+  background: rgba(39, 17, 20, 0.96);
   border: 1px solid rgba(248, 113, 113, 0.48);
   color: #fecaca;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(10px);
   font-size: 11px;
+  line-height: 1.35;
   box-sizing: border-box;
 }
 
 .bdf-render-alert-msg {
   flex: 1 1 auto;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
@@ -4336,7 +4522,7 @@
 
 .bdf-subwindow-shell {
   width: 100%;
-  height: calc(100vh / var(--bdf-css-zoom, 1));
+  height: 100%;
   background: #111216;
   color: #eef2fa;
   display: flex;
@@ -4670,16 +4856,16 @@
 }
 
 .mixer-bus-name {
-  flex: 0 1 54px;
-  min-width: 34px;
-  max-width: 54px;
+  flex: 1 1 88px;
+  min-width: 72px;
+  max-width: 136px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   border-left: 2px solid #3aa98f;
-  padding-left: 4px;
+  padding-left: 5px;
   color: #c8eee2;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 650;
 }
 
@@ -4825,8 +5011,9 @@
   flex: none;
   max-height: 174px;
   overflow-y: auto;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-  background: #101615;
+  border-top: 2px solid rgba(58, 169, 143, 0.42);
+  box-shadow: inset 0 6px 10px -8px rgba(0, 0, 0, 0.72);
+  background: #0f1615;
 }
 
 .mixer-bus-dock:empty {
@@ -5304,14 +5491,13 @@
 }
 
 .bdf-modal {
-  background: linear-gradient(180deg, rgba(16, 24, 39, 0.98) 0%, #0d1421 100%);
+  background: linear-gradient(180deg, rgba(16, 24, 39, 0.99) 0%, #0d1421 100%);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 12px;
   box-shadow:
     0 24px 64px rgba(0, 0, 0, 0.78),
     0 0 0 1px rgba(56, 189, 248, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(16px);
 }
 
 .bdf-modal-header {
@@ -5446,9 +5632,11 @@
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
 }
 
-/* Modal-scoped DawCheckbox -> Dark minimalist DAW Toggle switch (0 native blue checkboxes) */
+/* Modal-scoped & Export-tab DawCheckbox -> unified dark minimalist DAW Toggle switch */
 .bdf-modal .bdf-checkbox,
 .karaoke-style-editor .bdf-checkbox,
+.ufdata-export-options .bdf-checkbox,
+.video-export-copy.bdf-checkbox,
 .sys-install-mirror-toggle.bdf-checkbox {
   gap: 8px;
   font-size: 11px;
@@ -5462,12 +5650,16 @@
 
 .bdf-modal .bdf-checkbox:hover:not(.disabled),
 .karaoke-style-editor .bdf-checkbox:hover:not(.disabled),
+.ufdata-export-options .bdf-checkbox:hover:not(.disabled),
+.video-export-copy.bdf-checkbox:hover:not(.disabled),
 .sys-install-mirror-toggle.bdf-checkbox:hover:not(.disabled) {
   color: #eaf4ff;
 }
 
 .bdf-modal .bdf-checkbox-control,
 .karaoke-style-editor .bdf-checkbox-control,
+.ufdata-export-options .bdf-checkbox-control,
+.video-export-copy.bdf-checkbox .bdf-checkbox-control,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-control {
   width: 30px;
   height: 16px;
@@ -5477,6 +5669,8 @@
 .bdf-modal .bdf-checkbox-native,
 .bdf-modal .add-layer-context-toggle input,
 .karaoke-style-editor .bdf-checkbox-native,
+.ufdata-export-options .bdf-checkbox-native,
+.video-export-copy.bdf-checkbox .bdf-checkbox-native,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-native {
   -webkit-appearance: none !important;
   appearance: none !important;
@@ -5492,6 +5686,8 @@
 
 .bdf-modal .bdf-checkbox-box,
 .karaoke-style-editor .bdf-checkbox-box,
+.ufdata-export-options .bdf-checkbox-box,
+.video-export-copy.bdf-checkbox .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-box {
   position: relative;
   width: 30px;
@@ -5505,12 +5701,16 @@
 
 .bdf-modal .bdf-checkbox-box svg,
 .karaoke-style-editor .bdf-checkbox-box svg,
+.ufdata-export-options .bdf-checkbox-box svg,
+.video-export-copy.bdf-checkbox .bdf-checkbox-box svg,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-box svg {
   display: none;
 }
 
 .bdf-modal .bdf-checkbox-box::before,
 .karaoke-style-editor .bdf-checkbox-box::before,
+.ufdata-export-options .bdf-checkbox-box::before,
+.video-export-copy.bdf-checkbox .bdf-checkbox-box::before,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-box::before {
   content: '';
   position: absolute;
@@ -5525,12 +5725,16 @@
 
 .bdf-modal .bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
 .karaoke-style-editor .bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
+.ufdata-export-options .bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
+.video-export-copy.bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box {
   border-color: rgba(56, 189, 248, 0.42);
 }
 
 .bdf-modal .bdf-checkbox.checked .bdf-checkbox-box,
 .karaoke-style-editor .bdf-checkbox.checked .bdf-checkbox-box,
+.ufdata-export-options .bdf-checkbox.checked .bdf-checkbox-box,
+.video-export-copy.bdf-checkbox.checked .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox.checked .bdf-checkbox-box {
   background: rgba(14, 165, 233, 0.22);
   border-color: rgba(56, 189, 248, 0.65);
@@ -5539,6 +5743,8 @@
 
 .bdf-modal .bdf-checkbox.checked .bdf-checkbox-box::before,
 .karaoke-style-editor .bdf-checkbox.checked .bdf-checkbox-box::before,
+.ufdata-export-options .bdf-checkbox.checked .bdf-checkbox-box::before,
+.video-export-copy.bdf-checkbox.checked .bdf-checkbox-box::before,
 .sys-install-mirror-toggle.bdf-checkbox.checked .bdf-checkbox-box::before {
   transform: translateX(14px);
   background: #38bdf8;
@@ -5547,6 +5753,8 @@
 
 .bdf-modal .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
 .karaoke-style-editor .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
+.ufdata-export-options .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
+.video-export-copy.bdf-checkbox .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-native:focus-visible + .bdf-checkbox-box {
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
 }
@@ -5755,9 +5963,10 @@
 .flash-score-modal .flash-status-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 5px 6px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 280px;
   font-size: 11.5px;
   color: #cfe0f4;
 }
@@ -5775,12 +5984,14 @@
 
 .flash-score-modal .flash-status-meta {
   min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 1 0 100%;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.38;
   font-size: 10.5px;
-  color: #748da9;
+  color: #8ea7c4;
 }
 
 .flash-score-modal .sys-diag-status-chip.is-err {
@@ -5931,15 +6142,72 @@
     overflow-x: auto;
   }
   .transport-left {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
+    overflow: visible;
     gap: 4px;
   }
   .transport-bar .title-input {
     width: 68px;
-    min-width: 56px;
+    min-width: 48px;
     max-width: 76px;
   }
   .transport-bar .save-state {
+    display: none;
+  }
+}
+
+@media (max-width: 780px) {
+  .transport-bar {
+    gap: 2px;
+    padding: 0 4px;
+  }
+  .transport-left,
+  .transport-center,
+  .transport-right,
+  .transport-bar .transport-controls {
+    gap: 2px;
+  }
+  .transport-bar .title-input {
+    width: 44px;
+    min-width: 36px;
+    max-width: 44px;
+    padding: 0 3px;
+    font-size: 11px;
+  }
+  .transport-bar .new-project,
+  .transport-bar .icon-button,
+  .transport-bar .icon-button.project-action,
+  .transport-bar .icon-button.transport-icon,
+  .transport-bar .icon-button.lang-toggle,
+  .transport-bar .icon-button.import-menu-button,
+  .transport-bar .icon-button.export-drawer-button,
+  .transport-bar .icon-button.studio-drawer-toggle,
+  .transport-bar .play-button {
+    width: 22px;
+    min-width: 22px;
+    padding: 0;
+  }
+  .transport-bar .record-toggle {
+    min-width: 22px;
+    padding: 0 3px;
+  }
+  .transport-bar .tempo-box {
+    padding: 0 4px;
+  }
+  .transport-bar .tempo-box input {
+    width: 32px;
+    font-size: 11px;
+  }
+  .transport-bar .time-signature-input {
+    width: 34px;
+    font-size: 11px;
+  }
+  .transport-bar .midi-clock-toggle {
+    min-width: 26px;
+    padding: 0 3px;
+  }
+  .transport-bar .position-readout,
+  .transport-bar .transport-subdivider {
     display: none;
   }
 }

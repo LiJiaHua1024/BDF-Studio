@@ -2696,19 +2696,20 @@ export default function App() {
       if (job.project_id !== currentProjectId && !localRenderJobIds.current.has(job.id)) continue
       seenFailedJobIdsRef.current.add(job.id)
       const rawErr = job.error || job.message
+      const summaryErr = formatRuntimeMessage(rawErr, locale) || t('Unknown render error')
       const classified = classifyRenderFailure(rawErr, {
         vocalEngineReady: diagnostics ? vocalEngineReady : undefined,
         musicEngineReady: diagnostics ? musicEngineReady : undefined,
       })
       setRenderAlert({
         jobId: job.id,
-        message: t(classified.messageKey, { error: rawErr }),
+        message: t(classified.messageKey, { error: summaryErr }),
         rawError: rawErr,
         actionKind: classified.actionKind,
       })
       break
     }
-  }, [jobs, project?.id, diagnostics, vocalEngineReady, musicEngineReady, t])
+  }, [jobs, project?.id, diagnostics, vocalEngineReady, musicEngineReady, locale, t])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -6203,7 +6204,14 @@ export default function App() {
         const isZoomReset = event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0'
         if (isZoomIn || isZoomOut || isZoomReset) {
           event.preventDefault()
-          applyUiZoom(isZoomReset ? 1.0 : uiZoomRef.current + (isZoomIn ? 0.1 : -0.1))
+          const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
+          const cur = uiZoomRef.current
+          const next = isZoomReset
+            ? 1.0
+            : isZoomIn
+              ? (steps.find(s => s > cur + 0.005) ?? steps[steps.length - 1])
+              : ([...steps].reverse().find(s => s < cur - 0.005) ?? steps[0])
+          applyUiZoom(next)
           return
         }
       }
@@ -7029,8 +7037,8 @@ export default function App() {
                               type="button"
                               className="v2-vocal-status-pill is-action"
                               onClick={() => void triggerVocalRender(clipEditorTrack.id).catch((err: any) => {
-                                const msg = err?.message || String(err)
-                                setRenderAlert({ message: msg, rawError: msg, actionKind: 'open_jobs' })
+                                const raw = err?.message || String(err)
+                                setRenderAlert({ message: formatRuntimeMessage(raw, locale) || raw, rawError: raw, actionKind: 'open_jobs' })
                               })}
                               title={t('Render vocal')}
                             >
@@ -7181,80 +7189,60 @@ export default function App() {
           onFlushSave={flushPendingSave}
         />
       </div>
-      {diagnostics && !vocalEngineReady && !setupNudgeDismissed && !firstRunWelcomeOpen && studioDrawerTab === null && installState?.status !== 'running' && (
-        <div className={`bdf-setup-nudge ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`} role="status" aria-live="polite">
-          <div className="bdf-setup-nudge-head">
-            <Sparkles size={14} aria-hidden="true" />
-            <strong>{t('Live melody preview active · Install AI Vocal to sing')}</strong>
-          </div>
-          <p>{t('AI vocal engine is not installed yet. Draw notes to hear the live melody preview right away, or install an open DiffSinger voicebank (CPU/GPU) or SoulX-Singer in one click.')}</p>
-          <div className="bdf-setup-nudge-actions">
+      <div className={`bdf-top-toast-stack ${studioDrawerTab !== null ? 'drawer-open' : ''}`}>
+        {renderAlert && (
+          <div className="bdf-render-alert" role="alert">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span className="bdf-render-alert-msg" title={renderAlert.message}>{renderAlert.message}</span>
             <button
               type="button"
-              className="is-primary"
+              className="bdf-render-alert-copy"
+              title={t('Copy error')}
+              aria-label={t('Copy error')}
               onClick={() => {
-                setSetupNudgeDismissed(true)
-                setStudioDrawerTab('system')
+                void copyTextToClipboard(renderAlert.rawError || renderAlert.message).then(ok => {
+                  if (!ok) return
+                  setRenderAlertCopied(true)
+                  window.setTimeout(() => setRenderAlertCopied(false), 1800)
+                })
               }}
             >
-              {t('Install AI Vocal')}
+              {renderAlertCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+              <span>{renderAlertCopied ? t('Copied') : t('Copy')}</span>
             </button>
             <button
               type="button"
-              onClick={() => setSetupNudgeDismissed(true)}
+              className="bdf-render-alert-action"
+              onClick={() => {
+                const kind = renderAlert.actionKind
+                setRenderAlert(null)
+                setStudioDrawerTab(kind === 'open_jobs' ? 'jobs' : 'system')
+              }}
             >
-              {t('Use Preview')}
+              {renderAlert.actionKind === 'install_vocal'
+                ? t('Install AI Vocal')
+                : renderAlert.actionKind === 'install_full'
+                  ? t('Install Full AI Suite')
+                  : renderAlert.actionKind === 'open_setup'
+                    ? t('Open Setup')
+                    : t('View Jobs')}
+            </button>
+            <button
+              type="button"
+              className="bdf-render-alert-close"
+              aria-label={t('Dismiss')}
+              onClick={() => setRenderAlert(null)}
+            >
+              <X size={13} aria-hidden="true" />
             </button>
           </div>
-        </div>
-      )}
-      {renderAlert && (
-        <div className="bdf-render-alert" role="alert">
-          <AlertTriangle size={14} aria-hidden="true" />
-          <span className="bdf-render-alert-msg">{renderAlert.message}</span>
-          <button
-            type="button"
-            className="bdf-render-alert-copy"
-            title={t('Copy error')}
-            aria-label={t('Copy error')}
-            onClick={() => {
-              void copyTextToClipboard(renderAlert.rawError || renderAlert.message).then(ok => {
-                if (!ok) return
-                setRenderAlertCopied(true)
-                window.setTimeout(() => setRenderAlertCopied(false), 1800)
-              })
-            }}
-          >
-            {renderAlertCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-            <span>{renderAlertCopied ? t('Copied') : t('Copy')}</span>
-          </button>
-          <button
-            type="button"
-            className="bdf-render-alert-action"
-            onClick={() => {
-              const kind = renderAlert.actionKind
-              setRenderAlert(null)
-              setStudioDrawerTab(kind === 'open_jobs' ? 'jobs' : 'system')
-            }}
-          >
-            {renderAlert.actionKind === 'install_vocal'
-              ? t('Install AI Vocal')
-              : renderAlert.actionKind === 'install_full'
-                ? t('Install Full AI Suite')
-                : renderAlert.actionKind === 'open_setup'
-                  ? t('Open Setup')
-                  : t('View Jobs')}
-          </button>
-          <button
-            type="button"
-            className="bdf-render-alert-close"
-            aria-label={t('Dismiss')}
-            onClick={() => setRenderAlert(null)}
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
-      )}
+        )}
+        {uiZoomNotice && (
+          <div className="ui-zoom-toast" role="status" aria-live="polite">
+            {t('Scale {zoom}', { zoom: uiZoomNotice })}
+          </div>
+        )}
+      </div>
       {videoMonitorOpen && project.video_track?.clip && (
         <VideoMonitor
           project={project}
@@ -7298,71 +7286,86 @@ export default function App() {
         {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
       </DawModal>
       <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
-      {handoffExternalAudioHint && (
-        <div className="handoff-global-hint" data-testid="handoff-global-hint" role="status" aria-live="polite">
-          <span>{t('Stable external audio detected in the DAW hotfolder: {name}. Nothing was imported automatically.', { name: handoffExternalAudioHint.fileName })}</span>
-          <button type="button" onClick={() => setStudioDrawerTab('export')}>{t('Open Handoff')}</button>
-          <button type="button" aria-label={t('Dismiss hotfolder hint')} onClick={() => setHandoffExternalAudioHint(null)}>×</button>
-        </div>
-      )}
-      {crossWindowConflict && (
-        <div className="handoff-global-hint" data-testid="cross-window-conflict-banner" role="alert">
-          <span>{t('Another window saved newer conflicting changes to this project. Choose whether to load the external version or keep your local edits.')}</span>
-          <button
-            type="button"
-            onClick={() => {
-              const incoming = crossWindowConflict.incoming
-              if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
-              clearTransactionState()
-              saveVersion.current += 1
-              rememberUndoSignature(incoming)
-              setProjectRef(incoming)
-              applyLoopFromProject(incoming)
-              markCleanServerSnapshot(incoming)
-              setError('')
-            }}
-          >
-            {t('Load newer version')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const current = projectRef.current
-              const incoming = crossWindowConflict.incoming
-              if (!current) return
-              const { merged } = mergeCrossWindowProjects(serverBaseProjectRef.current, current, incoming)
-              recordServerSnapshot(incoming)
-              crossWindowConflictRef.current = null
-              setCrossWindowConflict(null)
-              setProjectRef(merged)
-              applyLoopFromProject(merged)
-              localDirtySeqRef.current += 1
-              void saveProjectNow(merged, { forceOverwrite: true })
-            }}
-          >
-            {t('Keep my edits & save')}
-          </button>
-        </div>
-      )}
-      {uiZoomNotice && (
-        <div className="ui-zoom-toast" role="status" aria-live="polite">
-          {t('Scale {zoom}', { zoom: uiZoomNotice })}
-        </div>
-      )}
-      {error && (
-        <div className="error-banner global" onClick={() => setError("")}>
-          {(() => {
-            const cr = String.fromCharCode(13)
-            const lf = String.fromCharCode(10)
-            const bs = String.fromCharCode(92)
-            const lines = String(error).split(cr).join("").split(lf).map(s => s.trim()).filter(Boolean)
-            const tbIdx = lines.findIndex(s => s.startsWith("Traceback "))
-            const summary = tbIdx >= 0 && lines.length > tbIdx + 1 ? `${lines[0]} (${lines[lines.length - 1]})` : lines.slice(0, 2).join(" ")
-            const tokens = summary.split(" ").map(tok => (tok.length > 3 && tok[1] === ":" && tok[2] === bs ? "[local-path]" : tok))
-            return tokens.join(" ").slice(0, 260)
-          })()}
-        </div>
-      )}
+      <div className={`bdf-bottom-toast-stack ${studioDrawerTab !== null ? 'drawer-open' : ''} ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`}>
+        {diagnostics && !vocalEngineReady && !setupNudgeDismissed && !firstRunWelcomeOpen && studioDrawerTab === null && installState?.status !== 'running' && (
+          <div className={`bdf-setup-nudge ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`} role="status" aria-live="polite">
+            <div className="bdf-setup-nudge-head">
+              <Sparkles size={14} aria-hidden="true" />
+              <strong>{t('Live melody preview active · Install AI Vocal to sing')}</strong>
+            </div>
+            <p>{t('AI vocal engine is not installed yet. Draw notes to hear the live melody preview right away, or install an open DiffSinger voicebank (CPU/GPU) or SoulX-Singer in one click.')}</p>
+            <div className="bdf-setup-nudge-actions">
+              <button
+                type="button"
+                className="is-primary"
+                onClick={() => {
+                  setSetupNudgeDismissed(true)
+                  setStudioDrawerTab('system')
+                }}
+              >
+                {t('Install AI Vocal')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSetupNudgeDismissed(true)}
+              >
+                {t('Use Preview')}
+              </button>
+            </div>
+          </div>
+        )}
+        {handoffExternalAudioHint && (
+          <div className="handoff-global-hint" data-testid="handoff-global-hint" role="status" aria-live="polite">
+            <span>{t('Stable external audio detected in the DAW hotfolder: {name}. Nothing was imported automatically.', { name: handoffExternalAudioHint.fileName })}</span>
+            <button type="button" onClick={() => setStudioDrawerTab('export')}>{t('Open Handoff')}</button>
+            <button type="button" aria-label={t('Dismiss hotfolder hint')} onClick={() => setHandoffExternalAudioHint(null)}>×</button>
+          </div>
+        )}
+        {crossWindowConflict && (
+          <div className="handoff-global-hint" data-testid="cross-window-conflict-banner" role="alert">
+            <span>{t('Another window saved newer conflicting changes to this project. Choose whether to load the external version or keep your local edits.')}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const incoming = crossWindowConflict.incoming
+                if (saveTimer.current) { window.clearTimeout(saveTimer.current); saveTimer.current = null }
+                clearTransactionState()
+                saveVersion.current += 1
+                rememberUndoSignature(incoming)
+                setProjectRef(incoming)
+                applyLoopFromProject(incoming)
+                markCleanServerSnapshot(incoming)
+                setError('')
+              }}
+            >
+              {t('Load newer version')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const current = projectRef.current
+                const incoming = crossWindowConflict.incoming
+                if (!current) return
+                const { merged } = mergeCrossWindowProjects(serverBaseProjectRef.current, current, incoming)
+                recordServerSnapshot(incoming)
+                crossWindowConflictRef.current = null
+                setCrossWindowConflict(null)
+                setProjectRef(merged)
+                applyLoopFromProject(merged)
+                localDirtySeqRef.current += 1
+                void saveProjectNow(merged, { forceOverwrite: true })
+              }}
+            >
+              {t('Keep my edits & save')}
+            </button>
+          </div>
+        )}
+        {error && (
+          <div className="error-banner global" onClick={() => setError("")}>
+            {formatRuntimeMessage(error, locale)}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

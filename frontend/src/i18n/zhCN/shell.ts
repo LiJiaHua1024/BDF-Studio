@@ -386,7 +386,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   '{title} · {count} messages': '{title} · {count} 条消息',
   'Uses the active loop or timeline range as the scoring region': '使用当前激活的循环选区或时间范围作为配乐区间',
   'use loop range': '仅配乐循环选区',
-  'Describe the musical cue. Video Composer analyzes visual brightness, color, and motion cues alongside your prompt to generate a matching score.': '请描述配乐提示。Video Composer 会结合画面亮度、色彩与动态变化信号与您的提示生成匹配配乐。',
+  'Describe the musical cue. Video Composer analyzes visual brightness, color, and motion cues alongside your prompt to generate a matching score.': '请描述配乐提示。视频智能配乐会结合画面亮度、色彩与动态变化信号与您的提示生成匹配配乐。',
   '{frames} frames · {brightness} · {motion} motion · {scenes} scene changes': '{frames} 帧 · 亮度 {brightness} · 运动 {motion} · {scenes} 次转场',
   'Describe mood, timing, style, or events for a music cue…': '描述情绪、节奏卡点、风格或场景事件以生成配乐…',
   'Generate music cue': '生成配乐',

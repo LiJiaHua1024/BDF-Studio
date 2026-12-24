@@ -825,8 +825,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               type="button"
               className="sys-diag-copy-btn"
               aria-label={t('Zoom out')}
-              onClick={() => props.onUiZoomChange?.((props.uiZoom ?? 1) - 0.1)}
-              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) <= 0.81}
+              onClick={() => {
+                const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
+                const cur = props.uiZoom ?? 1
+                const prev = [...steps].reverse().find(s => s < cur - 0.005) ?? steps[0]
+                props.onUiZoomChange?.(prev)
+              }}
+              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) <= 0.805}
             >
               -
             </button>
@@ -837,8 +842,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               type="button"
               className="sys-diag-copy-btn"
               aria-label={t('Zoom in')}
-              onClick={() => props.onUiZoomChange?.((props.uiZoom ?? 1) + 0.1)}
-              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) >= 1.59}
+              onClick={() => {
+                const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
+                const cur = props.uiZoom ?? 1
+                const next = steps.find(s => s > cur + 0.005) ?? steps[steps.length - 1]
+                props.onUiZoomChange?.(next)
+              }}
+              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) >= 1.595}
             >
               +
             </button>

@@ -23,14 +23,18 @@
   --bdf-text-primary:     #e8f3ff;
   --bdf-text-secondary:   #b2c6dc;
   --bdf-text-muted:       #8ea8c6;
-  --bdf-font-sans:        Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
-  --bdf-font-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Explicit system-first UI & monospace stacks (no unbundled webfont files required) */
+  --bdf-font-sans:        system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+  --bdf-font-mono:        ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Mono", monospace;
 
   /* 4. BDF Studio Electric-Cyan Accent & Semantic Status */
   --bdf-accent:           #0099d6;
   --bdf-accent-hover:     #00c8ff;
+  --bdf-accent-strong:    #00c8ff;
   --bdf-accent-active:    #268bff;
   --bdf-accent-bright:    #00f5ff;
+  --bdf-audio-accent:     #22d3ee;
+  --bdf-edge:             rgba(232, 243, 255, 0.14);
   --bdf-accent-soft:      rgba(0, 200, 255, 0.16);
   --bdf-accent-border:    rgba(0, 200, 255, 0.50);
   --bdf-record:           #ef4444;
@@ -78,7 +82,7 @@
 
 html, body, #root {
   width: 100%;
-  height: 100vh;
+  height: 100%;
   margin: 0;
   overflow: hidden;
   background: var(--bdf-bg-void);
@@ -289,4 +293,60 @@ select:not(.bdf-select-native) {
 select:not(.bdf-select-native) option {
   background: var(--bdf-bg-elevated);
   color: var(--bdf-text-primary);
+}
+
+/* CJK line-height safeguards to prevent descender/glyph clipping */
+:lang(zh),
+:lang(zh-CN) {
+  line-height: 1.35;
+}
+
+:lang(zh) button,
+:lang(zh) input,
+:lang(zh) select,
+:lang(zh) label {
+  line-height: 1.3;
+}
+
+/* Global reduced-motion accessibility fallback */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* High-contrast & Windows Forced Colors accessibility support */
+@media (prefers-contrast: more) {
+  :root {
+    --bdf-border-subtle: rgba(232, 243, 255, 0.24);
+    --bdf-border-default: rgba(232, 243, 255, 0.42);
+    --bdf-border-strong: rgba(232, 243, 255, 0.68);
+    --bdf-text-secondary: #dbeafe;
+    --bdf-text-muted: #bfdbfe;
+  }
+}
+
+@media (forced-colors: active) {
+  button,
+  input,
+  select,
+  textarea,
+  .bdf-modal,
+  .bdf-select,
+  .bdf-checkbox-box {
+    forced-color-adjust: auto;
+    border: 1px solid ButtonText;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  .bdf-knob:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }

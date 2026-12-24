@@ -132,3 +132,35 @@ test('eventStream binds visibilitychange and resync_required and api excludes re
   assert.match(apiSrc, /AbortController/)
   assert.match(apiSrc, /READONLY_PROJECT_POST_RE/)
 })
+
+test('i18n strips Layer type prefix in EN, sanitizes tracebacks, and localizes runtime/CSS contracts', () => {
+  const i18nSrc = readFileSync(join(frontendDir, 'src/i18n/index.tsx'), 'utf8')
+  assert.match(i18nSrc, /'Layer type Backing Vocals': 'Backing Vocals'/)
+  assert.match(i18nSrc, /Traceback \(most recent call last\)/)
+
+  const zhIndexSrc = readFileSync(join(frontendDir, 'src/i18n/zhCN/index.ts'), 'utf8')
+  assert.match(zhIndexSrc, /No ready DiffSinger ONNX voicebank is installed/)
+  assert.match(zhIndexSrc, /Unison preset references missing or deleted voice/)
+
+  const tokensCss = readFileSync(join(frontendDir, 'src/styles/tokens.css'), 'utf8')
+  assert.match(tokensCss, /--bdf-accent-strong:/)
+  assert.match(tokensCss, /--bdf-audio-accent:/)
+  assert.match(tokensCss, /--bdf-edge:/)
+  assert.match(tokensCss, /@media \(prefers-reduced-motion: reduce\)/)
+  assert.match(tokensCss, /@media \(prefers-contrast: more\)/)
+  assert.match(tokensCss, /@media \(forced-colors: active\)/)
+  assert.match(tokensCss, /:lang\(zh\)/)
+
+  const v2Css = readFileSync(join(frontendDir, 'src/styles/v2-studio.css'), 'utf8')
+  assert.match(v2Css, /\.bdf-top-toast-stack\.drawer-open/)
+  assert.match(v2Css, /\.bdf-bottom-toast-stack/)
+  assert.doesNotMatch(v2Css, /backdrop-filter:\s*blur\(16px\)/)
+  assert.match(v2Css, /\.track-list\.v2-track-rail \.tracks-scroll \{[^}]*overflow-y: auto;/)
+
+  const stylesCss = readFileSync(join(frontendDir, 'src/styles.css'), 'utf8')
+  assert.doesNotMatch(stylesCss, /#7c5cff/i)
+  assert.equal((stylesCss.match(/@media \(max-width: 1150px\)/g) || []).length, 1)
+  const primitivesCss = readFileSync(join(frontendDir, 'src/styles/primitives.css'), 'utf8')
+  assert.match(primitivesCss, /\.bdf-modal-backdrop \{[^}]*z-index: 960;/)
+  assert.match(stylesCss, /\.error-banner\.global \{[^}]*z-index: 900;/)
+})

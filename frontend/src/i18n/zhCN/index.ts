@@ -27,6 +27,17 @@ const DYNAMIC_ZH_RULES: readonly DynamicRule[] = [
   [/^vocal clip (\d+)\/(\d+): (.+)$/, (_m, i, n, msg) => `人声片段 ${i}/${n}：${translateDynamicZh(msg) ?? ZH_CN_MESSAGES[msg] ?? msg}`],
   [/^waiting for (.+) VRAM slot$/, (_m, engine) => `正在等待 ${engine} 显存槽位`],
   [/^Invalid number for (.+): "(.+)"$/, (_m, label, val) => `「${label}」的数值无效：「${val}」`],
+  [/^Render job failed:\s*(.+)$/i, (_m, msg) => `渲染任务失败：${translateDynamicZh(msg) ?? ZH_CN_MESSAGES[msg] ?? msg}`],
+  [/^save failed:\s*(.+)$/i, (_m, msg) => `保存失败：${translateDynamicZh(msg) ?? ZH_CN_MESSAGES[msg] ?? msg}`],
+  [/^No ready DiffSinger ONNX voicebank is installed.*$/i, () => '尚未安装可用的 DiffSinger ONNX 声库，请前往环境页一键安装或导入声库。'],
+  [/^Install and start local acemusic on 127\.0\.0\.1:23765[-–]23784.*$/i, () => '请在本地安装并启动 acemusic 服务（127.0.0.1:23765–23784；16 GB 显存建议使用 acemusic service start --staged）。'],
+  [/^Apache-2\.0\s*\/\s*Non-commercial demo terms$/i, () => 'Apache-2.0 协议 / 非商用演示条款'],
+  [/^.*Unison preset references missing or deleted voice ['"“]([^'"”]+)['"”]\.?$/i, (_m, name) => `齐唱预设引用了缺失或已删除的音色「${name}」。`],
+  [/^Saved local Unison preset [“"](.+)[”"]\.?$/i, (_m, name) => `已保存本地齐唱预设“${name}”。`],
+  [/^Applied local Unison preset [“"](.+)[”"]\.?$/i, (_m, name) => `已应用本地齐唱预设“${name}”。`],
+  [/^Renamed local Unison preset to [“"](.+)[”"]\.?$/i, (_m, name) => `已将本地齐唱预设重命名为“${name}”。`],
+  [/^Deleted local Unison preset [“"](.+)[”"]\.?$/i, (_m, name) => `已删除本地齐唱预设“${name}”。`],
+  [/^.*huggingface-hub.*(?:>=|<|mismatch|required).*$/i, () => 'SoulX 环境的 huggingface-hub 版本不兼容，请前往环境页更新或修复依赖。'],
 ]
 
 export function translateDynamicZh(text: string): string | null {

@@ -485,6 +485,7 @@ export default function PianoRoll(props: Props) {
   const [phonemeEditor, setPhonemeEditor] = useState<{ noteId: string; x: number; y: number; value: string; error?: string; candidates?: PronunciationCandidate[]; candidatesLoading?: boolean; candidatesError?: string } | null>(null)
   const [batchLyricEditor, setBatchLyricEditor] = useState<{ value: string; skipTenuto: boolean; fillRest: boolean } | null>(null)
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
+  const [actionsPopoverPos, setActionsPopoverPos] = useState<{ top: number; left: number } | null>(null)
   const actionsWrapRef = useRef<HTMLDivElement | null>(null)
   const pianoMenuRef = useRef<HTMLDivElement | null>(null)
   const vibratoEditorRef = useRef<HTMLDivElement | null>(null)
@@ -4800,12 +4801,32 @@ export default function PianoRoll(props: Props) {
               aria-label={t('Clip editor actions')}
               aria-expanded={actionsMenuOpen}
               title={t('Edit actions & view zoom (Copy, Paste, Quantize, Split, Merge, Zoom, Row)')}
-              onClick={() => setActionsMenuOpen(open => !open)}
+              onClick={() => {
+                setActionsMenuOpen(open => {
+                  const next = !open
+                  if (next && actionsWrapRef.current) {
+                    const rect = actionsWrapRef.current.getBoundingClientRect()
+                    const popW = 244
+                    const popH = 260
+                    const left = Math.max(8, Math.min(window.innerWidth - popW - 8, rect.right - popW))
+                    const top = rect.bottom + 6 + popH <= window.innerHeight
+                      ? rect.bottom + 6
+                      : Math.max(8, rect.top - popH - 6)
+                    setActionsPopoverPos({ top, left })
+                  }
+                  return next
+                })
+              }}
             >
               <MoreHorizontal size={13} aria-hidden="true" />
             </button>
             {actionsMenuOpen && (
-              <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
+              <div
+                className="v2-editor-actions-popover"
+                role="menu"
+                style={actionsPopoverPos ? { position: 'fixed', top: actionsPopoverPos.top, left: actionsPopoverPos.left, right: 'auto' } : undefined}
+                onClick={event => event.stopPropagation()}
+              >
                 <div className="v2-actions-grid">
                   <button className="tool" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={`${t('Copy')} — ${bindingHint('piano.copy')}`}>{t('Copy')}</button>
                   <button className="tool" onClick={() => { pasteClipboard(); setActionsMenuOpen(false) }} title={t('Paste at playhead (Ctrl+V)')}>{t('Paste')}</button>

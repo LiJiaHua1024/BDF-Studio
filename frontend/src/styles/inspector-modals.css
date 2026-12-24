@@ -159,6 +159,25 @@
   color: var(--bdf-text-primary);
 }
 
+.unison-voice-row {
+  grid-template-columns: minmax(110px, 1fr) 52px 22px 22px 22px 22px;
+}
+
+.unison-voice-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bdf-border-default);
+  border-radius: var(--bdf-radius-xs);
+  background: var(--bdf-bg-control);
+  color: var(--bdf-text-primary);
+}
+
+.unison-voice-row button:hover:not(:disabled) {
+  background: var(--bdf-bg-control-hover);
+  border-color: var(--bdf-border-strong);
+}
+
 .unison-voice-row button.icon-duplicate {
   font-size: 10.5px;
 }
@@ -266,6 +285,21 @@
   border: 1px solid var(--bdf-border-default);
   border-radius: var(--bdf-radius-sm);
   font-size: 11px;
+}
+
+.sound-prompt-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 54px;
+  padding: 6px 8px;
+}
+
+.sound-generator-panel .hint,
+.speech-generator-panel .hint,
+.sound-pool .hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--bdf-text-secondary);
 }
 
 .right-panel .batch-lyrics-input {
@@ -1630,6 +1664,7 @@
 }
 .sound-pool-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
@@ -1642,7 +1677,7 @@
   cursor: grabbing;
 }
 .sound-pool-summary {
-  flex: 1;
+  flex: 1 0 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;

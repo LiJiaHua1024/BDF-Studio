@@ -1844,7 +1844,7 @@ function RenderPanel(props: Props) {
       return
     }
     const dialog = await openDesktopFileDialog({
-      file_types: ['Audio files (*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.aiff;*.aif;*.ape)'],
+      file_types: [t('Audio files (*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.aiff;*.aif;*.ape)')],
       allow_multiple: false,
     })
     const selected = dialog?.ok && !dialog.canceled ? dialog.path : ''
@@ -2405,7 +2405,7 @@ function RenderPanel(props: Props) {
                       <button type="button" className="unison-preset-save" disabled={!presetName.trim()} onClick={() => void saveCurrentUnisonPreset()}>{t('Save preset')}</button>
                     </div>
                     {presetError && <div className="inline-error unison-preset-error" role="alert">{formatRuntimeMessage(presetError, locale)}</div>}
-                    {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
+                    {presetMessage && <div className="batch-lyric-warning unison-preset-message">{formatRuntimeMessage(presetMessage, locale)}</div>}
                     <div className="unison-preset-list">
                       {unisonPresets.map(preset => (
                         <div className="unison-preset-row" key={preset.id}>
@@ -2680,7 +2680,7 @@ function RenderPanel(props: Props) {
                   {dsRuntimeStatus && (
                     <div className="unison-hint">
                       {t('ONNX Runtime: {provider}', {
-                        provider: dsRuntimeStatus.active_provider || dsRuntimeStatus.available_providers?.[0] || 'CPUExecutionProvider',
+                        provider: t(dsRuntimeStatus.active_provider || dsRuntimeStatus.available_providers?.[0] || 'CPUExecutionProvider'),
                       })}
                       {dsRuntimeStatus.gpu_accelerated ? ` (${t('GPU Accelerated')})` : ` (${t('CPU Fallback Ready')})`}
                     </div>
@@ -2902,7 +2902,7 @@ function RenderPanel(props: Props) {
                     <button type="button" className="unison-preset-save" disabled={!presetName.trim() || !props.track.instrument_unison_enabled} onClick={() => void saveCurrentInstrumentUnisonPreset()}>{t('Save preset')}</button>
                   </div>
                   {presetError && <div className="inline-error unison-preset-error" role="alert">{formatRuntimeMessage(presetError, locale)}</div>}
-                  {presetMessage && <div className="batch-lyric-warning unison-preset-message">{presetMessage}</div>}
+                  {presetMessage && <div className="batch-lyric-warning unison-preset-message">{formatRuntimeMessage(presetMessage, locale)}</div>}
                   <div className="unison-preset-list">
                     {instrumentUnisonPresets.map(preset => (
                       <div className="unison-preset-row" key={preset.id}>
@@ -2937,7 +2937,7 @@ function RenderPanel(props: Props) {
         <div className="panel-title">{t('Lyric correction')}</div>
         {props.track?.type === 'vocal' && sortedNotes.length ? (
           <>
-            <div className="lyric-summary">{locale === 'zh-CN' ? <>共 <strong>{sortedNotes.length}</strong> 个音符 · 缺少 <strong>{missingLyrics}</strong> 个歌词</> : <><strong>{sortedNotes.length}</strong> notes · <strong>{missingLyrics}</strong> missing lyrics</>}</div>
+            <div className="lyric-summary">{t('{notes} notes · {missing} missing lyrics', { notes: sortedNotes.length, missing: missingLyrics })}</div>
             <textarea
               className="batch-lyrics-input"
               rows={2}
@@ -2983,7 +2983,7 @@ function RenderPanel(props: Props) {
           {lyricsNotice && <div className="batch-lyric-warning clip-lyrics-notice">{lyricsNotice}</div>}
           {transcribedClips.map(clip => (
             <div className="clip-lyrics-card" key={clip.id}>
-              <div className="lyric-summary">{locale === 'zh-CN' ? <><strong>{clip.transcribed_lyrics!.length}</strong> 个可编辑歌词词条 · {clip.label || t('audio clip')}</> : <><strong>{clip.transcribed_lyrics!.length}</strong> editable lyric words · {clip.label || 'audio clip'}</>}</div>
+              <div className="lyric-summary">{t('{count} editable lyric words · {label}', { count: clip.transcribed_lyrics!.length, label: clip.label || t('audio clip') })}</div>
               <button className="wide-action secondary corrected-vocal-midi" disabled={busy === 'corrected-vocal-midi'} title={t('Convert the visible clip segment to editable vocal notes using these corrected words and timings instead of running a second ASR guess')} onClick={() => void convertCorrectedClipToMidi(clip.id)}>{busy === 'corrected-vocal-midi' ? t('Converting…') : t('Use corrected words → Vocal MIDI')}</button>
               <div className="clip-lyrics-list">
                 {clip.transcribed_lyrics!.map((word, index) => (

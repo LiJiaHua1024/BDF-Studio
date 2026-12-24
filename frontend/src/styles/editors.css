@@ -636,8 +636,8 @@
 
 .pronunciation-candidate:hover,
 .pronunciation-candidate.active {
-  border-color: var(--bdf-accent-strong, #7c5cff);
-  background: color-mix(in srgb, var(--bdf-accent-strong, #7c5cff) 24%, var(--bdf-bg-control));
+  border-color: var(--bdf-accent-strong);
+  background: color-mix(in srgb, var(--bdf-accent-strong) 24%, var(--bdf-bg-control));
 }
 
 .pronunciation-candidate .pronunciation-label {
