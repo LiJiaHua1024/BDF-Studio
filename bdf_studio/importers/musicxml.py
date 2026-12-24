@@ -366,12 +366,17 @@ def _monophonic_vocal_notes(events: list[_RawMusicNote]) -> list[Note]:
         if note.start_ticks < latest_end:
             overlapped_ids.add(note.id)
         latest_end = max(latest_end, note.start_ticks + note.duration_ticks)
-    for index in range(len(notes) - 2, -1, -1):
-        note = notes[index]
-        following = notes[index + 1]
-        if note.start_ticks + note.duration_ticks > following.start_ticks:
-            note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
-    notes = [note for note in notes if note.duration_ticks > 0]
+    trimmed_notes: list[Note] = []
+    for index, note in enumerate(notes):
+        if index + 1 < len(notes):
+            following = notes[index + 1]
+            if note.start_ticks + note.duration_ticks > following.start_ticks:
+                trimmed = following.start_ticks - note.start_ticks
+                if trimmed <= 0:
+                    continue
+                note.duration_ticks = trimmed
+        trimmed_notes.append(note)
+    notes = trimmed_notes
     has_sung_antecedent = False
     for note in notes:
         if note.id in overlapped_ids and has_sung_antecedent:

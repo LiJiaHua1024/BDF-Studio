@@ -2438,7 +2438,7 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
         if kind == "audio":
             source = validate_readable_file(payload.path, PROJECT_AUDIO_IMPORT_SUFFIXES, label="audio import")
             loaded = project_from_audio(source, source.stem)
-        elif kind in {"bdfproj", "bdf_json"} or (kind in {"", "auto"} and lower_path.endswith((".bdfproj", ".bdf.json"))):
+        elif kind in {"bdfproj", "bdf_json"} or (kind in {"", "auto", "project"} and lower_path.endswith((".bdfproj", ".bdf.json"))):
             source = validate_readable_file(payload.path, {".bdfproj", ".json"}, label="BDF Studio project import")
             loaded = Project.load(source)
             if store.path_for(loaded.id).exists():
@@ -3391,7 +3391,6 @@ def update_project_organization(project_id: str, request: ProjectOrganizationReq
     if request.folders is not None:
         metadata["folders"] = normalize_project_folders(request.folders)
     project.metadata = metadata
-    project.touch()
     project.save(store.path_for(project.id))
     publish_project(project)
     return project.model_dump(mode="json")

@@ -240,12 +240,17 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                 if note.start_ticks < latest_end:
                     overlapped_ids.add(note.id)
                 latest_end = max(latest_end, note.start_ticks + note.duration_ticks)
-            for index in range(len(ordered_notes) - 2, -1, -1):
-                note = ordered_notes[index]
-                following = ordered_notes[index + 1]
-                if note.start_ticks + note.duration_ticks > following.start_ticks:
-                    note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
-            ordered_notes = [note for note in ordered_notes if note.duration_ticks > 0]
+            trimmed_notes: list[Note] = []
+            for index, note in enumerate(ordered_notes):
+                if index + 1 < len(ordered_notes):
+                    following = ordered_notes[index + 1]
+                    if note.start_ticks + note.duration_ticks > following.start_ticks:
+                        trimmed = following.start_ticks - note.start_ticks
+                        if trimmed <= 0:
+                            continue
+                        note.duration_ticks = trimmed
+                trimmed_notes.append(note)
+            ordered_notes = trimmed_notes
             has_sung_antecedent = False
             for note in ordered_notes:
                 if note.id in overlapped_ids and has_sung_antecedent:

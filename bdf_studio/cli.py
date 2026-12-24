@@ -687,7 +687,6 @@ def cmd_organize_project(args) -> None:
     if args.folders is not None:
         metadata["folders"] = normalize_project_folders(args.folders.split(","))
     project.metadata = metadata
-    project.touch()
     project.save(store.path_for(project.id))
     notify_web(project)
     emit(project.model_dump(mode="json"))

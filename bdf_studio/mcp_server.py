@@ -799,7 +799,6 @@ def organize_project(project_id: str, pinned: bool | None = None, tags: list[str
         if folders is not None:
             metadata["folders"] = normalize_project_folders(folders)
         project.metadata = metadata
-        project.touch()
         project.save(store_obj.path_for(project.id))
         notify_web(project)
     return dumps(project.model_dump(mode="json"))

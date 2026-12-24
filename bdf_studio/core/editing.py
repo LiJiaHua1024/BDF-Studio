@@ -1526,7 +1526,7 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: list
         for clip in track.vocal_clips or []:
             setattr(clip.automation, lane, [])
         for point in parsed:
-            containing = [clip for clip in track.vocal_clips or [] if int(clip.start_ticks) <= int(point.ticks) <= int(clip.start_ticks) + int(clip.duration_ticks)]
+            containing = [clip for clip in track.vocal_clips or [] if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)]
             target = containing[-1].automation if containing else track.automation
             getattr(target, lane).append(point.model_copy(deep=True))
         for owner in [track.automation, *[clip.automation for clip in track.vocal_clips or []]]:

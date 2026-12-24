@@ -40,12 +40,16 @@ def _monophonic_notes(notes: list[Note]) -> list[Note]:
             overlapped.add(note.id)
         else:
             latest_end = max(latest_end, note.end_ticks)
-    for index in range(len(notes) - 2, -1, -1):
-        following = notes[index + 1]
-        note = notes[index]
-        if note.end_ticks > following.start_ticks:
-            note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
-    result = [note for note in notes if note.duration_ticks > 0]
+    result: list[Note] = []
+    for index, note in enumerate(notes):
+        if index + 1 < len(notes):
+            following = notes[index + 1]
+            if note.end_ticks > following.start_ticks:
+                trimmed = following.start_ticks - note.start_ticks
+                if trimmed <= 0:
+                    continue
+                note.duration_ticks = trimmed
+        result.append(note)
     has_sung_antecedent = False
     for note in result:
         if note.id in overlapped and has_sung_antecedent:

@@ -11,9 +11,14 @@ if TYPE_CHECKING:
 def trim_overlapping_monophonic_notes(notes: Iterable[Note]) -> list[Note]:
     """Sort vocal notes chronologically and trim overlaps to satisfy monophonic track rules."""
     ordered = sorted(notes, key=lambda note: (note.start_ticks, note.pitch, note.id))
-    for index in range(len(ordered) - 2, -1, -1):
-        note = ordered[index]
-        following = ordered[index + 1]
-        if note.start_ticks + note.duration_ticks > following.start_ticks:
-            note.duration_ticks = max(0, following.start_ticks - note.start_ticks)
-    return [note for note in ordered if note.duration_ticks > 0]
+    kept: list[Note] = []
+    for index, note in enumerate(ordered):
+        if index + 1 < len(ordered):
+            following = ordered[index + 1]
+            if note.start_ticks + note.duration_ticks > following.start_ticks:
+                trimmed = following.start_ticks - note.start_ticks
+                if trimmed <= 0:
+                    continue
+                note.duration_ticks = trimmed
+        kept.append(note)
+    return kept

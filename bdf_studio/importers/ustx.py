@@ -155,9 +155,7 @@ def _import_note(
     snap_first = _boolean(raw_pitch.get("snap_first", True), "pitch snap_first", default=True)
     points = _pitch_curve(raw_pitch.get("data"))
     raw_position = _integer(raw.get("position", 0), "note position")
-    if raw_position < 0 or part_position + raw_position < 0:
-        raise _ustx_error("note position cannot be negative")
-    start_ticks = part_position + raw_position
+    start_ticks = max(0, part_position + raw_position)
     pitch = max(0, min(127, _integer(raw.get("tone", 60), "note tone")))
     if snap_first and points:
         # Only drop the first point when it matches OpenUtau's generated
@@ -263,10 +261,7 @@ def _import_curves(raw_curves, part_position: int) -> dict[str, list[EnvelopePoi
         if len(xs) != len(ys):
             raise _ustx_error("curve xs and ys length mismatch")
         for x, y in zip(xs, ys, strict=True):
-            raw_x = _integer(x, "curve x")
-            if raw_x < 0 or part_position + raw_x < 0:
-                raise _ustx_error("curve x cannot be negative")
-            ticks = part_position + raw_x
+            ticks = max(0, part_position + _integer(x, "curve x"))
             val_y = _floating(y, "curve y")
             if abbr == "dyn":
                 dynamic.append(EnvelopePoint(ticks=ticks, value=_clamp(0.5 + val_y / 120.0, 0.0, 1.0)))
@@ -357,16 +352,17 @@ def import_ustx(
             item = _mapping(item, "tempo")
             ticks = _integer(item.get("position", 0), "tempo position")
             bpm = _floating(item.get("bpm", 120.0), "tempo bpm")
-            if ticks < 0 or not 1.0 <= bpm <= 360.0:
+            if ticks < 0 or bpm <= 0.0:
                 raise _ustx_error("tempo position or BPM out of supported range")
-            tempos_by_tick[ticks] = bpm
+            tempos_by_tick[ticks] = _clamp(bpm, 1.0, 360.0)
         if tempos_by_tick:
             ordered_tempos = sorted(tempos_by_tick.items())
             if ordered_tempos[0][0] != 0:
                 if raw.get("bpm") is not None:
                     fallback_bpm = _floating(raw.get("bpm"), "bpm")
-                    if not 1.0 <= fallback_bpm <= 360.0:
+                    if fallback_bpm <= 0.0:
                         raise _ustx_error("bpm out of supported range")
+                    fallback_bpm = _clamp(fallback_bpm, 1.0, 360.0)
                 else:
                     fallback_bpm = 120.0
                 ordered_tempos.insert(0, (0, fallback_bpm))
@@ -374,8 +370,9 @@ def import_ustx(
             project.bpm = project.tempo_map[0].bpm
     elif raw.get("bpm") is not None:
         legacy_bpm = _floating(raw.get("bpm"), "bpm")
-        if not 1.0 <= legacy_bpm <= 360.0:
+        if legacy_bpm <= 0.0:
             raise _ustx_error("bpm out of supported range")
+        legacy_bpm = _clamp(legacy_bpm, 1.0, 360.0)
         project.bpm = legacy_bpm
         project.tempo_map = [TempoPoint(ticks=0, bpm=legacy_bpm, curve="step")]
     signatures = _array(raw.get("time_signatures"), "time signatures")
