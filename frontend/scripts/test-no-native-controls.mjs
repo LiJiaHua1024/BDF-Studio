@@ -8,16 +8,32 @@ const FRONTEND_DIR = path.resolve(__dirname, '..')
 const SRC_DIR = path.join(FRONTEND_DIR, 'src')
 const DAW_PRIMITIVES_DIR = path.join(SRC_DIR, 'components', 'daw')
 const SPLASH_HTML = path.resolve(FRONTEND_DIR, '..', 'src-tauri', 'splash', 'index.html')
+const INDEX_HTML = path.join(FRONTEND_DIR, 'index.html')
 
 const BANNED_JSX_TAGS = new Set([
   'audio',
   'select',
+  'option',
+  'optgroup',
+  'datalist',
+  'iframe',
   'progress',
   'meter',
   'dialog',
   'details',
   'summary',
 ])
+
+const DAW_BRIDGE_TAGS = {
+  'DawAudioPlayer.tsx': { tag: 'audio', requiredClass: 'bdf-audio-hidden' },
+  'DawSelect.tsx': { tag: 'select', requiredClass: 'bdf-select-native', childTags: new Set(['option', 'optgroup']) },
+}
+
+const DAW_BRIDGE_INPUTS = {
+  'DawCheckbox.tsx': { type: 'checkbox', requiredClass: 'bdf-checkbox-native' },
+  'DawColorSwatch.tsx': { type: 'color', requiredClass: 'bdf-color-native' },
+  'DawSlider.tsx': { type: 'range', requiredClass: 'bdf-slider-native' },
+}
 
 const ALLOWED_INPUT_TYPES = new Set(['', 'text', 'password', 'email'])
 
@@ -126,7 +142,8 @@ function report(filePath, text, offset, rule, detail) {
 const scannedFiles = walk(SRC_DIR, ['.ts', '.tsx'])
 
 for (const filePath of scannedFiles) {
-  if (isInsideDawPrimitives(filePath)) continue
+  const insideDaw = isInsideDawPrimitives(filePath)
+  const dawBase = insideDaw ? path.basename(filePath) : ''
   const text = fs.readFileSync(filePath, 'utf8')
   const parsed = parseSync(filePath, text)
   if (parsed.errors && parsed.errors.length > 0) {
@@ -138,13 +155,23 @@ for (const filePath of scannedFiles) {
     if (node.type === 'JSXOpeningElement' && node.name?.type === 'JSXIdentifier') {
       const tag = node.name.name
       if (BANNED_JSX_TAGS.has(tag)) {
-        report(
-          filePath,
-          text,
-          node.start,
-          'no-native-tag',
-          `Native <${tag}> is forbidden outside components/daw/; use the matching DAW primitive.`,
+        const bridge = insideDaw ? DAW_BRIDGE_TAGS[dawBase] : null
+        const classes = getStaticClasses(node)
+        const allowedBridge = Boolean(
+          bridge && (
+            (bridge.tag === tag && classes.includes(bridge.requiredClass)) ||
+            (bridge.childTags && bridge.childTags.has(tag))
+          ),
         )
+        if (!allowedBridge) {
+          report(
+            filePath,
+            text,
+            node.start,
+            'no-native-tag',
+            `Native <${tag}> is forbidden outside documented hidden DAW bridge primitives; use the matching DAW primitive.`,
+          )
+        }
       } else if (tag === 'video') {
         const controlsAttr = getJsxAttr(node, 'controls')
         if (!controlsAttr || !isStaticFalse(controlsAttr)) {
@@ -153,7 +180,7 @@ for (const filePath of scannedFiles) {
             text,
             node.start,
             'video-hardening',
-            '<video> must explicitly specify controls={false} outside components/daw/.',
+            '<video> must explicitly specify controls={false}.',
           )
         }
         if (!getJsxAttr(node, 'disablePictureInPicture')) {
@@ -166,25 +193,42 @@ for (const filePath of scannedFiles) {
           )
         }
       } else if (tag === 'input') {
-        const typeVal = (getStaticString(getJsxAttr(node, 'type')) || '').toLowerCase()
-        if (typeVal === 'file') {
-          if (!isHiddenFileInput(node, text)) {
-            report(
-              filePath,
-              text,
-              node.start,
-              'no-visible-file-input',
-              'Visible <input type="file"> is forbidden; use <DawFileTrigger> or mark it hidden.',
-            )
-          }
-        } else if (!ALLOWED_INPUT_TYPES.has(typeVal)) {
+        const typeAttr = getJsxAttr(node, 'type')
+        const staticType = getStaticString(typeAttr)
+        if (typeAttr && staticType === null) {
           report(
             filePath,
             text,
             node.start,
-            'no-native-input',
-            `Native <input type="${typeVal}"> is forbidden outside components/daw/; use DAW primitives or text+inputMode.`,
+            'no-dynamic-input-type',
+            'Dynamic <input type={...}> is forbidden; specify a static text/password/email/hidden-file type or use a DAW primitive.',
           )
+        } else {
+          const typeVal = (staticType || '').toLowerCase()
+          if (typeVal === 'file') {
+            if (!isHiddenFileInput(node, text)) {
+              report(
+                filePath,
+                text,
+                node.start,
+                'no-visible-file-input',
+                'Visible <input type="file"> is forbidden; use <DawFileTrigger> or mark it hidden.',
+              )
+            }
+          } else if (!ALLOWED_INPUT_TYPES.has(typeVal)) {
+            const bridge = insideDaw ? DAW_BRIDGE_INPUTS[dawBase] : null
+            const classes = getStaticClasses(node)
+            const allowedBridge = Boolean(bridge && bridge.type === typeVal && classes.includes(bridge.requiredClass))
+            if (!allowedBridge) {
+              report(
+                filePath,
+                text,
+                node.start,
+                'no-native-input',
+                `Native <input type="${typeVal}"> is forbidden outside documented hidden DAW bridge primitives; use DAW primitives or text+inputMode.`,
+              )
+            }
+          }
         }
       }
     }
@@ -219,12 +263,17 @@ for (const filePath of scannedFiles) {
   })
 }
 
-if (fs.existsSync(SPLASH_HTML)) {
-  const splash = fs.readFileSync(SPLASH_HTML, 'utf8')
-  const forbiddenSplashTags = ['<details', '<summary', '<select', '<audio', '<progress']
-  for (const tag of forbiddenSplashTags) {
-    if (splash.toLowerCase().includes(tag)) {
-      violations.push(`../src-tauri/splash/index.html [splash-native-tag] Found forbidden ${tag}> in splash screen.`)
+const forbiddenHtmlTags = ['<details', '<summary', '<select', '<option', '<optgroup', '<datalist', '<iframe', '<audio', '<progress']
+for (const [htmlPath, label, rule] of [
+  [SPLASH_HTML, '../src-tauri/splash/index.html', 'splash-native-tag'],
+  [INDEX_HTML, 'index.html', 'index-native-tag'],
+]) {
+  if (fs.existsSync(htmlPath)) {
+    const html = fs.readFileSync(htmlPath, 'utf8').replace(/<!--[\s\S]*?-->/g, '').toLowerCase()
+    for (const tag of forbiddenHtmlTags) {
+      if (html.includes(tag)) {
+        violations.push(`${label} [${rule}] Found forbidden ${tag}> in HTML entry.`)
+      }
     }
   }
 }
@@ -247,7 +296,7 @@ for (const bridgeClass of ['.bdf-select-native', '.bdf-checkbox-native', '.bdf-s
 }
 
 const cssFiles = walk(SRC_DIR, ['.css'])
-const allCss = cssFiles.map(f => fs.readFileSync(f, 'utf8')).join('\n')
+const allCss = cssFiles.map(f => fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')).join('\n')
 const cssClassSet = new Set()
 const buttonParentClassSet = new Set()
 for (const m of allCss.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
