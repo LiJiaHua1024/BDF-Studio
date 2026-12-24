@@ -378,9 +378,11 @@ class VoiceLibrary:
                 return []
             try:
                 payload = json.loads(read_text_shared(self.metadata_path, encoding="utf-8"))
+                if not isinstance(payload, list):
+                    raise ValueError("voice library metadata must be a JSON list")
                 return [VoiceProfile.model_validate(item) for item in payload]
-            except Exception:
-                return []
+            except Exception as exc:
+                raise ValueError("voice library metadata voices.json is corrupt or unreadable") from exc
 
     def _save(self, voices: builtins.list[VoiceProfile]) -> None:
         with _lock_for_root(self._lock_root):
@@ -676,9 +678,11 @@ class VoiceLibrary:
                 return []
             try:
                 payload = json.loads(read_text_shared(self.unison_presets_path, encoding="utf-8"))
+                if not isinstance(payload, list):
+                    raise ValueError("unison preset metadata must be a JSON list")
                 return [UnisonPreset.model_validate(item) for item in payload]
-            except Exception:
-                return []
+            except Exception as exc:
+                raise ValueError("unison preset metadata unison_presets.json is corrupt or unreadable") from exc
 
     def _save_unison_presets(self, presets: builtins.list[UnisonPreset]) -> None:
         with _lock_for_root(self._lock_root):

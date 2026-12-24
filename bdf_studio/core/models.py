@@ -77,12 +77,21 @@ class PitchPoint(BaseModel):
     offset_ms: float
     cents: float
 
+    @field_validator("offset_ms", "cents", mode="before")
+    @classmethod
+    def pitch_point_not_bool(cls, value: Any, info) -> Any:
+        if isinstance(value, bool):
+            raise ValueError(f"pitch point {info.field_name} must be numeric, not bool")
+        return value
+
     @field_validator("offset_ms", "cents")
     @classmethod
-    def pitch_point_fields_finite(cls, value: float) -> float:
+    def pitch_point_fields_finite(cls, value: float, info) -> float:
         out = float(value)
         if not math.isfinite(out):
             raise ValueError("pitch point values must be finite")
+        if info.field_name == "cents" and not -600.0 <= out <= 600.0:
+            raise ValueError("pitch point cents must be within ±600 cents")
         return out
 
 
@@ -106,6 +115,8 @@ class Vibrato(BaseModel):
 
 
 class Note(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("note"))
     start_ticks: int
     duration_ticks: int
@@ -125,6 +136,20 @@ class Note(BaseModel):
     # Durable vocal-clip membership. Null exists only for legacy/in-flight projects;
     # save/load integrity migration assigns a real clip deterministically.
     clip_id: str | None = None
+
+    @field_validator("start_ticks", "duration_ticks", "pitch", "velocity", mode="before")
+    @classmethod
+    def note_ints_not_bool(cls, value: Any, info) -> Any:
+        if isinstance(value, bool):
+            raise ValueError(f"note {info.field_name} must be an integer, not bool")
+        return value
+
+    @field_validator("start_ticks")
+    @classmethod
+    def nonnegative_start_ticks(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("note start_ticks must be nonnegative")
+        return value
 
     @field_validator("pitch_modulation")
     @classmethod
@@ -205,6 +230,14 @@ class VocalAutomation(BaseModel):
     gender: list[EnvelopePoint] = Field(default_factory=list)
     volume: list[EnvelopePoint] = Field(default_factory=list)
     pan: list[EnvelopePoint] = Field(default_factory=list)
+
+    @field_validator("dynamic", "air", "falsetto", "tension", "energy", "gender")
+    @classmethod
+    def expression_points_are_unit_normalized(cls, points: list[EnvelopePoint], info) -> list[EnvelopePoint]:
+        for point in points:
+            if not math.isfinite(float(point.value)) or not 0.0 <= float(point.value) <= 1.0:
+                raise ValueError(f"{info.field_name} automation values must be finite and normalized in [0, 1]")
+        return points
 
     @field_validator("volume")
     @classmethod
@@ -628,11 +661,34 @@ class EffectInstance(BaseModel):
 
 
 class Breath(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("br"))
     start_ticks: int
     duration_ticks: int = 120
     intensity: float = Field(default=1.0, ge=0.0, le=2.0)
     timbre: Literal["soft", "natural", "strong"] = "natural"
+
+    @field_validator("start_ticks", "duration_ticks", mode="before")
+    @classmethod
+    def breath_ints_not_bool(cls, value: Any, info) -> Any:
+        if isinstance(value, bool):
+            raise ValueError(f"breath {info.field_name} must be an integer, not bool")
+        return value
+
+    @field_validator("start_ticks")
+    @classmethod
+    def breath_start_nonnegative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("breath start_ticks must be nonnegative")
+        return value
+
+    @field_validator("duration_ticks")
+    @classmethod
+    def breath_duration_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("breath duration_ticks must be positive")
+        return value
 
 
 class TimedLyric(BaseModel):
@@ -647,6 +703,12 @@ class TimedLyric(BaseModel):
         if not math.isfinite(out):
             raise ValueError(f"timed lyric {info.field_name} must be finite")
         return out
+
+    @model_validator(mode="after")
+    def timed_lyric_ordered(self) -> TimedLyric:
+        if self.end < self.start:
+            raise ValueError("timed lyric end must be greater than or equal to start")
+        return self
 
 
 class WarpMarker(BaseModel):
@@ -680,6 +742,8 @@ class WarpMarker(BaseModel):
 
 
 class AudioClip(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     id: str = Field(default_factory=lambda: new_id("clip"))
     path: str
     start_ticks: int = 0
@@ -709,6 +773,27 @@ class AudioClip(BaseModel):
     warp_source: dict | None = None
     created_by_job_id: str | None = None
     updated_by_job_id: str | None = None
+
+    @field_validator("start_ticks", "duration_ticks", "offset_ticks", "fade_in_ticks", "fade_out_ticks", mode="before")
+    @classmethod
+    def audio_clip_ints_not_bool(cls, value: Any, info) -> Any:
+        if isinstance(value, bool):
+            raise ValueError(f"audio clip {info.field_name} must be an integer, not bool")
+        return value
+
+    @field_validator("start_ticks")
+    @classmethod
+    def audio_clip_start_nonnegative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("audio clip start_ticks must be nonnegative")
+        return value
+
+    @field_validator("duration_ticks")
+    @classmethod
+    def audio_clip_duration_positive(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("audio clip duration_ticks must be positive")
+        return value
 
     @field_validator("gain_db", "warp_slide_seconds")
     @classmethod
@@ -1496,6 +1581,18 @@ class Project(BaseModel):
                     ends.append(clip.start_ticks + clip.duration_ticks)
             for clip in track.midi_clips:
                 ends.append(clip.end_ticks)
+            for vclip in track.vocal_clips or []:
+                ends.append(vclip.end_ticks)
+                for lane_name in CLIP_VOCAL_CONTROL_LANES:
+                    for point in getattr(vclip.automation, lane_name):
+                        if int(point.ticks) > 0:
+                            ends.append(int(point.ticks))
+            for breath in track.breaths:
+                ends.append(breath.start_ticks + breath.duration_ticks)
+            for lane_name in VocalAutomation.model_fields:
+                for point in getattr(track.automation, lane_name):
+                    if int(point.ticks) > 0:
+                        ends.append(int(point.ticks))
         return max(ends, default=self.ppq * 16)
 
     def beats_to_ticks(self, beats: float) -> int:
@@ -1768,8 +1865,11 @@ class Project(BaseModel):
 
     @classmethod
     def load_json(cls, text: str) -> Project:
+        from bdf_studio.core.routing import validate_project_routing
+
         project = cls.model_validate_json(text)
         ensure_vocal_clip_integrity(project)
+        validate_project_routing(project)
         return project
 
     def save(self, path: Path) -> None:

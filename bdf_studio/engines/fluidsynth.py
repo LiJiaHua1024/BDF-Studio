@@ -234,8 +234,12 @@ class _Synth:
             self.lib.delete_fluid_settings(self.settings)
             self.settings = None
 
-    def render(self, events: list[tuple[int, int, tuple[int, ...]]], total_samples: int) -> np.ndarray:
+    def render(self, events: list[tuple[int, int, tuple[int, ...]]], total_samples: int, *, cancellation: Any = None) -> np.ndarray:
         """Render sample-scheduled events into a stereo float32 buffer."""
+        if cancellation is not None and getattr(cancellation, "cancelled", False):
+            from bdf_studio.engines.processes import JobCancelled
+
+            raise JobCancelled("cancelled before FluidSynth render")
         if total_samples <= 0:
             return np.zeros((0, 2), dtype=np.float32)
         output = np.zeros((int(total_samples), 2), dtype=np.float32)
@@ -247,6 +251,10 @@ class _Synth:
         def render_until(cursor: int, end: int) -> None:
             if end <= cursor:
                 return
+            if cancellation is not None and getattr(cancellation, "cancelled", False):
+                from bdf_studio.engines.processes import JobCancelled
+
+                raise JobCancelled("cancelled during FluidSynth render")
             count = end - cursor
             left = (ctypes.c_float * count)()
             right = (ctypes.c_float * count)()
@@ -256,6 +264,10 @@ class _Synth:
 
         cursor = 0
         for sample in sorted(grouped):
+            if cancellation is not None and getattr(cancellation, "cancelled", False):
+                from bdf_studio.engines.processes import JobCancelled
+
+                raise JobCancelled("cancelled during FluidSynth render")
             render_until(cursor, sample)
             for kind, args in sorted(grouped[sample], key=lambda item: item[0]):
                 if kind == 0:
@@ -278,12 +290,16 @@ def _controller_keys(curves: dict[str, Any]) -> Iterable[str]:
 
 
 
-def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float = _DEFAULT_TAIL_SECONDS) -> np.ndarray:
+def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float = _DEFAULT_TAIL_SECONDS, *, cancellation: Any = None) -> np.ndarray:
     """Render one MIDI clip through FluidSynth at exact project tempo-map times.
 
     Controller anchors are sampled at 10 ms plus exact anchor times, preserving the
     editor's linear automation semantics rather than reducing them to sparse jumps.
     """
+    if cancellation is not None and getattr(cancellation, "cancelled", False):
+        from bdf_studio.engines.processes import JobCancelled
+
+        raise JobCancelled("cancelled before MIDI clip render")
     status = fluidsynth_status()
     if not status["available"]:
         raise FluidSynthUnavailable(str(status["detail"]))
@@ -374,7 +390,7 @@ def render_midi_clip(project, track, clip, sample_rate: int, tail_seconds: float
     total_samples = max(1, int(math.ceil(total_seconds * sample_rate)) + 1)
     synth = _Synth(str(status["soundfont_path"]), sample_rate)
     try:
-        rendered = synth.render(sorted(events, key=lambda item: (item[0], item[1])), total_samples)
+        rendered = synth.render(sorted(events, key=lambda item: (item[0], item[1])), total_samples, cancellation=cancellation)
     finally:
         synth.close()
     fade_samples = min(len(rendered), max(1, int(round(sample_rate * 0.01))))

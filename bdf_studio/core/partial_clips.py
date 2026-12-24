@@ -132,7 +132,7 @@ def midi_clip_piece(source: MidiClip, start_ticks: int, end_ticks: int, *, fresh
     piece.id = new_id("midiclip") if fresh else source.id
     piece.start_ticks = overlap_start
     piece.duration_ticks = overlap_end - overlap_start
-    piece.notes = _midi_notes_in_range(source.notes, local_start, local_end, fresh_ids=True)
+    piece.notes = _midi_notes_in_range(source.notes, local_start, local_end, fresh_ids=fresh)
     if local_start > 0:
         piece.fade_in_ticks = 0
     if overlap_end < clip_end:
@@ -2008,19 +2008,21 @@ def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str
 def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: int, disabled: bool = True) -> dict[str, int]:
     """Split out intersecting clip portions and activate/deactivate only those pieces."""
     start, end = _validate_range(start_ticks, end_ticks)
+    working = project.model_copy(deep=True)
     audio_changed = 0
     midi_changed = 0
+    vocal_changed = 0
     target_disabled = bool(disabled)
-    for track in project.tracks:
+    for track in working.tracks:
         if track.frozen is not None:
             continue
         next_audio = []
         for clip in track.clips:
-            pieces = split_audio_clip_range(project, clip, start, end)
+            pieces = split_audio_clip_range(working, clip, start, end)
             overlap_start = max(int(clip.start_ticks), start)
-            overlap_end = min(int(clip.start_ticks) + audio_clip_duration(project, clip), end)
+            overlap_end = min(int(clip.start_ticks) + audio_clip_duration(working, clip), end)
             if overlap_end > overlap_start:
-                selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and audio_clip_duration(project, piece) == overlap_end - overlap_start), None)
+                selected = next((piece for piece in pieces if int(piece.start_ticks) == overlap_start and audio_clip_duration(working, piece) == overlap_end - overlap_start), None)
                 if selected is not None:
                     selected.disabled = target_disabled
                     audio_changed += 1
@@ -2039,5 +2041,38 @@ def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: 
                     midi_changed += 1
             next_midi.extend(pieces)
         track.midi_clips = sorted(next_midi, key=lambda item: (item.start_ticks, item.id))
-    project.touch()
-    return {"audio_clips_changed": audio_changed, "midi_clips_changed": midi_changed, "disabled": target_disabled}
+
+        if track.type == TrackType.VOCAL and track.vocal_clips:
+            intersects_vocal = any(
+                int(vclip.start_ticks) < end and int(vclip.start_ticks) + int(vclip.duration_ticks) > start
+                for vclip in track.vocal_clips
+            )
+            if intersects_vocal:
+                track.notes = _split_vocal_notes_at_range(working, track, start, end)
+                pieces = _split_vocal_clip_objects_at_range(track, start, end)
+                _assign_vocal_clip_membership(track.notes, pieces)
+                for piece in pieces:
+                    p_start = int(piece.start_ticks)
+                    p_end = p_start + int(piece.duration_ticks)
+                    if p_start >= start and p_end <= end:
+                        piece.disabled = target_disabled
+                        vocal_changed += 1
+                track.vocal_clips = pieces
+    validate_project(working)
+    working.touch()
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks.get(track.id)
+        if incoming is None:
+            continue
+        track.clips = incoming.clips
+        track.midi_clips = incoming.midi_clips
+        track.notes = incoming.notes
+        track.vocal_clips = incoming.vocal_clips
+    project.updated_at = working.updated_at
+    return {
+        "audio_clips_changed": audio_changed,
+        "midi_clips_changed": midi_changed,
+        "vocal_clips_changed": vocal_changed,
+        "disabled": target_disabled,
+    }

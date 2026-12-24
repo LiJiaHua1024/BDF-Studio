@@ -104,6 +104,7 @@ from bdf_studio.core.project_locks import (
 )
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.render_fingerprint import instrument_render_input_hash, vocal_render_input_hash
+from bdf_studio.core.runtime_diagnostics import _redact_string_paths
 from bdf_studio.core.score_range import slice_project_score_range
 from bdf_studio.core.sound_pool import (
     delete_pool_entry,
@@ -269,7 +270,7 @@ def postprocess_generated_sound(path: Path, pitch_semitones: float, loudness: fl
         filters.insert(0, f"apad=pad_len={max(1, info.samplerate // 2)}")
     if abs(pitch) > 1e-9 or duration_fit_needed:
         filters.append(f"atrim=end_sample={int(target_frames)}")
-    temporary = path.with_name(f"{path.stem}.postprocess.wav")
+    temporary = path.with_name(f".{path.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.postprocess.wav")
     temporary.unlink(missing_ok=True)
     input_args = ["-stream_loop", "-1"] if int(info.frames) < target_frames else []
     try:
@@ -304,7 +305,7 @@ def _fold_loop_ready_crossfade(path: Path, loop_seconds: float, crossfade_ms: fl
     audio, sample_rate = read_audio(path)
     loop_frames = int(round(float(loop_seconds) * int(sample_rate)))
     folded = apply_loop_ready_crossfade(audio, sample_rate, loop_frames, float(crossfade_ms))
-    temporary = path.with_name(f"{path.stem}.loopfold.wav")
+    temporary = path.with_name(f".{path.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.loopfold.wav")
     temporary.unlink(missing_ok=True)
     try:
         sf.write(str(temporary), folded, sample_rate, subtype="PCM_24")
@@ -709,6 +710,7 @@ class RenderService:
         self._job_queue_loop: asyncio.AbstractEventLoop | None = None
         self._queue_worker: asyncio.Task | None = None
         self._queue_shutdown_sent = False
+        self._shutdown_loop: asyncio.AbstractEventLoop | None = None
         self._enqueued_jobs: set[str] = set()
         self._diag_tasks: set[asyncio.Task] = set()
         self._cancel_tokens: dict[str, CancellationToken] = {}
@@ -1226,9 +1228,10 @@ class RenderService:
                 job.error = None
                 job.message = "cancelled"
             else:
+                sanitized = _redact_string_paths(str(exc))
                 job.status = RenderJobStatus.FAILED
-                job.error = str(exc)
-                job.message = str(exc)
+                job.error = sanitized
+                job.message = sanitized
             job.finished_at = time.time()
             self._dirty_job_ids.add(job.id)
 
@@ -1247,20 +1250,27 @@ class RenderService:
 
     def enqueue_job(self, job_id: str) -> None:
         """Serialize server-triggered jobs so heavy engines never contend for VRAM."""
+        loop = asyncio.get_running_loop()
         if self._queue_shutdown_sent:
-            raise RuntimeError("render service is shutting down and cannot enqueue new jobs")
+            if self._shutdown_loop is None or (not self._shutdown_loop.is_closed()) or self._shutdown_loop is loop:
+                raise RuntimeError("render service is shutting down and cannot enqueue new jobs")
+            self._queue_shutdown_sent = False
+            self._shutdown_loop = None
         if job_id not in self.jobs:
             raise KeyError(f"render job not found: {job_id}")
         if job_id in self._enqueued_jobs:
             return
-        loop = asyncio.get_running_loop()
         if self._job_queue is None or self._job_queue_loop is not loop:
-            self._job_queue = asyncio.Queue()
+            self._job_queue = asyncio.Queue(maxsize=256)
             self._job_queue_loop = loop
             self._queue_worker = None
             self._queue_shutdown_sent = False
         self._enqueued_jobs.add(job_id)
-        self._job_queue.put_nowait(job_id)
+        try:
+            self._job_queue.put_nowait(job_id)
+        except asyncio.QueueFull as exc:
+            self._enqueued_jobs.discard(job_id)
+            raise RuntimeError("render job queue is full (256 pending jobs); wait for active jobs to finish or cancel queued jobs") from exc
         if self._queue_worker is None or self._queue_worker.done():
             self._queue_worker = loop.create_task(self._drain_job_queue())
 
@@ -1326,9 +1336,17 @@ class RenderService:
         only a worker that still ignores cancellation after the grace period is task-cancelled.
         """
         self._cancel_active_jobs_for_shutdown()
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        self._shutdown_loop = self._job_queue_loop or running_loop
         if self._job_queue is not None and not self._queue_shutdown_sent:
-            self._job_queue.put_nowait(object())
-            self._queue_shutdown_sent = True
+            try:
+                self._job_queue.put_nowait(object())
+            except asyncio.QueueFull:
+                pass
+        self._queue_shutdown_sent = True
         if self._queue_worker is not None and not self._queue_worker.done():
             try:
                 await asyncio.wait_for(self._queue_worker, timeout=max(0.1, grace_timeout))
@@ -1675,6 +1693,8 @@ class RenderService:
         music_backend: str = "auto",
         auto_extract_vocal_midi: bool = False,
     ) -> RenderJob:
+        if mode == RenderMode.SVS_MELODY:
+            raise ValueError("svs_melody render mode is not supported; use svs_score or svc")
         if music_backend not in {"auto", "acestep", "flash"}:
             raise ValueError("music_backend must be auto, acestep, or flash")
         if music_backend != "auto" and mode not in {RenderMode.TEXT2MUSIC, RenderMode.COVER, RenderMode.MUSIC_ENHANCE}:

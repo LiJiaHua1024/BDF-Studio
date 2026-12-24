@@ -1759,8 +1759,11 @@ class DiffSingerEngine:
         voicebank_id: str = "",
         steps: int = 12,
         vram_timeout_s: float | None = 5.0,
+        cancellation: CancellationToken | None = None,
     ) -> dict[str, Any]:
         """Run linguistic + dur + pitch ONNX predictors without running full acoustic diffusion."""
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("cancelled before DiffSinger pitch prediction")
         notes = track.active_vocal_notes()
         if not notes:
             raise ValueError("Track has no vocal notes to predict AI pitch")
@@ -1779,8 +1782,10 @@ class DiffSingerEngine:
         f0_hz: list[float] = []
         midi_out: list[float] = []
         phoneme_timings: list[dict[str, Any]] = []
-        with self._acquire_vram(cancellation=None, timeout_s=vram_timeout_s):
+        with self._acquire_vram(cancellation=cancellation, timeout_s=vram_timeout_s):
             for phrase_notes in phrases:
+                if cancellation is not None and cancellation.cancelled:
+                    raise JobCancelled("cancelled during DiffSinger pitch prediction")
                 if not phrase_notes:
                     continue
                 resolved_notes = build_diffsinger_note_sequence(

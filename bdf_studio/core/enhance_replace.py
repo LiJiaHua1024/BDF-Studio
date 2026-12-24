@@ -16,7 +16,7 @@ from pathlib import Path
 from bdf_studio.core.audio import read_audio
 from bdf_studio.core.chords import validate_chord_track
 from bdf_studio.core.editing import validate_project
-from bdf_studio.core.models import AudioClip, Project, new_id
+from bdf_studio.core.models import AudioClip, Project, clear_orphaned_media_render_path, new_id
 from bdf_studio.core.partial_clips import (
     cut_audio_clip_range,
     cut_midi_clip_range,
@@ -41,7 +41,7 @@ def _resolved_audio_clip_duration_ticks(project: Project, clip: AudioClip) -> in
     raw_path = Path(clip.path)
     path = raw_path if raw_path.is_absolute() else Path.cwd() / raw_path
     if not path.exists():
-        return 0
+        raise ValueError(f"cannot measure duration of unreadable open-ended audio clip: {path.name}")
     total_seconds = 0.0
     try:
         import soundfile as sf
@@ -54,10 +54,10 @@ def _resolved_audio_clip_duration_ticks(project: Project, clip: AudioClip) -> in
             data, sample_rate = read_audio(path)
             if sample_rate > 0 and len(data) > 0:
                 total_seconds = float(len(data)) / float(sample_rate)
-        except Exception:
-            return 0
+        except Exception as exc:
+            raise ValueError(f"cannot measure duration of unreadable open-ended audio clip: {path.name}") from exc
     if total_seconds <= 0.0:
-        return 0
+        raise ValueError(f"cannot measure duration of unreadable open-ended audio clip: {path.name}")
     start_ticks = int(clip.start_ticks)
     offset_ticks = int(clip.offset_ticks or 0)
     source_offset_seconds = project.seconds_between_ticks(start_ticks - offset_ticks, start_ticks)
@@ -168,6 +168,7 @@ def _subtract_chord_range(project: Project, start: int, end: int, chord_clip_ids
             continue
         clip_start = int(clip.start_ticks)
         next_events = []
+        used_ids = {event.id for event in clip.chords}
         for event in clip.chords:
             absolute = clip_start + int(event.start_ticks)
             event_end = absolute + int(event.duration_ticks)
@@ -183,7 +184,9 @@ def _subtract_chord_range(project: Project, start: int, end: int, chord_clip_ids
                 next_events.append(before)
             if event_end > end:
                 after = event.model_copy(deep=True)
-                after.id = f"{event.id}-tail"
+                tail_id = f"{event.id}-tail"
+                after.id = new_id("chord") if tail_id in used_ids else tail_id
+                used_ids.add(after.id)
                 after.start_ticks = int(end - clip_start)
                 after.duration_ticks = int(event_end - end)
                 next_events.append(after)
@@ -229,24 +232,27 @@ def _subtract_vocal_breaths(track, breath_ids: set[str], start: int, end: int) -
 
 def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
     """Delete exactly the snapshotted in-range contributors. Caller must validate first."""
+    working = project.model_copy(deep=True)
     start = int(snapshot["range_start_ticks"])
     end = int(snapshot["range_end_ticks"])
     audio_ids = set(snapshot.get("audio_clip_ids") or [])
     midi_ids = set(snapshot.get("midi_clip_ids") or [])
-    min_sliver_ticks = max(96, int(project.seconds_to_ticks(0.15)))
-    declick_start_ticks = max(1, int(round(project.seconds_to_ticks_from(start, 0.005))))
-    declick_end_ticks = max(1, int(round(project.seconds_to_ticks_from(end, 0.005))))
+    min_sliver_ticks = max(96, int(working.seconds_to_ticks(0.15)))
+    declick_start_ticks = max(1, int(round(working.seconds_to_ticks_from(start, 0.005))))
+    declick_end_ticks = max(1, int(round(working.seconds_to_ticks_from(end, 0.005))))
     invalidated_track_ids: set[str] = set()
-    for track in project.tracks:
+    for track in working.tracks:
         next_audio = []
+        removed_audio_paths: list[str] = []
         for clip in track.clips:
             if clip.id in audio_ids:
-                orig_duration = max(1, _resolved_audio_clip_duration_ticks(project, clip))
+                removed_audio_paths.append(clip.path)
+                orig_duration = max(1, _resolved_audio_clip_duration_ticks(working, clip))
                 clip_start = int(clip.start_ticks)
                 clip_end = clip_start + orig_duration
                 overlap_ticks = max(0, min(clip_end, end) - max(clip_start, start))
                 cut_source = clip if clip.duration_ticks is not None else clip.model_copy(update={"duration_ticks": orig_duration})
-                fragments = cut_audio_clip_range(project, cut_source, start, end)
+                fragments = cut_audio_clip_range(working, cut_source, start, end)
                 if overlap_ticks * 10 >= orig_duration * 9:
                     fragments = [frag for frag in fragments if int(frag.duration_ticks) >= min_sliver_ticks]
                 for frag in fragments:
@@ -261,6 +267,8 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
             else:
                 next_audio.append(clip)
         track.clips = sorted(next_audio, key=lambda item: (item.start_ticks, item.id))
+        if removed_audio_paths:
+            clear_orphaned_media_render_path(track, removed_audio_paths)
         next_midi = []
         midi_modified = False
         for clip in track.midi_clips or []:
@@ -274,7 +282,7 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
             invalidated_track_ids.add(track.id)
     vocal_removed = 0
     for track_id in sorted((snapshot.get("vocal_notes") or {}).keys()):
-        track = project.track(track_id)
+        track = working.track(track_id)
         disabled_clips = [c.model_copy(deep=True) for c in (track.vocal_clips or []) if c.disabled]
         disabled_clip_ids = {c.id for c in disabled_clips}
         disabled_notes = [n.model_copy(deep=True) for n in track.notes if n.clip_id in disabled_clip_ids]
@@ -287,7 +295,7 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
             if not vclip.disabled and _overlap(start, end, int(vclip.start_ticks), max(1, int(vclip.duration_ticks or 0)))
         ]
         try:
-            result = delete_vocal_note_range(project, track_id, start, end)
+            result = delete_vocal_note_range(working, track_id, start, end)
             removed_count = int(result.get("vocal_notes_removed") or 0)
             vocal_removed += removed_count
             if removed_count > 0:
@@ -308,7 +316,7 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
                 track.notes = sorted([*track.notes, *disabled_notes], key=lambda item: (item.start_ticks, item.pitch, item.id))
     breaths_removed = 0
     for track_id, breath_ids in sorted((snapshot.get("vocal_breaths") or {}).items()):
-        track = project.track(track_id)
+        track = working.track(track_id)
         removed_breaths = _subtract_vocal_breaths(track, set(breath_ids or []), start, end)
         breaths_removed += removed_breaths
         if removed_breaths > 0:
@@ -320,13 +328,27 @@ def apply_enhancement_replacement(project: Project, snapshot: dict) -> dict:
                     vclip.render_fingerprint = None
                     vclip.render_preroll_seconds = 0.0
     for track_id in invalidated_track_ids:
-        track = project.track(track_id)
+        track = working.track(track_id)
         track.render_path = None
         track.render_fingerprint = None
-    chord_cut = _subtract_chord_range(project, start, end, set(snapshot.get("chord_clip_ids") or []))
-    validate_project(project)
-    validate_chord_track(project)
-    project.touch()
+    chord_cut = _subtract_chord_range(working, start, end, set(snapshot.get("chord_clip_ids") or []))
+    validate_project(working)
+    validate_chord_track(working)
+    working.touch()
+    working_tracks = {track.id: track for track in working.tracks}
+    for track in project.tracks:
+        incoming = working_tracks.get(track.id)
+        if incoming is None:
+            continue
+        track.clips = incoming.clips
+        track.midi_clips = incoming.midi_clips
+        track.notes = incoming.notes
+        track.vocal_clips = incoming.vocal_clips
+        track.breaths = incoming.breaths
+        track.render_path = incoming.render_path
+        track.render_fingerprint = incoming.render_fingerprint
+    project.chord_track.clips = working.chord_track.clips
+    project.updated_at = working.updated_at
     return {
         "audio_clips_cut": len(audio_ids),
         "midi_clips_cut": len(midi_ids),

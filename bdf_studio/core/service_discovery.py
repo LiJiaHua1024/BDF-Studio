@@ -22,7 +22,7 @@ def _valid_port(value: object) -> int | None:
 def runtime_discovery_path() -> Path:
     """Return the per-data-dir runtime file describing the active local server."""
     default_data = Path(__file__).resolve().parents[2] / "data"
-    data_dir = Path(env_get("BDF_STUDIO_DATA_DIR", str(default_data)))
+    data_dir = Path(env_get("BDF_STUDIO_DATA_DIR", str(default_data))).expanduser().resolve()
     return data_dir / "runtime" / "server.json"
 
 
@@ -41,13 +41,21 @@ def _pid_running(pid: object) -> bool:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.OpenProcess.restype = wintypes.HANDLE
         kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         process_query_limited_information = 0x1000
+        still_active = 259
         handle = kernel32.OpenProcess(process_query_limited_information, False, numeric)
         if not handle:
             return False
-        kernel32.CloseHandle(handle)
-        return True
+        try:
+            exit_code = wintypes.DWORD(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return int(exit_code.value) == still_active
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(numeric, 0)
     except ProcessLookupError:

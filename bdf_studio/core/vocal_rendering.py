@@ -324,8 +324,12 @@ def _continuation_seed_for_clip(track: Track, members) -> dict | None:
     if first.lyric.strip() not in {"-", "+"}:
         return None
     rest_lyrics = {"", "_", "sp", "ap", "sil", "pau", "br", "r"}
+    max_continuation_gap_ticks = 480 * 4
     source = None
+    prev_end_ticks: int | None = None
     for note in track.active_vocal_notes():
+        if prev_end_ticks is not None and int(note.start_ticks) - prev_end_ticks > max_continuation_gap_ticks:
+            source = None
         if note.id == first.id:
             break
         lyric = note.lyric.strip()
@@ -333,6 +337,7 @@ def _continuation_seed_for_clip(track: Track, members) -> dict | None:
             source = None
         elif lyric not in {"-", "+"}:
             source = note
+        prev_end_ticks = int(note.start_ticks) + int(note.duration_ticks)
     if source is None:
         raise ClipLocalRenderUnsupported(
             "vocal clip starts with a melisma continuation but no preceding sung lyric exists; whole-track rendering is required"
@@ -507,6 +512,12 @@ def independent_vocal_clip_render_sources(project: Project, track: Track, allow_
         if not path.is_absolute():
             path = Path.cwd() / path
         if not path.exists():
+            return None
+        try:
+            info = sf.info(str(path))
+            if info.frames <= 0 or info.samplerate <= 0:
+                return None
+        except Exception:
             return None
         sources.append((clip, path))
     return sources or None

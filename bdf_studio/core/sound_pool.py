@@ -13,6 +13,7 @@ import json
 import shutil
 import threading
 import time
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,8 +35,15 @@ from .platform_utils import (
     sanitize_filename_component,
 )
 
+class _PoolLockBox:
+    __slots__ = ("lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+
+
 MAX_POOL_AUDIO_BYTES = 100 * 1024 * 1024
-_POOL_LOCKS: dict[Path, threading.RLock] = {}
+_POOL_LOCKS: weakref.WeakValueDictionary[Path, _PoolLockBox] = weakref.WeakValueDictionary()
 _POOL_LOCKS_GUARD = threading.Lock()
 
 
@@ -43,8 +51,11 @@ _POOL_LOCKS_GUARD = threading.Lock()
 def _pool_lock(root: Path) -> Iterator[None]:
     resolved = Path(root).resolve()
     with _POOL_LOCKS_GUARD:
-        lock = _POOL_LOCKS.setdefault(resolved, threading.RLock())
-    with lock, exclusive_file_lock(resolved / ".index.lock"):
+        box = _POOL_LOCKS.get(resolved)
+        if box is None:
+            box = _PoolLockBox()
+            _POOL_LOCKS[resolved] = box
+    with box.lock, exclusive_file_lock(resolved / ".index.lock"):
         yield
 
 

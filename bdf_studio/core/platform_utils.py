@@ -57,14 +57,15 @@ def safe_project_id(project_id: str) -> str:
     return candidate
 
 
-def acquire_file_lock(handle) -> None:
-    """Acquire a blocking cross-process advisory/byte-range file lock."""
+def acquire_file_lock(handle, *, timeout_s: float | None = 30.0) -> None:
+    """Acquire a cross-process advisory/byte-range file lock with an optional timeout."""
     try:
         if os.fstat(handle.fileno()).st_size == 0:
             handle.write(b"\0")
             handle.flush()
     except OSError:
         pass
+    deadline = None if timeout_s is None else (time.monotonic() + max(0.0, float(timeout_s)))
     if is_windows():
         import msvcrt
 
@@ -73,12 +74,24 @@ def acquire_file_lock(handle) -> None:
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 return
-            except OSError:
+            except OSError as exc:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("timed out waiting for file lock") from exc
                 time.sleep(0.05)
     else:
         import fcntl
 
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        if deadline is None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            return
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError as exc:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("timed out waiting for file lock") from exc
+                time.sleep(0.05)
 
 
 def release_file_lock(handle) -> None:
@@ -98,12 +111,12 @@ def release_file_lock(handle) -> None:
 
 
 @contextmanager
-def exclusive_file_lock(lock_path: Path) -> Iterator[None]:
+def exclusive_file_lock(lock_path: Path, *, timeout_s: float | None = 30.0) -> Iterator[None]:
     """Context manager holding a cross-platform exclusive lock on ``lock_path``."""
     lock_path = Path(lock_path)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as handle:
-        acquire_file_lock(handle)
+        acquire_file_lock(handle, timeout_s=timeout_s)
         try:
             yield
         finally:
@@ -127,6 +140,8 @@ def atomic_replace(
     """
     src = Path(source)
     dst = Path(destination)
+    if dst.exists() and dst.is_dir():
+        raise IsADirectoryError(f"cannot atomically replace directory: {dst.name}")
     last_error: PermissionError | None = None
     for attempt in range(retries + 1):
         try:
@@ -135,6 +150,8 @@ def atomic_replace(
         except PermissionError as exc:
             last_error = exc
         if is_windows():
+            if dst.exists() and dst.is_dir():
+                raise IsADirectoryError(f"cannot atomically replace directory: {dst.name}")
             backup = dst.with_name(f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.old")
             moved_aside = False
             try:
@@ -156,7 +173,10 @@ def atomic_replace(
                     try:
                         os.replace(backup, dst)
                     except OSError:
-                        pass
+                        try:
+                            backup.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                 else:
                     try:
                         backup.unlink(missing_ok=True)
@@ -206,7 +226,7 @@ def read_text_shared(path: Path | str, encoding: str = "utf-8") -> str:
         if handle and handle != invalid:
             break
         error = ctypes.get_last_error()
-        if error != 2 or attempt == 19:  # ERROR_FILE_NOT_FOUND
+        if error not in (2, 32) or attempt == 19:  # ERROR_FILE_NOT_FOUND, ERROR_SHARING_VIOLATION
             raise ctypes.WinError(error)
         time.sleep(0.005)
     try:

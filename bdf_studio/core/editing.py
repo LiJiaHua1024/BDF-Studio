@@ -1526,7 +1526,7 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: list
         for clip in track.vocal_clips or []:
             setattr(clip.automation, lane, [])
         for point in parsed:
-            containing = [clip for clip in track.vocal_clips or [] if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)]
+            containing = [clip for clip in track.vocal_clips or [] if int(clip.start_ticks) <= int(point.ticks) <= int(clip.start_ticks) + int(clip.duration_ticks)]
             target = containing[-1].automation if containing else track.automation
             getattr(target, lane).append(point.model_copy(deep=True))
         for owner in [track.automation, *[clip.automation for clip in track.vocal_clips or []]]:
@@ -1626,6 +1626,17 @@ def delete_audio_clip(project: Project, track_id: str, clip_id: str) -> bool:
     return False
 
 
+def _invalidate_project_vocal_renders(project: Project) -> None:
+    for track in project.tracks:
+        if track.type != TrackType.VOCAL:
+            continue
+        track.render_path = None
+        track.render_revision = 0
+        track.render_fingerprint = None
+        for vclip in track.vocal_clips or []:
+            _clear_vocal_clip_render(vclip)
+
+
 def set_tempo_map(project: Project, bpm: float | None, points: list[dict[str, Any]]) -> list[TempoPoint]:
     for point in points:
         validate_payload_object_fields(point, TempoPoint, "tempo point")
@@ -1639,43 +1650,59 @@ def set_tempo_map(project: Project, bpm: float | None, points: list[dict[str, An
         if isinstance(point.get("bpm"), bool) or not math.isfinite(raw_bpm) or raw_bpm < 1 or raw_bpm > 360:
             raise ValueError("tempo point bpm must be between 1 and 360")
     parsed = [TempoPoint.model_validate(point) for point in points]
-    prev_bpm = project.bpm
-    prev_map = list(project.tempo_map)
-    project.bpm = next_bpm
     deduped: dict[int, TempoPoint] = {}
     for point in parsed:
         if point.ticks > 0:
             if point.bpm < 1 or point.bpm > 360:
                 raise ValueError("tempo point bpm must be between 1 and 360")
             deduped[point.ticks] = point
+    next_map = [deduped[ticks] for ticks in sorted(deduped)]
+    prev_bpm = project.bpm
+    prev_map = list(project.tempo_map)
+    project.bpm = next_bpm
     try:
-        project.tempo_map = [deduped[ticks] for ticks in sorted(deduped)]
+        project.tempo_map = next_map
         project.ticks_to_seconds(project.duration_ticks())
     except Exception:
         project.bpm = prev_bpm
         project.tempo_map = prev_map
         raise
+    if prev_bpm != project.bpm or prev_map != project.tempo_map:
+        _invalidate_project_vocal_renders(project)
     return project.tempo_map
 
 
 def set_signature_map(project: Project, time_signature: dict[str, Any] | None, points: list[dict[str, Any]]) -> list[TimeSignaturePoint]:
     """Validated measure-addressed section signature editing shared by CLI/MCP."""
+    next_sig = project.time_signature
     if time_signature is not None:
         validate_payload_object_fields(time_signature, TimeSignature, "time signature")
-        project.time_signature = TimeSignature.model_validate(time_signature)
+        next_sig = TimeSignature.model_validate(time_signature)
     parsed: list[TimeSignaturePoint] = []
     for raw in points:
         validate_payload_object_fields(raw, TimeSignaturePoint, "signature point")
-        if int(raw.get("bar", 0)) <= 0:
+        raw_bar = raw.get("bar", 0)
+        if isinstance(raw_bar, bool) or int(raw_bar) <= 0:
             raise ValueError("positive signature markers must use bar numbers greater than zero; edit the initial signature separately")
         point = TimeSignaturePoint.model_validate(raw)
         parsed.append(point)
     deduped: dict[int, TimeSignaturePoint] = {}
     for point in parsed:
         deduped[int(point.bar)] = point
-    project.signature_map = [deduped[bar] for bar in sorted(deduped)]
-    # Force measure/tick conversion evaluation so malformed maps cannot be saved silently.
-    project.ticks_for_bar(max([point.bar for point in project.signature_map], default=0) + 1)
+    next_map = [deduped[bar] for bar in sorted(deduped)]
+    prev_sig = project.time_signature
+    prev_map = list(project.signature_map)
+    try:
+        project.time_signature = next_sig
+        project.signature_map = next_map
+        # Force measure/tick conversion evaluation so malformed maps cannot be saved silently.
+        project.ticks_for_bar(max([point.bar for point in project.signature_map], default=0) + 1)
+    except Exception:
+        project.time_signature = prev_sig
+        project.signature_map = prev_map
+        raise
+    if prev_sig != project.time_signature or prev_map != project.signature_map:
+        _invalidate_project_vocal_renders(project)
     return project.signature_map
 
 
@@ -2009,7 +2036,7 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
             elif v_start < start_ticks and v_end <= end_ticks:
                 v_clip.duration_ticks = start_ticks - v_start
                 _clear_vocal_clip_render(v_clip)
-                _ripple_vocal_automation(v_clip.automation, start_ticks, end_ticks, ripple, removed, anchor_boundary=False)
+                _ripple_vocal_automation(v_clip.automation, start_ticks, end_ticks, ripple, removed, anchor_boundary=True)
                 if v_clip.duration_ticks > 0:
                     new_vocal_clips.append(v_clip)
                 removed["clips"] += 1

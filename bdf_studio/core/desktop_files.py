@@ -58,6 +58,8 @@ def _clean_path(raw: str | os.PathLike[str], label: str) -> Path:
     text = str(raw or "")
     if not text.strip():
         raise ValueError(f"{label} path is required")
+    if "\x00" in text:
+        raise ValueError(f"{label} path contains invalid null character")
     if len(text) > MAX_LOCAL_PATH_LENGTH:
         raise ValueError(f"{label} path is too long")
     return Path(text).expanduser().resolve()
@@ -66,7 +68,7 @@ def _clean_path(raw: str | os.PathLike[str], label: str) -> Path:
 def validate_readable_file(raw: str | os.PathLike[str], allowed_suffixes: set[str] | None = None, label: str = "input") -> Path:
     path = _clean_path(raw, label)
     if not path.is_file():
-        raise ValueError(f"{label} file does not exist or is not a regular file: {path}")
+        raise ValueError(f"{label} file does not exist or is not a regular file: {path.name}")
     if allowed_suffixes is not None and path.suffix.lower() not in allowed_suffixes:
         allowed = ", ".join(sorted(allowed_suffixes))
         raise ValueError(f"{label} file type must be one of: {allowed}")
@@ -76,10 +78,10 @@ def validate_readable_file(raw: str | os.PathLike[str], allowed_suffixes: set[st
 def validate_export_target(raw: str | os.PathLike[str], label: str = "export target") -> Path:
     path = _clean_path(raw, label)
     if path.exists() and not path.is_file():
-        raise ValueError(f"{label} is not a regular file: {path}")
+        raise ValueError(f"{label} is not a regular file: {path.name}")
     parent = path.parent
     if not parent.is_dir():
-        raise ValueError(f"{label} folder does not exist: {parent}")
+        raise ValueError(f"{label} folder does not exist: {parent.name}")
     return path
 
 
@@ -100,7 +102,7 @@ def copy_file_atomic(source: str | os.PathLike[str], target: str | os.PathLike[s
 def reveal_command(path: str | os.PathLike[str], system: str | None = None) -> tuple[list[str], str]:
     target = _clean_path(path, "reveal")
     if not target.exists():
-        raise ValueError(f"path does not exist: {target}")
+        raise ValueError(f"path does not exist: {target.name}")
     platform = (system or ("windows" if is_windows() else sys.platform)).lower()
     if platform.startswith("win"):
         if target.is_file():

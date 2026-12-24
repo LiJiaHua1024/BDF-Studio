@@ -720,15 +720,15 @@ def _scan_plugin_directories_impl(paths: list[str | Path] | None = None, *, time
     seen_candidates = set()
     for directory in directories:
         try:
-            for candidate in iter_plugin_candidates(directory, max_candidates=max_plugins):
+            for candidate in iter_plugin_candidates(directory, max_candidates=max_plugins + 1):
                 key = str(candidate.resolve())
                 if key in seen_candidates:
                     continue
-                seen_candidates.add(key)
-                candidates.append(candidate)
                 if len(candidates) >= max_plugins:
                     truncated = True
                     break
+                seen_candidates.add(key)
+                candidates.append(candidate)
         except Exception as exc:
             candidate_errors.append({"path": str(directory), "error": f"{type(exc).__name__}: {exc}"})
         if truncated:
@@ -810,7 +810,7 @@ def validate_parameter_updates(settings: ExternalPluginSettings, updates: Any) -
     coerced: dict[str, float | int | bool | str] = {}
     for raw_name, raw_value in updates.items():
         name = str(raw_name)
-        if metadata and name not in metadata:
+        if name not in metadata:
             raise ValueError(f"unknown plugin parameter: {name}")
         parameter = metadata.get(name)
         value = raw_value

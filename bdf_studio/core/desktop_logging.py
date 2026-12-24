@@ -23,7 +23,7 @@ LOG_FORMAT = "%(asctime)s %(levelname)s [%(process)d/%(threadName)s] %(name)s: %
 def default_data_dir() -> Path:
     """Return BDF Studio's configured data directory using the same environment contract as the server."""
     root = Path(__file__).resolve().parents[2]
-    return Path(env_get("BDF_STUDIO_DATA_DIR") or (root / "data"))
+    return Path(env_get("BDF_STUDIO_DATA_DIR") or (root / "data")).expanduser().resolve()
 
 
 def desktop_log_path(data_dir: str | Path | None = None) -> Path:
@@ -221,6 +221,9 @@ def configure_desktop_logging(
 
 def read_log_tail(path: str | Path, *, max_bytes: int = 64 * 1024) -> dict[str, Any]:
     """Read the tail of a UTF-8 log without loading or pinning the whole rotating file."""
+    raw_text = str(path)
+    if "\x00" in raw_text:
+        raise ValueError("log path contains invalid null character")
     target = Path(path)
     result: dict[str, Any] = {
         "path": str(target),

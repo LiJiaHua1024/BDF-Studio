@@ -10,9 +10,43 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from bdf_studio.core.platform_utils import env_get, is_windows
+from bdf_studio.core.platform_utils import env_get, is_windows, subprocess_no_window_kwargs
 
 APP_SHORTCUT_NAME = "BDF Studio"
+
+_WINDOWS_RESERVED_SHORTCUT_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+
+
+def _validate_shortcut_name(name: str) -> str:
+    cleaned = str(name or "").strip()
+    if not cleaned or len(cleaned) > 120:
+        raise ValueError("shortcut name must be 1-120 characters")
+    if "/" in cleaned or "\\" in cleaned or ".." in cleaned or "\x00" in cleaned:
+        raise ValueError("shortcut name must be a single filename without path separators or traversal")
+    if any(ch in '<>:"|?*' or ord(ch) < 32 for ch in cleaned):
+        raise ValueError("shortcut name contains illegal filename characters")
+    if cleaned in {".", ".."} or cleaned.endswith("."):
+        raise ValueError("shortcut name is invalid")
+    if cleaned.split(".", 1)[0].strip().upper() in _WINDOWS_RESERVED_SHORTCUT_NAMES:
+        raise ValueError("shortcut name uses a reserved Windows device name")
+    return cleaned
+
+
+def _validate_shortcut_port(port: int) -> int:
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("shortcut port must be an integer between 1 and 65535")
+    return port
+
+
+def _validate_shortcut_host(host: str) -> str:
+    cleaned = str(host or "").strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise ValueError("shortcut host must be a non-empty host string without whitespace")
+    return cleaned
 
 
 def package_icon_path() -> Path:
@@ -31,7 +65,9 @@ def preferred_windows_pythonw(executable: str | Path | None = None) -> Path:
 
 def shortcut_target_arguments(host: str = "127.0.0.1", port: int = 8787) -> str:
     """Return Windows command-line arguments for launching the local BDF Studio server in browser mode."""
-    return subprocess.list2cmdline(["-m", "bdf_studio.server.app", "--host", host, "--port", str(port), "--open-browser"])
+    clean_host = _validate_shortcut_host(host)
+    clean_port = _validate_shortcut_port(port)
+    return subprocess.list2cmdline(["-m", "bdf_studio.server.app", "--host", clean_host, "--port", str(clean_port), "--open-browser"])
 
 
 def build_shortcut_plan(
@@ -43,13 +79,16 @@ def build_shortcut_plan(
     name: str = APP_SHORTCUT_NAME,
 ) -> dict[str, Any]:
     """Build the platform-independent shortcut plan used by dry runs and real installation."""
+    clean_name = _validate_shortcut_name(name)
+    clean_host = _validate_shortcut_host(host)
+    clean_port = _validate_shortcut_port(port)
     target = preferred_windows_pythonw(executable)
     icon = package_icon_path()
     return {
-        "name": name,
+        "name": clean_name,
         "target": str(target),
         "uses_pythonw": target.name.lower() == "pythonw.exe",
-        "arguments": shortcut_target_arguments(host, port),
+        "arguments": shortcut_target_arguments(clean_host, clean_port),
         "working_directory": str(Path(working_directory)),
         "icon": str(icon),
         "icon_exists": icon.exists(),
@@ -107,12 +146,38 @@ def encode_powershell_command(script: str) -> str:
     return base64.b64encode(script.encode("utf-16le")).decode("ascii")
 
 
+def _win32_known_folder(csidl: int) -> Path | None:
+    if not is_windows():
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+        hr = ctypes.windll.shell32.SHGetFolderPathW(None, int(csidl), None, 0, buf)
+        if hr == 0 and buf.value:
+            return Path(buf.value)
+    except Exception:
+        return None
+    return None
+
+
 def _planned_windows_locations(name: str) -> dict[str, str]:
+    clean_name = _validate_shortcut_name(name)
     home = Path.home()
     appdata = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+    desktop_dir = _win32_known_folder(0x0010)
+    if desktop_dir is None:
+        onedrive_desktop = home / "OneDrive" / "Desktop"
+        desktop_dir = onedrive_desktop if onedrive_desktop.is_dir() else (home / "Desktop")
+    else:
+        onedrive_override = home / "OneDrive" / "Desktop"
+        if onedrive_override.is_dir() and not str(desktop_dir).lower().startswith(str(home).lower()):
+            desktop_dir = onedrive_override
+    programs_dir = _win32_known_folder(0x0002) or (appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs")
     return {
-        "desktop": str(home / "Desktop" / f"{name}.lnk"),
-        "start_menu": str(appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{name}.lnk"),
+        "desktop": str(desktop_dir / f"{clean_name}.lnk"),
+        "start_menu": str(programs_dir / f"{clean_name}.lnk"),
     }
 
 
@@ -166,7 +231,11 @@ def install_desktop_shortcuts(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
         check=False,
+        **subprocess_no_window_kwargs(),
     )
     if int(getattr(completed, "returncode", 1)) != 0:
         detail = str(getattr(completed, "stderr", "") or getattr(completed, "stdout", "")).strip()

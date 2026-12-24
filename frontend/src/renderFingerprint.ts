@@ -345,11 +345,17 @@ function continuationSeedForClip(track: Track, members: any[]): any | null {
     .filter(note => !(note as any).clip_id || !disabledClipIds.has((note as any).clip_id))
     .sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
   let source: any = null
+  let prevEndTicks: number | null = null
+  const maxContinuationGapTicks = 480 * 4
   for (const note of activeNotes) {
+    if (prevEndTicks !== null && Number(note.start_ticks) - prevEndTicks > maxContinuationGapTicks) {
+      source = null
+    }
     if (note.id === first.id) break
     const lyric = String(note.lyric || '').trim()
     if (REST_LYRICS.has(lyric.toLowerCase())) source = null
     else if (!CONTINUATION_LYRICS.has(lyric)) source = note
+    prevEndTicks = Number(note.start_ticks) + Number(note.duration_ticks)
   }
   if (!source) return null
   return {

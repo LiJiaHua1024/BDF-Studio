@@ -163,7 +163,9 @@ class AceMusicFlashClient:
             self._cached_base_url = None
             return None
 
-        if not force and self._cached_base_url and (time.monotonic() - self._cached_at) < 2.0:
+        if not force and self._cached_at > 0.0 and (time.monotonic() - self._cached_at) < 2.0:
+            if self._cached_base_url is None:
+                return None
             with _http_client(self._cached_base_url) as client:
                 if _is_acemusic_identity(client, self._cached_base_url) is not None:
                     return self._cached_base_url
@@ -185,6 +187,7 @@ class AceMusicFlashClient:
                     return hit
 
         self._cached_base_url = None
+        self._cached_at = time.monotonic()
         return None
 
     def _require_base_url(self) -> str:

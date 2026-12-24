@@ -472,6 +472,11 @@ def japanese_moras(text: str) -> list[str]:
     if not raw:
         raise PhonemeError("empty Japanese lyric")
     cleaned = unicodedata.normalize("NFC", convert_japanese_kanji_to_hiragana(_katakana_to_hiragana(raw)))
+    stripped_core = re.sub(r"[\s，。！？、,.!?・「」『』〜~']+", "", cleaned)
+    if stripped_core == "は":
+        return ["wa"]
+    if stripped_core == "へ":
+        return ["e"]
     moras: list[str] = []
     romaji_buf: list[str] = []
 
@@ -762,6 +767,8 @@ def build_timed_phonemes_from_symbols(
     if not valid_indices:
         return []
     syms = [cleaned[idx] for idx in valid_indices]
+    if any(sym.lower() == "la" for sym in syms):
+        raise PhonemeError("placeholder phoneme 'la' is forbidden")
     note_ms = max(20.0, float(duration_ms)) if math.isfinite(float(duration_ms)) else 250.0
     raw_offsets = (
         [offsets_ms[idx] if idx < len(offsets_ms) else None for idx in valid_indices]
@@ -838,6 +845,8 @@ def build_timed_phonemes_from_symbols(
                 locked=raw_locked[idx],
             )
         )
+    validate_phoneme_inventory(phonemes_out)
+    validate_phoneme_timing(phonemes_out, require_beat_anchor=False)
     return phonemes_out
 
 
