@@ -735,7 +735,12 @@ def _import_midi_safe(
 @app.middleware("http")
 async def _api_security_middleware(request: Request, call_next):
     path = request.url.path or "/"
-    protected = path.startswith("/api/") or path.startswith("/uploads/") or path.startswith("/renders/")
+    protected = (
+        path.startswith("/api/")
+        or path.startswith("/uploads/")
+        or path.startswith("/renders/")
+        or path in {"/docs", "/redoc", "/openapi.json"}
+    )
     if not protected:
         return await call_next(request)
 
@@ -760,12 +765,19 @@ async def _api_security_middleware(request: Request, call_next):
             return JSONResponse({"detail": "internal endpoints are restricted to loopback hosts"}, status_code=403)
         if remote_client and not get_configured_api_token():
             desktop_token = _active_desktop_security_token()
-            if desktop_token:
-                supplied_desktop = request.headers.get(DESKTOP_FILE_TOKEN_HEADER, "")
-                if not hmac.compare_digest(supplied_desktop, desktop_token):
-                    return JSONResponse({"detail": "desktop or API authentication token required"}, status_code=403)
+            supplied_desktop = request.headers.get(DESKTOP_FILE_TOKEN_HEADER, "")
+            if not desktop_token or not hmac.compare_digest(supplied_desktop, desktop_token):
+                return JSONResponse({"detail": "desktop or API authentication token required"}, status_code=403)
 
     configured_token = get_configured_api_token()
+    if (
+        is_remote_mode()
+        and _REMOTE_MODE_OVERRIDE is None
+        and not configured_token
+        and request.method.upper() != "OPTIONS"
+        and path != "/api/health"
+    ):
+        return JSONResponse({"detail": "API authentication token must be configured in remote mode"}, status_code=401)
     if (
         configured_token
         and request.method.upper() != "OPTIONS"
@@ -775,7 +787,7 @@ async def _api_security_middleware(request: Request, call_next):
         if not supplied or not hmac.compare_digest(supplied, configured_token):
             return JSONResponse({"detail": "API authentication token required"}, status_code=401)
     response = await call_next(request)
-    if path.startswith("/uploads/"):
+    if path.startswith("/uploads/") or path.startswith("/renders/"):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "sandbox"
         suffix = Path(urllib.parse.unquote(path)).suffix.lower()
@@ -1757,10 +1769,17 @@ def publish_template_library_update(action: str, template: dict[str, Any] | None
 
 @app.post("/api/internal/project-updated")
 def internal_project_updated(payload: dict[str, Any]):
-    # Local first-party processes (CLI/MCP) use this loopback notification so external
-    # edits arrive on the same SSE channel as workstation edits. The server binds local
-    # loopback by default; exposing it publicly is an operator-level network decision.
-    project = Project.model_validate(payload)
+    if not isinstance(payload, dict) or not payload.get("id"):
+        raise HTTPException(422, "project id is required")
+    try:
+        project = Project.model_validate(payload)
+    except ValidationError as exc:
+        detail = [{"loc": list(err.get("loc", ())), "msg": err.get("msg", "invalid value"), "type": err.get("type", "value_error")} for err in exc.errors(include_url=False)]
+        raise HTTPException(422, detail) from exc
+    try:
+        store.get(project.id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(404, f"project not found: {project.id}") from exc
     publish_project(project)
     return {"ok": True}
 
@@ -2737,7 +2756,11 @@ async def events():
         finally:
             event_bus.unsubscribe(queue)
 
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/projects")

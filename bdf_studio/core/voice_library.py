@@ -579,7 +579,11 @@ class VoiceLibrary:
                 if voice.id == voice_id:
                     voices.pop(index)
                     self._save(voices)
-                    Path(voice.path).unlink(missing_ok=True)
+                    if voice.path:
+                        target_file = Path(voice.path).resolve(strict=False)
+                        allowed_root = self.root.resolve(strict=False)
+                        if target_file != allowed_root and target_file.is_relative_to(allowed_root):
+                            target_file.unlink(missing_ok=True)
                     return voice
         raise KeyError(f"voice not found: {voice_id}")
 
