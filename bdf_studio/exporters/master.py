@@ -97,7 +97,10 @@ LOUDNESS_LRA_TARGET = 11.0
 
 def _enforce_true_peak_ceiling(path: Path, sample_rate: int, ceiling_dbtp: float = LOUDNESS_TRUE_PEAK_SAFE_MARGIN_DBTP) -> bool:
     """Verify rendered WAV with 4x oversampling (including boundary reflection) and trim if above ceiling."""
-    data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    try:
+        data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    except Exception as exc:
+        raise RuntimeError(f"master output validation failed: {exc}") from exc
     if not len(data):
         return False
     measured = true_peak_db(data, sr, oversample=4)

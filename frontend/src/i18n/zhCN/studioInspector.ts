@@ -1075,6 +1075,7 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   '{notes} notes · {missing} missing lyrics': '共 {notes} 个音符 · 缺少 {missing} 个歌词',
   '{count} editable lyric words · {label}': '{count} 个可编辑歌词词条 · {label}',
   'Partial / Missing Models': '部分就绪（缺少可选模型）',
+  'Installation progress': '安装进度',
   '+{count} older completed jobs hidden': '另有 {count} 条较早的已完成任务未展开',
   'Overall {overall}% · Clip {clip}%': '总计 {overall}% · 片段 {clip}%',
   'GPU Accelerated': 'GPU 硬件加速中',

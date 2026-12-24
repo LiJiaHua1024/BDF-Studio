@@ -773,40 +773,34 @@ fn stream_child_pipe<R: Read>(pipe: R, shared: Arc<SharedState>, log_file: PathB
     let mut buf: Vec<u8> = Vec::with_capacity(512);
     loop {
         buf.clear();
+        let n = match reader
+            .by_ref()
+            .take((MAX_PIPE_LINE_BYTES + 1) as u64)
+            .read_until(b'\n', &mut buf)
+        {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
         let mut truncated = false;
-        let mut got_any = false;
-        loop {
-            let chunk = match reader.fill_buf() {
-                Ok(b) if b.is_empty() => break,
-                Ok(b) => b,
-                Err(_) => {
-                    got_any = false;
-                    buf.clear();
-                    break;
+        if n > MAX_PIPE_LINE_BYTES && !buf.ends_with(b"\n") {
+            buf.truncate(MAX_PIPE_LINE_BYTES);
+            truncated = true;
+            // Discard remaining bytes on this oversized line until the next newline or EOF.
+            loop {
+                match reader.fill_buf() {
+                    Ok(b) if b.is_empty() => break,
+                    Ok(b) => {
+                        if let Some(nl_pos) = b.iter().position(|&c| c == b'\n') {
+                            reader.consume(nl_pos + 1);
+                            break;
+                        }
+                        let len = b.len();
+                        reader.consume(len);
+                    }
+                    Err(_) => break,
                 }
-            };
-            got_any = true;
-            if let Some(nl_pos) = chunk.iter().position(|&b| b == b'\n') {
-                let remaining = MAX_PIPE_LINE_BYTES.saturating_sub(buf.len());
-                let take = nl_pos.min(remaining);
-                buf.extend_from_slice(&chunk[..take]);
-                if nl_pos > remaining {
-                    truncated = true;
-                }
-                reader.consume(nl_pos + 1);
-                break;
             }
-            let remaining = MAX_PIPE_LINE_BYTES.saturating_sub(buf.len());
-            let take = chunk.len().min(remaining);
-            buf.extend_from_slice(&chunk[..take]);
-            if chunk.len() > remaining {
-                truncated = true;
-            }
-            let consumed = chunk.len();
-            reader.consume(consumed);
-        }
-        if !got_any && buf.is_empty() {
-            break;
         }
         let mut line = String::from_utf8_lossy(&buf)
             .trim_end_matches(['\r', '\n'])

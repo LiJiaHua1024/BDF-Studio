@@ -2193,7 +2193,7 @@ def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: 
     target_disabled = bool(disabled)
     for track in working.tracks:
         if track.frozen is not None:
-            raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
+            continue
         next_audio = []
         for clip in track.clips:
             pieces = split_audio_clip_range(working, clip, start, end)

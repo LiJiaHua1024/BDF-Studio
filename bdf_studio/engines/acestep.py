@@ -744,7 +744,8 @@ class ACEStepEngine:
             if proc.returncode != 0:
                 from bdf_studio.core.desktop_logging import redact_log_text
 
-                lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
+                raw_tail = (proc.stdout or "")[-6000:]
+                lines = [ln.strip() for ln in raw_tail.splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
                 tail = redact_log_text(lines[-1])[:360] if lines else f"exit code {proc.returncode}"
                 raise EngineUnavailable(f"ACE-Step generation failed: {tail}")
             candidates = sorted(save_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -753,7 +754,8 @@ class ACEStepEngine:
             if not candidates:
                 from bdf_studio.core.desktop_logging import redact_log_text
 
-                lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
+                raw_tail = (proc.stdout or "")[-6000:]
+                lines = [ln.strip() for ln in raw_tail.splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
                 tail = redact_log_text(lines[-1])[:360] if lines else "no output file produced"
                 raise EngineUnavailable(f"ACE-Step completed without a wav output: {tail}")
             _validate_acestep_wav(candidates[0], check_silence=(run_cancellable is _DEFAULT_RUN_CANCELLABLE))

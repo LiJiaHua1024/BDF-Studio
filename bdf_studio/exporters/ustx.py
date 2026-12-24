@@ -230,11 +230,17 @@ def _wave_part(project: Project, clip, track_index: int, tick_scale: float, outp
     trim = max(0, full_duration - skip - duration)
     source_resolved = source.resolve()
     out_parent = output_path.parent.resolve()
+    cross_drive = False
     try:
         rel_candidate = Path(os.path.relpath(source_resolved, out_parent))
-    except (OSError, ValueError):
+    except ValueError:
         rel_candidate = None
-    if rel_candidate is not None and ".." not in rel_candidate.parts and not rel_candidate.is_absolute():
+        cross_drive = True
+    except OSError:
+        rel_candidate = None
+    if cross_drive:
+        relative_path = str(source)
+    elif rel_candidate is not None and ".." not in rel_candidate.parts and not rel_candidate.is_absolute():
         relative_path = rel_candidate.as_posix()
     else:
         # Colocate outside audio into a local Audio/ subfolder so exported USTX
