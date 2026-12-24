@@ -24,26 +24,134 @@ use std::os::unix::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const WINDOWS_SAFE_PATH_THRESHOLD: usize = 248;
 const MAX_LOG_LINES: usize = 300;
+const MAX_PIPE_LINE_BYTES: usize = 16 * 1024;
+const MAX_SIDECAR_LOG_BYTES: u64 = 2 * 1024 * 1024;
 const CLOSE_REQUEST_HOOK_JS: &str = "if (window.__bdfStudioCloseRequested) { window.__bdfStudioCloseRequested(); } else if (window.__TAURI__ && window.__TAURI__.core) { window.__TAURI__.core.invoke('desktop_resolve_close', { action: 'close' }); } else if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) { window.__TAURI_INTERNALS__.invoke('desktop_resolve_close', { action: 'close' }); }";
 
-fn generate_desktop_token() -> String {
+fn generate_desktop_token_from<F>(mut fill: F) -> Result<String, String>
+where
+    F: FnMut(&mut [u8]) -> Result<(), String>,
+{
     let mut bytes = [0u8; 32];
-    if getrandom::getrandom(&mut bytes).is_err() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        for (idx, chunk) in bytes.chunks_mut(16).enumerate() {
-            let val = nanos ^ ((std::process::id() as u128) << (32 + idx * 16));
-            chunk.copy_from_slice(&val.to_le_bytes());
-        }
-    }
+    fill(&mut bytes)?;
     let mut hex = String::with_capacity(64);
     for b in bytes {
         use std::fmt::Write;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    hex
+    Ok(hex)
+}
+
+fn generate_desktop_token_checked() -> Result<String, String> {
+    generate_desktop_token_from(|buf| {
+        getrandom::getrandom(buf).map_err(|err| format!("OS CSPRNG failure: {err}"))
+    })
+}
+
+fn redact_token_value_in_place(input: &str, marker: &str) -> String {
+    let lower_marker = marker.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        let lower_rest = rest.to_ascii_lowercase();
+        let Some(pos) = lower_rest.find(&lower_marker) else {
+            out.push_str(rest);
+            break;
+        };
+        let end_marker = pos + marker.len();
+        out.push_str(&rest[..end_marker]);
+        let after = &rest[end_marker..];
+        let ws_len = after
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
+        out.push_str(&after[..ws_len]);
+        let val_slice = &after[ws_len..];
+        let val_len = val_slice
+            .bytes()
+            .take_while(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'&' | b'"' | b'\'' | b',' | b';' | b')' | b']' | b'}'))
+            .count();
+        if val_len > 0 {
+            out.push_str("[REDACTED]");
+            rest = &val_slice[val_len..];
+        } else {
+            rest = val_slice;
+        }
+    }
+    out
+}
+
+fn redact_absolute_paths(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Match Windows drive path: [A-Za-z]:\ or [A-Za-z]:/ (not preceded by URL scheme chars)
+        if i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+        {
+            let mut j = i + 3;
+            while j < bytes.len()
+                && !matches!(bytes[j], b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}')
+            {
+                if bytes[j] == b' ' {
+                    // Stop at whitespace unless followed by another path segment? Keep simple and safe: stop at whitespace.
+                    break;
+                }
+                j += 1;
+            }
+            out.push_str("<redacted-path>");
+            i = j;
+            continue;
+        }
+        // Match Unix home paths (/Users/... or /home/...)
+        let rest = &input[i..];
+        if (rest.starts_with("/Users/") || rest.starts_with("/home/"))
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+        {
+            let mut j = i + 1;
+            while j < bytes.len()
+                && !matches!(bytes[j], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}')
+            {
+                j += 1;
+            }
+            out.push_str("<redacted-path>");
+            i = j;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn redact_log_line(raw: &str) -> String {
+    let trimmed = raw.trim_end_matches(&['\r', '\n'][..]);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let check = trimmed.trim_start();
+    if check.starts_with("Traceback (most recent call last):") {
+        return "[redacted traceback]".to_string();
+    }
+    if check.starts_with("File \"") && check.contains("\", line ") {
+        return "[redacted stack frame]".to_string();
+    }
+    let mut s = trimmed.to_string();
+    for marker in [
+        "X-BDF-Studio-Desktop-Token:",
+        "X-BDF-Studio-Token:",
+        "Authorization: Bearer ",
+        "Bearer ",
+        "token=",
+    ] {
+        s = redact_token_value_in_place(&s, marker);
+    }
+    redact_absolute_paths(&s)
 }
 
 #[derive(Clone, Serialize)]
@@ -239,6 +347,80 @@ fn is_pid_alive(pid: u32) -> bool {
     }
 }
 
+fn current_exe_filename() -> Option<String> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
+        .filter(|s| !s.is_empty())
+}
+
+fn process_exe_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let mut buf = vec![0u16; 1024];
+            let mut size = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size);
+            let _ = CloseHandle(handle);
+            if ok == 0 || size == 0 {
+                return None;
+            }
+            let full = String::from_utf16_lossy(&buf[..size as usize]);
+            Path::new(&full)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(comm) = fs::read_to_string(format!("/proc/{pid}/comm")) {
+            let name = comm.trim().to_ascii_lowercase();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+        Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "comm="])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| {
+                let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                Path::new(&raw)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+            })
+    }
+}
+
+fn parse_lock_owner(raw: &str) -> (u32, Option<String>) {
+    let mut lines = raw.lines();
+    let pid = lines
+        .next()
+        .and_then(|line| line.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    let exe = lines
+        .next()
+        .map(|line| line.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    (pid, exe)
+}
+
 struct InstanceLockGuard {
     path: PathBuf,
 }
@@ -252,14 +434,17 @@ impl InstanceLockGuard {
             match OpenOptions::new().write(true).create_new(true).open(&lock_path) {
                 Ok(mut f) => {
                     let _ = writeln!(f, "{}", std::process::id());
+                    if let Some(exe) = current_exe_filename() {
+                        let _ = writeln!(f, "{exe}");
+                    }
                     let _ = f.sync_data();
                     return Ok(Self { path: lock_path });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt < 3 => {
-                    let mut existing_pid = fs::read_to_string(&lock_path)
+                    let (mut existing_pid, mut expected_exe) = fs::read_to_string(&lock_path)
                         .ok()
-                        .and_then(|raw| raw.trim().parse::<u32>().ok())
-                        .unwrap_or(0);
+                        .map(|raw| parse_lock_owner(&raw))
+                        .unwrap_or((0, None));
                     if existing_pid == 0 {
                         let is_fresh = fs::metadata(&lock_path)
                             .ok()
@@ -270,10 +455,12 @@ impl InstanceLockGuard {
                         if is_fresh {
                             for _ in 0..6 {
                                 thread::sleep(Duration::from_millis(25));
-                                existing_pid = fs::read_to_string(&lock_path)
+                                let parsed = fs::read_to_string(&lock_path)
                                     .ok()
-                                    .and_then(|raw| raw.trim().parse::<u32>().ok())
-                                    .unwrap_or(0);
+                                    .map(|raw| parse_lock_owner(&raw))
+                                    .unwrap_or((0, None));
+                                existing_pid = parsed.0;
+                                expected_exe = parsed.1;
                                 if existing_pid > 0 {
                                     break;
                                 }
@@ -284,9 +471,15 @@ impl InstanceLockGuard {
                         return Ok(Self { path: lock_path });
                     }
                     if existing_pid > 0 && is_pid_alive(existing_pid) {
-                        return Err(format!(
-                            "Another BDF Studio instance is already running (PID {existing_pid})."
-                        ));
+                        let pid_matches_exe = match (&expected_exe, process_exe_name(existing_pid)) {
+                            (Some(expected), Some(actual)) => actual == *expected,
+                            _ => true,
+                        };
+                        if pid_matches_exe {
+                            return Err(format!(
+                                "Another BDF Studio instance is already running (PID {existing_pid})."
+                            ));
+                        }
                     }
                     let _ = fs::remove_file(&lock_path);
                 }
@@ -303,7 +496,7 @@ impl Drop for InstanceLockGuard {
     fn drop(&mut self) {
         let owner_pid = fs::read_to_string(&self.path)
             .ok()
-            .and_then(|raw| raw.trim().parse::<u32>().ok());
+            .map(|raw| parse_lock_owner(&raw).0);
         if owner_pid == Some(std::process::id()) {
             let _ = fs::remove_file(&self.path);
         }
@@ -348,7 +541,8 @@ impl Default for SharedState {
             log_dir: Mutex::new(None),
             generation: Mutex::new(0),
             open_file_arg: Mutex::new(None),
-            desktop_token: generate_desktop_token(),
+            desktop_token: generate_desktop_token_checked()
+                .expect("OS CSPRNG unavailable while generating desktop session token"),
             allow_main_close: AtomicBool::new(false),
             has_unsaved_changes: AtomicBool::new(false),
             close_prompt_acked: AtomicBool::new(false),
@@ -357,8 +551,20 @@ impl Default for SharedState {
     }
 }
 
+fn rotate_log_if_oversized(path: &Path, max_bytes: u64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if meta.len() < max_bytes {
+        return;
+    }
+    let backup = PathBuf::from(format!("{}.1", path.display()));
+    let _ = fs::remove_file(&backup);
+    let _ = fs::rename(path, &backup);
+}
+
 fn push_log(shared: &SharedState, line: impl AsRef<str>, log_file: Option<&Path>) {
-    let text = line.as_ref().trim_end_matches(&['\r', '\n'][..]).to_string();
+    let text = redact_log_line(line.as_ref());
     if text.is_empty() {
         return;
     }
@@ -369,6 +575,7 @@ fn push_log(shared: &SharedState, line: impl AsRef<str>, log_file: Option<&Path>
         queue.push_back(text.clone());
     }
     if let Some(path) = log_file {
+        rotate_log_if_oversized(path, MAX_SIDECAR_LOG_BYTES);
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{text}");
         }
@@ -423,7 +630,7 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
     };
     let data_dir = strip_windows_verbatim_prefix(raw_data_dir);
     let log_dir = strip_windows_verbatim_prefix(data_dir.join("logs"));
-    let _ = fs::create_dir_all(&log_dir);
+    fs::create_dir_all(&log_dir).map_err(|e| format!("Failed to create log directory: {e}"))?;
 
     if let Ok(raw_resource_dir) = app.path().resource_dir() {
         let resource_dir = strip_windows_verbatim_prefix(raw_resource_dir);
@@ -450,35 +657,45 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
         }
     }
 
-    if let Some(raw_repo_root) = find_repo_root_fallback() {
-        let repo_root = strip_windows_verbatim_prefix(raw_repo_root);
-        #[cfg(target_os = "windows")]
-        let venv_python = strip_windows_verbatim_prefix(repo_root.join(".venv").join("Scripts").join("python.exe"));
-        #[cfg(not(target_os = "windows"))]
-        let venv_python = repo_root.join(".venv").join("bin").join("python");
-
-        let python_exe = if venv_python.is_file() {
-            venv_python
-        } else {
+    if allow_dev_repo_fallback() {
+        if let Some(raw_repo_root) = find_repo_root_fallback() {
+            let repo_root = strip_windows_verbatim_prefix(raw_repo_root);
             #[cfg(target_os = "windows")]
-            {
-                PathBuf::from("python")
-            }
+            let venv_python = strip_windows_verbatim_prefix(repo_root.join(".venv").join("Scripts").join("python.exe"));
             #[cfg(not(target_os = "windows"))]
-            {
-                PathBuf::from("python3")
-            }
-        };
-        return Ok(RuntimePaths {
-            python_exe,
-            app_root: repo_root,
-            ffmpeg_bin: None,
-            data_dir,
-            log_dir,
-        });
+            let venv_python = repo_root.join(".venv").join("bin").join("python");
+
+            let python_exe = if venv_python.is_file() {
+                venv_python
+            } else {
+                #[cfg(target_os = "windows")]
+                {
+                    PathBuf::from("python")
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    PathBuf::from("python3")
+                }
+            };
+            return Ok(RuntimePaths {
+                python_exe,
+                app_root: repo_root,
+                ffmpeg_bin: None,
+                data_dir,
+                log_dir,
+            });
+        }
     }
 
     Err("Embedded Python runtime or bundled UI assets (frontend/dist/index.html) were not found. Reinstall BDF Studio using BDFStudio-Setup-x64.exe.".to_string())
+}
+
+fn allow_dev_repo_fallback() -> bool {
+    cfg!(debug_assertions)
+        || matches!(
+            std::env::var("BDF_STUDIO_DEV_FALLBACK").ok().as_deref(),
+            Some("1" | "true" | "TRUE")
+        )
 }
 
 fn bundled_runtime_is_valid(bundled_python: &Path, bundled_app: &Path) -> bool {
@@ -553,19 +770,51 @@ fn kill_child_process(shared: &SharedState) {
 
 fn stream_child_pipe<R: Read>(pipe: R, shared: Arc<SharedState>, log_file: PathBuf) {
     let mut reader = BufReader::new(pipe);
-    let mut buf = Vec::new();
+    let mut buf: Vec<u8> = Vec::with_capacity(512);
     loop {
         buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) => {
-                let line = String::from_utf8_lossy(&buf)
-                    .trim_end_matches(['\r', '\n'])
-                    .to_string();
-                push_log(&shared, line, Some(&log_file));
+        let mut truncated = false;
+        let mut got_any = false;
+        loop {
+            let chunk = match reader.fill_buf() {
+                Ok(b) if b.is_empty() => break,
+                Ok(b) => b,
+                Err(_) => {
+                    got_any = false;
+                    buf.clear();
+                    break;
+                }
+            };
+            got_any = true;
+            if let Some(nl_pos) = chunk.iter().position(|&b| b == b'\n') {
+                let remaining = MAX_PIPE_LINE_BYTES.saturating_sub(buf.len());
+                let take = nl_pos.min(remaining);
+                buf.extend_from_slice(&chunk[..take]);
+                if nl_pos > remaining {
+                    truncated = true;
+                }
+                reader.consume(nl_pos + 1);
+                break;
             }
-            Err(_) => break,
+            let remaining = MAX_PIPE_LINE_BYTES.saturating_sub(buf.len());
+            let take = chunk.len().min(remaining);
+            buf.extend_from_slice(&chunk[..take]);
+            if chunk.len() > remaining {
+                truncated = true;
+            }
+            let consumed = chunk.len();
+            reader.consume(consumed);
         }
+        if !got_any && buf.is_empty() {
+            break;
+        }
+        let mut line = String::from_utf8_lossy(&buf)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+        if truncated {
+            line.push_str(" [truncated]");
+        }
+        push_log(&shared, line, Some(&log_file));
     }
 }
 
@@ -702,7 +951,11 @@ fn set_status(shared: &SharedState, ready: bool, progress: f32, message: &str, e
         st.ready = ready;
         st.progress = progress;
         st.message = message.to_string();
-        st.error = error.to_string();
+        st.error = if error.is_empty() {
+            String::new()
+        } else {
+            redact_log_line(error)
+        };
         st.port = port;
         st.base_url = if port > 0 {
             format!("http://127.0.0.1:{port}")
@@ -719,7 +972,7 @@ fn open_file_handoff_dir(data_dir: &Path) -> PathBuf {
 fn enqueue_open_file_handoff(data_dir: &Path, file_path: &str) -> Result<PathBuf, String> {
     let dir = open_file_handoff_dir(data_dir);
     fs::create_dir_all(&dir).map_err(|e| format!("failed to create handoff dir: {e}"))?;
-    let nonce = generate_desktop_token();
+    let nonce = generate_desktop_token_checked()?;
     let pid = std::process::id();
     let tmp_path = dir.join(format!(".handoff-{pid}-{nonce}.tmp"));
     let final_path = dir.join(format!("open-{pid}-{nonce}.req"));
@@ -874,7 +1127,14 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         );
 
         let port = pick_free_port();
-        let health_nonce = generate_desktop_token();
+        let health_nonce = match generate_desktop_token_checked() {
+            Ok(nonce) => nonce,
+            Err(err) => {
+                push_log(&shared, &err, Some(&log_file));
+                set_status(&shared, false, 0.35, "安全令牌生成失败 / CSPRNG failed", &err, 0);
+                return;
+            }
+        };
         set_status(&shared, false, 0.35, "正在静默拉起本地音频引擎… / Starting local audio engine…", "", port);
 
         let mut cmd = Command::new(&paths.python_exe);
@@ -1150,7 +1410,7 @@ fn get_startup_logs(state: State<'_, Arc<SharedState>>) -> Vec<String> {
     state
         .logs
         .lock()
-        .map(|q| q.iter().cloned().collect())
+        .map(|q| q.iter().map(|line| redact_log_line(line)).collect())
         .unwrap_or_default()
 }
 
@@ -1392,7 +1652,7 @@ fn apply_optional_cdp_options<'a, R: tauri::Runtime, M: Manager<R>>(
         .filter(|p| *p >= 1024)
     {
         builder = builder.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={cdp_port}"
+            "--disable-features=msWebOOUI,msPdfOOUI --remote-debugging-port={cdp_port}"
         ));
         if let Some(dir) = std::env::var_os("BDF_STUDIO_WEBVIEW2_DATA_DIR")
             .filter(|v| !v.is_empty())
@@ -2397,5 +2657,82 @@ mod tests {
         assert_eq!(drained, vec!["/tmp/demo.ustx".to_string()]);
         assert!(!req_path.exists(), "drained request file must be removed");
         assert!(super::drain_open_file_handoff(temp.path()).is_empty());
+    }
+
+    #[test]
+    fn generate_desktop_token_fails_closed_on_csprng_error() {
+        let ok = super::generate_desktop_token_checked().expect("os csprng token");
+        assert_eq!(ok.len(), 64);
+        assert!(ok.chars().all(|c| c.is_ascii_hexdigit()));
+        let err = super::generate_desktop_token_from(|_| Err("entropy pool empty".to_string()));
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn redact_log_line_scrubs_tokens_tracebacks_and_paths() {
+        let redacted = super::redact_log_line(
+            "Leak ?token=SECRET123 Bearer BEARER456 X-BDF-Studio-Token: HDR789 at C:\\Users\\Alice\\file.pt",
+        );
+        assert!(!redacted.contains("SECRET123"));
+        assert!(!redacted.contains("BEARER456"));
+        assert!(!redacted.contains("HDR789"));
+        assert!(!redacted.contains("Alice"));
+        assert_eq!(
+            super::redact_log_line("Traceback (most recent call last):"),
+            "[redacted traceback]"
+        );
+        assert_eq!(
+            super::redact_log_line("  File \"C:\\Users\\Alice\\app.py\", line 42, in run"),
+            "[redacted stack frame]"
+        );
+    }
+
+    #[test]
+    fn stream_child_pipe_caps_oversized_line_memory() {
+        let temp = TempDir::new("pipe_cap");
+        let log_file = temp.path().join("cap.log");
+        let shared = std::sync::Arc::new(super::SharedState::default());
+        let mut huge = vec![b'A'; super::MAX_PIPE_LINE_BYTES + 4096];
+        huge.push(b'\n');
+        huge.extend_from_slice(b"after-huge\n");
+        super::stream_child_pipe(
+            std::io::Cursor::new(huge),
+            std::sync::Arc::clone(&shared),
+            log_file,
+        );
+        let logs: Vec<String> = shared.logs.lock().expect("logs").iter().cloned().collect();
+        assert_eq!(logs.len(), 2);
+        assert!(logs[0].ends_with("[truncated]"));
+        assert!(logs[0].len() <= super::MAX_PIPE_LINE_BYTES + 32);
+        assert_eq!(logs[1], "after-huge");
+    }
+
+    #[test]
+    fn instance_lock_guard_recovers_recycled_pid_with_mismatched_exe() {
+        let temp = TempDir::new("recycled_pid");
+        let lock_path = temp.path().join("runtime").join("tauri_instance.lock");
+        std::fs::create_dir_all(lock_path.parent().unwrap()).expect("create runtime dir");
+        let mut child = spawn_sleeping_child();
+        let child_pid = child.id();
+        // Simulate a recycled PID whose lock file claims it belonged to bdf-studio.exe
+        std::fs::write(&lock_path, format!("{child_pid}\nbdf-studio-fake-owner.exe\n"))
+            .expect("write mismatched exe lock");
+        let acquired = super::InstanceLockGuard::acquire(lock_path.clone());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            acquired.is_ok(),
+            "recycled PID belonging to a different executable must not block startup"
+        );
+    }
+
+    #[test]
+    fn rotate_log_if_oversized_rotates_file() {
+        let temp = TempDir::new("log_rotate");
+        let log_file = temp.path().join("desktop_sidecar.log");
+        std::fs::write(&log_file, "x".repeat(256)).expect("seed oversized log");
+        super::rotate_log_if_oversized(&log_file, 100);
+        assert!(!log_file.exists());
+        assert!(temp.path().join("desktop_sidecar.log.1").is_file());
     }
 }
