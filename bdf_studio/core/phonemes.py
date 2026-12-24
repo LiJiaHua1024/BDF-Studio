@@ -277,6 +277,9 @@ def _rule_based_english(word: str) -> list[str]:
         elif rest.startswith("ow") or rest.startswith("ou"):
             out.extend(["aʊ"])
             i += 2
+        elif rest.startswith("ck"):
+            out.extend(["k"])
+            i += 2
         elif rest.startswith("oy") or rest.startswith("oi"):
             out.extend(["ɔɪ"])
             i += 2
@@ -286,6 +289,9 @@ def _rule_based_english(word: str) -> list[str]:
                 i += 1
                 continue
             if ch == "h" and i > 0 and i == len(word) - 1 and word[i - 1] in "aeiouy":
+                i += 1
+                continue
+            if i + 1 < len(word) and word[i + 1] == ch and ch in "bcdfgklmnprstvz":
                 i += 1
                 continue
             simple = {
@@ -471,11 +477,22 @@ def japanese_moras(text: str) -> list[str]:
     raw = str(text or "").strip()
     if not raw:
         raise PhonemeError("empty Japanese lyric")
-    cleaned = unicodedata.normalize("NFC", convert_japanese_kanji_to_hiragana(_katakana_to_hiragana(raw)))
+    raw_hira = _katakana_to_hiragana(raw)
+    raw_stripped = re.sub(r"[\s，。！？、,.!?・「」『』〜~']+", "", raw_hira)
+    trailing_particle: str | None = None
+    if len(raw_stripped) >= 2 and raw_stripped[-1] == "へ" and (
+        _is_cjk(raw_stripped[-2]) or ("\u3041" <= raw_stripped[-2] <= "\u3096")
+    ):
+        trailing_particle = "e"
+        raw_hira = re.sub(r"へ([\s，。！？、,.!?・「」『』〜~']*)$", r"\1", raw_hira, count=1)
+    elif len(raw_stripped) >= 2 and raw_stripped[-1] == "は" and _is_cjk(raw_stripped[-2]):
+        trailing_particle = "wa"
+        raw_hira = re.sub(r"は([\s，。！？、,.!?・「」『』〜~']*)$", r"\1", raw_hira, count=1)
+    cleaned = unicodedata.normalize("NFC", convert_japanese_kanji_to_hiragana(raw_hira))
     stripped_core = re.sub(r"[\s，。！？、,.!?・「」『』〜~']+", "", cleaned)
-    if stripped_core == "は":
+    if trailing_particle is None and stripped_core == "は":
         return ["wa"]
-    if stripped_core == "へ":
+    if trailing_particle is None and stripped_core == "へ":
         return ["e"]
     moras: list[str] = []
     romaji_buf: list[str] = []
@@ -529,6 +546,8 @@ def japanese_moras(text: str) -> list[str]:
             raise PhonemeError(f"Japanese kanji '{ch}' requires hiragana, katakana, or romaji spelling")
         raise PhonemeError(f"unsupported Japanese lyric character '{ch}' in '{text}'")
     _flush_romaji()
+    if trailing_particle is not None:
+        moras.append(trailing_particle)
     if not moras:
         raise PhonemeError("empty Japanese lyric")
     return moras
@@ -728,6 +747,8 @@ def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phone
         vowel_anchor = cursor
     else:
         pre_ms = min(90.0, max(40.0, 45.0 + 7.5 * max(0, len(pre_tokens) - 1))) if pre_tokens else 0.0
+        if pre_tokens and duration_ms < 40.0:
+            pre_ms = min(pre_ms, duration_ms * 0.5)
         step = pre_ms / max(1, len(pre_tokens))
         cursor = -pre_ms
         for token in pre_tokens:
@@ -800,6 +821,19 @@ def build_timed_phonemes_from_symbols(
             )
             for idx, sym in enumerate(syms)
         ]
+
+    prev_explicit: float | None = None
+    for offset in raw_offsets:
+        if offset is None:
+            continue
+        val = float(offset)
+        if not math.isfinite(val):
+            raise PhonemeError("explicit phoneme offsets must be finite")
+        if prev_explicit is not None and val < prev_explicit:
+            raise PhonemeError("explicit phoneme offsets must be monotonically non-decreasing")
+        if val >= note_ms:
+            raise PhonemeError(f"explicit phoneme offset {val}ms exceeds note duration {note_ms}ms")
+        prev_explicit = val
 
     first_vowel = next((idx for idx, is_v in enumerate(vowels) if is_v), None)
     starts: list[float] = []

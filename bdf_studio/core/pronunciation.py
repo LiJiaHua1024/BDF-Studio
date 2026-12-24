@@ -14,6 +14,7 @@ from typing import Any
 
 from pypinyin import Style, pinyin
 
+from bdf_studio.core.freeze import FrozenTrackLockError
 from bdf_studio.core.models import Project, effective_note_language
 from bdf_studio.core.phonemes import (
     YUE_CODAS,
@@ -349,6 +350,8 @@ def apply_pronunciation_override(project: Project, track_id: str, note_id: str, 
     sub-syllable onset/final tokens instead of being limited to SoulX phoneset checks.
     """
     track = project.track(track_id)
+    if track.frozen is not None:
+        raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing pronunciation")
     note = track.note(note_id)
     language = effective_note_language(note, track)
     candidate = _candidate_lookup(note.lyric, language, syllable)
@@ -367,6 +370,8 @@ def apply_pronunciation_override(project: Project, track_id: str, note_id: str, 
 def apply_manual_phoneme_override(project: Project, track_id: str, note_id: str, symbols: list[str]):
     """Apply validated arbitrary manual phoneme symbols using exact project timing."""
     track = project.track(track_id)
+    if track.frozen is not None:
+        raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing pronunciation")
     note = track.note(note_id)
     tokens = tokens_from_symbols(list(symbols))
     duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
@@ -378,6 +383,8 @@ def apply_manual_phoneme_override(project: Project, track_id: str, note_id: str,
 def reset_pronunciation_override(project: Project, track_id: str, note_id: str):
     """Clear manual pronunciation timing so the normal lyric tokenizer is used again."""
     track = project.track(track_id)
+    if track.frozen is not None:
+        raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing pronunciation")
     note = track.note(note_id)
     note.phonemes = []
     project.touch()

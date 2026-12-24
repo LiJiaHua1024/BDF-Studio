@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import builtins
+import json
+import math
 from pathlib import Path
 
 from .models import Project, Track
-from .platform_utils import safe_project_id
+from .platform_utils import read_text_shared, safe_project_id
 
 
 def normalize_project_tags(values) -> list[str]:
@@ -95,27 +97,58 @@ class ProjectStore:
             "error": f"stored project file is unreadable or invalid: {path.name}",
         }
 
+    @staticmethod
+    def _fast_project_summary(path: Path) -> dict:
+        raw = json.loads(read_text_shared(path, encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("project document must be a JSON object")
+        project_id = raw.get("id")
+        title = raw.get("title")
+        tracks = raw.get("tracks")
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ValueError("missing project id")
+        if not isinstance(title, str):
+            raise ValueError("missing project title")
+        if not isinstance(tracks, list) or not all(isinstance(item, dict) for item in tracks):
+            raise ValueError("invalid tracks list")
+        raw_bpm = raw.get("bpm", 120.0)
+        if isinstance(raw_bpm, bool):
+            raise ValueError("invalid bpm")
+        bpm = float(raw_bpm)
+        if not math.isfinite(bpm) or not 1.0 <= bpm <= 360.0:
+            raise ValueError("bpm out of range")
+        raw_updated = raw.get("updated_at")
+        if raw_updated is None:
+            updated_at = path.stat().st_mtime
+        elif isinstance(raw_updated, bool):
+            raise ValueError("invalid updated_at")
+        else:
+            updated_at = float(raw_updated)
+            if not math.isfinite(updated_at):
+                raise ValueError("non-finite updated_at")
+        metadata = raw.get("metadata")
+        if metadata is None:
+            metadata = {}
+        elif not isinstance(metadata, dict):
+            raise ValueError("invalid metadata")
+        return {
+            "id": project_id,
+            "title": title,
+            "bpm": bpm,
+            "track_count": len(tracks),
+            "updated_at": updated_at,
+            "pinned": bool(metadata.get("pinned")),
+            "tags": normalize_project_tags(metadata.get("tags", [])),
+            "folders": normalize_project_folders(metadata.get("folders", [])),
+        }
+
     def list(self) -> builtins.list[dict]:
         projects = []
         for path in self.root.glob("*.bdfproj"):
             try:
                 if not path.exists():
                     continue
-                project = Project.load(path)
-                metadata = project.metadata or {}
-                tags = normalize_project_tags(metadata.get("tags", []))
-                projects.append(
-                    {
-                        "id": project.id,
-                        "title": project.title,
-                        "bpm": project.bpm,
-                        "track_count": len(project.tracks),
-                        "updated_at": project.updated_at,
-                        "pinned": bool(metadata.get("pinned")),
-                        "tags": tags,
-                        "folders": normalize_project_folders(metadata.get("folders", [])),
-                    }
-                )
+                projects.append(self._fast_project_summary(path))
             except Exception:
                 projects.append(self.corrupt_project_summary(path))
                 continue

@@ -882,7 +882,15 @@ def resolve_note_diffsinger_phonemes(
             raise PhonemeError(f"no English DiffSinger phonemes resolved for '{raw}'")
         return phones, False
     if lang in {"yue", "cantonese", "zh-hk"}:
-        return _resolve_cantonese_text(raw, resources, jyutping_overrides=[jyutping_override] if jyutping_override else None), False
+        override_list: list[str] | None = None
+        if jyutping_override:
+            override_list = [part for part in str(jyutping_override).strip().split() if part]
+            han_chars = [ch for ch in raw if "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff"]
+            if han_chars and len(override_list) != len(han_chars):
+                raise PhonemeError(
+                    f"jyutping_override count ({len(override_list)}) does not match Cantonese lyric length ({len(han_chars)}) for '{raw}'"
+                )
+        return _resolve_cantonese_text(raw, resources, jyutping_overrides=override_list), False
 
     normalized_raw = raw.replace("\u2019", "'").replace("\u2018", "'")
     if lang in {"mixed", "multilingual", "zh-en", "en-zh"}:

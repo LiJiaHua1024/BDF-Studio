@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 _CJK_HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff々]")
 
@@ -14,6 +15,8 @@ _COMPOUND_READINGS: tuple[tuple[str, str], ...] = tuple(
             "京都": "きょうと",
             "日本": "にほん",
             "先生": "せんせい",
+            "上手": "じょうず",
+            "下手": "へた",
             "大阪": "おおさか",
             "横浜": "よこはま",
             "北海道": "ほっかいどう",
@@ -928,11 +931,21 @@ _KATAKANA_RE_MAP = str.maketrans(
 )
 
 
-def _optional_pykakasi_hiragana(fragment: str) -> str:
+@lru_cache(maxsize=1)
+def _get_pykakasi():
     try:
         import pykakasi  # type: ignore
 
-        kks = pykakasi.kakasi()
+        return pykakasi.kakasi()
+    except Exception:
+        return None
+
+
+def _optional_pykakasi_hiragana(fragment: str) -> str:
+    try:
+        kks = _get_pykakasi()
+        if kks is None:
+            return fragment
         return "".join(str(item.get("hira") or item.get("orig") or "") for item in kks.convert(fragment)).translate(_KATAKANA_RE_MAP)
     except Exception:
         return fragment
@@ -981,6 +994,23 @@ def convert_japanese_kanji_to_hiragana(text: str) -> str:
             idx += 1
             continue
 
+        # For contiguous kanji spans not covered by the curated compound table,
+        # prefer a cached whole-span pykakasi conversion so compound readings
+        # are preserved instead of degrading into per-character fallbacks.
+        span_end = idx + 1
+        while span_end < length and _CJK_HAN_RE.match(raw[span_end]) and raw[span_end] != "々":
+            if any(raw.startswith(compound, span_end) for compound, _ in _COMPOUND_READINGS):
+                break
+            span_end += 1
+        if span_end - idx >= 2:
+            span = raw[idx:span_end]
+            span_converted = _optional_pykakasi_hiragana(span)
+            if span_converted != span and not _CJK_HAN_RE.search(span_converted):
+                out.append(span_converted)
+                last_converted = span_converted
+                idx = span_end
+                continue
+
         single = _SINGLE_KANJI_READINGS.get(ch)
         if single is not None:
             out.append(single)
@@ -988,7 +1018,7 @@ def convert_japanese_kanji_to_hiragana(text: str) -> str:
             idx += 1
             continue
 
-        # Fallback to pykakasi if available in the local Python environment.
+        # Fallback to cached pykakasi if available in the local Python environment.
         converted_char = _optional_pykakasi_hiragana(ch)
         out.append(converted_char)
         last_converted = converted_char if converted_char != ch else ""

@@ -173,10 +173,15 @@ def _detect_track_language(notes: list[Note]) -> str:
     return "zh"
 
 
+MAX_SVP_FILE_BYTES = 64 * 1024 * 1024
+
+
 def import_svp(path: Path, title: str | None = None) -> Project:
     """Import a Synthesizer V Studio JSON project (.svp) into an BDF Studio Project."""
     path = Path(path)
     try:
+        if path.stat().st_size > MAX_SVP_FILE_BYTES:
+            raise ValueError("SVP project file exceeds maximum supported size")
         raw = json.loads(path.read_text(encoding="utf-8").lstrip("\ufeff"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise _svp_error(str(exc)) from exc

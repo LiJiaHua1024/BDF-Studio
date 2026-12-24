@@ -129,9 +129,14 @@ def _pitch_points(raw_pitch) -> list[EnvelopePoint]:
     return sorted(points, key=lambda point: point.ticks)
 
 
+MAX_UFDATA_FILE_BYTES = 64 * 1024 * 1024
+
+
 def import_ufdata(path: Path, title: str | None = None, *, default_title: str | None = None) -> Project:
     """Import a UtaFormatix `.ufdata` JSON project at 480 ticks/beat."""
     path = Path(path)
+    if path.stat().st_size > MAX_UFDATA_FILE_BYTES:
+        raise ValueError("Ufdata project file exceeds maximum supported size")
     try:
         raw = json.loads(path.read_text(encoding="utf-8").lstrip("\ufeff"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

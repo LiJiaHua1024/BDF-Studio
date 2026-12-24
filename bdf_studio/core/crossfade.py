@@ -50,8 +50,17 @@ def crossfade_intervals(track: Track, clip: AudioClip) -> list[CrossfadeInterval
 def crossfade_gain_at(track: Track, clip: AudioClip, position_ticks: float) -> float:
     """Evaluate the automatic equal-power crossfade gain at a timeline position."""
     gain = 1.0
+    clip_end = (
+        clip.start_ticks + clip.duration_ticks
+        if clip.duration_ticks is not None and clip.duration_ticks > 0
+        else None
+    )
     for interval in crossfade_intervals(track, clip):
-        if position_ticks < interval.start_ticks or position_ticks > interval.end_ticks:
+        if position_ticks < interval.start_ticks:
+            continue
+        if position_ticks > interval.end_ticks:
+            if interval.role == "outgoing" and clip_end is not None and interval.end_ticks >= clip_end:
+                return 0.0
             continue
         span = max(1e-9, interval.end_ticks - interval.start_ticks)
         progress = max(0.0, min(1.0, (position_ticks - interval.start_ticks) / span))

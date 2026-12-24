@@ -76,6 +76,7 @@ class _RawMusicNote:
     lyric_texts: dict[str, str] = field(default_factory=dict)
     tie_start: bool = False
     tie_stop: bool = False
+    slur_active: bool = False
 
     @property
     def end_ticks(self) -> int:
@@ -311,15 +312,21 @@ def _merge_ties(events: list[_RawMusicNote]) -> list[_RawMusicNote]:
         ordered = sorted(bucket, key=lambda event: (event.start_ticks, not event.tie_stop, event.order))
         open_by_end: dict[int, list[_RawMusicNote]] = {}
         for event in ordered:
-            queue = open_by_end.get(event.start_ticks)
+            matched_key = None
+            for delta in (0, -1, 1):
+                candidate_key = event.start_ticks + delta
+                if open_by_end.get(candidate_key):
+                    matched_key = candidate_key
+                    break
+            queue = open_by_end.get(matched_key) if matched_key is not None else None
             if event.tie_stop and queue:
                 prior = queue.pop(0)
-                if not queue:
-                    open_by_end.pop(event.start_ticks, None)
+                if not queue and matched_key is not None:
+                    open_by_end.pop(matched_key, None)
                 merged_texts = {**event.lyric_texts, **prior.lyric_texts}
                 merged = _RawMusicNote(
                     start_ticks=prior.start_ticks,
-                    duration_ticks=event.end_ticks - prior.start_ticks,
+                    duration_ticks=max(1, event.end_ticks - prior.start_ticks),
                     pitch=prior.pitch,
                     lyric=prior.lyric or event.lyric,
                     voice=prior.voice,
@@ -328,6 +335,7 @@ def _merge_ties(events: list[_RawMusicNote]) -> list[_RawMusicNote]:
                     order=prior.order,
                     tie_start=event.tie_start,
                     tie_stop=False,
+                    slur_active=prior.slur_active or event.slur_active,
                 )
                 if event.tie_start:
                     open_by_end.setdefault(merged.end_ticks, []).append(merged)
@@ -359,7 +367,17 @@ def _infer_vocal_language(events: list[_RawMusicNote]) -> str:
 
 
 def _monophonic_vocal_notes(events: list[_RawMusicNote]) -> list[Note]:
-    notes = [Note(start_ticks=e.start_ticks, duration_ticks=e.duration_ticks, pitch=e.pitch, lyric=e.lyric, lyric_verses=dict(e.lyric_texts)) for e in sorted(events, key=lambda item: (item.start_ticks, item.pitch, item.order))]
+    notes = [
+        Note(
+            start_ticks=e.start_ticks,
+            duration_ticks=e.duration_ticks,
+            pitch=e.pitch,
+            lyric=e.lyric,
+            lyric_verses=dict(e.lyric_texts),
+            techniques=["slur"] if e.slur_active else [],
+        )
+        for e in sorted(events, key=lambda item: (item.start_ticks, item.pitch, item.order))
+    ]
     overlapped_ids: set[str] = set()
     latest_end = -1
     for note in notes:
@@ -496,6 +514,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
     imported_parts = 0
     grace_imported = 0
     grace_dropped = 0
+    slur_count = 0
     verse_parts: dict[str, dict[str, object]] = {}
     global_verses: set[str] = set()
     requested_verse = str(lyric_verse) if lyric_verse not in (None, "") else ""
@@ -515,6 +534,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         order = 0
         events: list[_RawMusicNote] = []
         pending_graces: list[_RawMusicNote] = []
+        active_slurs: dict[tuple[str, str], int] = {}
         part_first_sig: tuple[int, int] | None = None
 
         for measure_index, measure in enumerate(_children(part, "measure")):
@@ -598,11 +618,26 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                         continue
                     pitch = _pitch_value(element)
                     tie_types = {tie.attrib.get("type", "").strip().lower() for tie in _children(element, "tie")}
+                    slur_starts = 0
+                    slur_stops = 0
                     for notations in _children(element, "notations"):
                         for tied in _children(notations, "tied"):
                             tied_type = tied.attrib.get("type", "").strip().lower()
                             if tied_type:
                                 tie_types.add(tied_type)
+                        for slur in _children(notations, "slur"):
+                            slur_type = slur.attrib.get("type", "").strip().lower()
+                            if slur_type == "start":
+                                slur_starts += 1
+                            elif slur_type == "stop":
+                                slur_stops += 1
+                    voice_key = (_text(element, "voice") or "1", _text(element, "staff") or "1")
+                    if slur_starts:
+                        slur_count += slur_starts
+                        active_slurs[voice_key] = active_slurs.get(voice_key, 0) + slur_starts
+                    is_slurred = active_slurs.get(voice_key, 0) > 0
+                    if slur_stops:
+                        active_slurs[voice_key] = max(0, active_slurs.get(voice_key, 0) - slur_stops)
                     texts = _lyric_texts(element)
                     first_verse = sorted(texts, key=_verse_sort_key)[0] if texts else ""
                     events.append(_RawMusicNote(
@@ -610,12 +645,13 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
                         duration_ticks=duration,
                         pitch=pitch,
                         lyric=texts.get(first_verse, ""),
-                        voice=_text(element, "voice") or "1",
-                        staff=_text(element, "staff") or "1",
+                        voice=voice_key[0],
+                        staff=voice_key[1],
                         order=order,
                         lyric_texts=texts,
                         tie_start="start" in tie_types,
                         tie_stop="stop" in tie_types,
+                        slur_active=is_slurred,
                     ))
                     order += 1
                 elif kind in {"backup", "forward"}:
@@ -691,6 +727,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         "imported": grace_imported,
         "dropped_without_preceding_room": grace_dropped,
     }
+    project.metadata["musicxml_import"]["slurs"] = slur_count
 
     if pickup_pad_ticks > 0:
         # Right-align the pickup measure to the end of bar 0 so bar 1 begins on an exact bar boundary.

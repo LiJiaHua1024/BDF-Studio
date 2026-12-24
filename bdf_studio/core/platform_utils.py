@@ -27,13 +27,18 @@ def subprocess_no_window_kwargs() -> dict[str, int]:
 
 
 def env_get(name: str, default: str | None = None) -> str | None:
-    """Read a ``BDF_STUDIO_*`` environment variable."""
+    """Read a ``BDF_STUDIO_*`` environment variable with cross-OS lowercase fallback."""
     suffix = str(name)
     if suffix.startswith("BDF_STUDIO_"):
         suffix = suffix[len("BDF_STUDIO_") :]
+    elif suffix.startswith("bdf_studio_"):
+        suffix = suffix[len("bdf_studio_") :]
     primary = os.environ.get(f"BDF_STUDIO_{suffix}")
     if primary is not None:
         return primary
+    lower_alias = os.environ.get(f"bdf_studio_{suffix.lower()}")
+    if lower_alias is not None:
+        return lower_alias
     return default
 
 
@@ -169,14 +174,15 @@ def atomic_replace(
             if moved_aside:
                 try:
                     os.rename(src, dst)
-                except OSError:
+                except OSError as exc:
+                    if isinstance(exc, PermissionError):
+                        last_error = exc
                     try:
                         os.replace(backup, dst)
                     except OSError:
-                        try:
-                            backup.unlink(missing_ok=True)
-                        except OSError:
-                            pass
+                        # Preserve the backup file on disk on double failure so the
+                        # original destination content is never permanently destroyed.
+                        pass
                 else:
                     try:
                         backup.unlink(missing_ok=True)
@@ -243,7 +249,7 @@ def atomic_write_text(
     content: str,
     *,
     encoding: str = "utf-8",
-    fsync: bool = False,
+    fsync: bool = True,
 ) -> None:
     """Write text atomically using a unique sibling temporary file."""
     target = Path(path)
@@ -264,7 +270,7 @@ def atomic_write_bytes(
     path: Path,
     data: bytes,
     *,
-    fsync: bool = False,
+    fsync: bool = True,
 ) -> Path:
     """Write binary bytes atomically using a unique sibling temporary file."""
     target = Path(path)
@@ -611,17 +617,37 @@ def _is_ascii_path(path: Path) -> bool:
 
 def configure_torch_compile_cache(subdir: str = "torchinductor") -> Path:
     """Configure persistent TorchInductor/Triton disk caches (ASCII-safe on Windows)."""
+    import tempfile
+
+    def _safe_mkdir(path: Path) -> bool:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            return True
+        except OSError:
+            return False
+
     existing = (os.environ.get("TORCHINDUCTOR_CACHE_DIR") or "").strip()
     if existing:
         cache_dir = Path(existing).expanduser()
-        cache_dir.mkdir(parents=True, exist_ok=True)
+        if not _safe_mkdir(cache_dir):
+            fallback = Path(tempfile.gettempdir()) / "bdf-studio-cache" / subdir
+            if _safe_mkdir(fallback):
+                cache_dir = fallback
+                os.environ["TORCHINDUCTOR_CACHE_DIR"] = str(cache_dir)
     else:
         explicit = (env_get("BDF_STUDIO_TORCH_CACHE_DIR", "") or "").strip()
         if explicit:
             cache_dir = Path(explicit).expanduser()
-            cache_dir.mkdir(parents=True, exist_ok=True)
+            if not _safe_mkdir(cache_dir):
+                fallback = Path(tempfile.gettempdir()) / "bdf-studio-cache" / subdir
+                if _safe_mkdir(fallback):
+                    cache_dir = fallback
         else:
-            candidate = runtime_cache_dir(subdir)
+            try:
+                candidate = runtime_cache_dir(subdir)
+            except OSError:
+                candidate = Path(tempfile.gettempdir()) / "bdf-studio-cache" / subdir
+                _safe_mkdir(candidate)
             if is_windows() and not _is_ascii_path(candidate):
                 # Triton / MSVC cl.exe on Windows can fail or generate broken paths when
                 # cache directories contain non-ASCII characters (e.g. CJK user profiles).
@@ -651,11 +677,8 @@ def configure_torch_compile_cache(subdir: str = "torchinductor") -> Path:
     os.environ.setdefault("TORCHINDUCTOR_FX_GRAPH_CACHE", "1")
     if not os.environ.get("TRITON_CACHE_DIR"):
         triton_dir = cache_dir.parent / "triton"
-        try:
-            triton_dir.mkdir(parents=True, exist_ok=True)
+        if _safe_mkdir(triton_dir):
             os.environ["TRITON_CACHE_DIR"] = str(triton_dir)
-        except OSError:
-            pass
     return cache_dir
 
 

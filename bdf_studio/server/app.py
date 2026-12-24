@@ -1880,7 +1880,16 @@ def merge_unacknowledged_render_outputs(current: Project, incoming: Project) -> 
             intentionally_reverted_vc_render = bool(
                 not stale_incoming
                 and not vc_job_unacked
-                and (vc_render_job_id is None or vc_job_acknowledged or track_job_acknowledged)
+                and (
+                    intentionally_reverted_track_render
+                    or vc_job_acknowledged
+                    or (vc_render_job_id is None and track_job_acknowledged)
+                    or (
+                        vc_render_job_id is None
+                        and track_render_job_id is None
+                        and bool(acknowledged_jobs)
+                    )
+                )
                 and (
                     (incoming_vc.render_path is None and incoming_rev == 0)
                     or incoming_rev < current_rev

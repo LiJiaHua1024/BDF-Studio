@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import time
@@ -438,6 +439,32 @@ class LocalTemplateLibrary:
         self.projects_root = Path(projects_root) if projects_root is not None else None
         self.root.mkdir(parents=True, exist_ok=True)
         self.instances_root.mkdir(parents=True, exist_ok=True)
+        self.cleanup_stale_staging_dirs(max_age_seconds=3600.0)
+
+    def cleanup_stale_staging_dirs(self, *, max_age_seconds: float = 0.0) -> int:
+        """Remove orphaned ``.tmp-*`` and ``.import-*`` staging directories left by crashes."""
+        removed = 0
+        now = time.time()
+        try:
+            entries = list(self.root.iterdir())
+        except OSError:
+            return 0
+        for entry in entries:
+            name = entry.name
+            if not (name.startswith(".tmp-") or name.startswith(".import-")):
+                continue
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            if max_age_seconds > 0.0:
+                try:
+                    if now - entry.stat().st_mtime < max_age_seconds:
+                        continue
+                except OSError:
+                    continue
+            shutil.rmtree(entry, ignore_errors=True)
+            if not entry.exists():
+                removed += 1
+        return removed
 
     def _template_dir(self, template_id: str) -> Path:
         safe = "".join(ch for ch in template_id if ch.isalnum() or ch in {"_", "-"})
@@ -962,13 +989,26 @@ class LocalTemplateLibrary:
             shutil.rmtree(target_dir, ignore_errors=True)
             return
 
-        for file_path in sorted(target_dir.rglob("*"), reverse=True):
-            if file_path.is_file() or file_path.is_symlink():
-                if file_path.resolve(strict=False) not in still_referenced:
+        for dirpath, dirnames, filenames in os.walk(target_dir, topdown=False, followlinks=False):
+            current = Path(dirpath)
+            for fname in filenames:
+                file_path = current / fname
+                if file_path.is_symlink():
                     file_path.unlink(missing_ok=True)
-            elif file_path.is_dir():
+                    continue
                 try:
-                    file_path.rmdir()
+                    resolved = file_path.resolve(strict=False)
+                except OSError:
+                    resolved = file_path
+                if resolved not in still_referenced:
+                    file_path.unlink(missing_ok=True)
+            for dname in dirnames:
+                sub_dir = current / dname
+                if sub_dir.is_symlink():
+                    sub_dir.unlink(missing_ok=True)
+                    continue
+                try:
+                    sub_dir.rmdir()
                 except OSError:
                     pass
         try:

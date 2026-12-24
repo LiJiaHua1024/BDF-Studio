@@ -646,8 +646,8 @@ def apply_falsetto_envelope(audio: np.ndarray, sample_rate: int, project: Projec
     upper_cut = min(2200.0, sample_rate * 0.35)
     chest_sos = signal.butter(2, chest_cut, btype="lowpass", fs=sample_rate, output="sos")
     upper_sos = signal.butter(2, upper_cut, btype="lowpass", fs=sample_rate, output="sos")
-    chest = signal.sosfiltfilt(chest_sos, source, axis=0)
-    lowpassed_upper = signal.sosfiltfilt(upper_sos, source, axis=0)
+    chest = _safe_sosfiltfilt(signal, chest_sos, source)
+    lowpassed_upper = _safe_sosfiltfilt(signal, upper_sos, source)
     upper = source - lowpassed_upper
     compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)

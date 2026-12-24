@@ -39,6 +39,8 @@ def validate_vocal_paste_note_payload(payload: dict[str, Any]) -> None:
     for int_field in ("start_ticks", "duration_ticks", "pitch", "velocity"):
         if int_field in payload and isinstance(payload[int_field], bool):
             raise ValueError(f"vocal paste note {int_field} must be an integer, not boolean")
+    if "pitch_modulation" in payload and isinstance(payload["pitch_modulation"], bool):
+        raise ValueError("vocal paste note pitch_modulation must be numeric, not boolean")
     if "start_ticks" in payload and payload["start_ticks"] is not None:
         try:
             st_val = float(payload["start_ticks"])

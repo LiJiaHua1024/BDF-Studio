@@ -151,6 +151,13 @@ class Note(BaseModel):
             raise ValueError("note start_ticks must be nonnegative")
         return value
 
+    @field_validator("pitch_modulation", mode="before")
+    @classmethod
+    def pitch_modulation_not_bool(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("note pitch_modulation must be numeric, not bool")
+        return value
+
     @field_validator("pitch_modulation")
     @classmethod
     def pitch_modulation_finite(cls, value: float) -> float:

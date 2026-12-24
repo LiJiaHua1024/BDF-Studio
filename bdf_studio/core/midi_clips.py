@@ -475,6 +475,8 @@ def split_midi_clip(project: Project, clip_id: str, split_ticks: int) -> tuple[M
     outside either visible clip; this explicit bounded behavior preserves playback.
     """
     track, clip = find_midi_clip(project, clip_id)
+    if isinstance(split_ticks, bool) or (isinstance(split_ticks, float) and not split_ticks.is_integer()):
+        raise ValueError("split_ticks must be an integer")
     split_ticks = int(split_ticks)
     end = clip.end_ticks
     if split_ticks <= clip.start_ticks or split_ticks >= end:

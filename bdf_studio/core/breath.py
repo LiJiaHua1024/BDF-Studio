@@ -246,7 +246,15 @@ def apply_breath_events(
     vocal_rms = max(0.0, _active_vocal_rms(_mono(processed)))
     applied = 0
     skipped: list[str] = []
+    disabled_clip_ranges = [
+        (int(clip.start_ticks), int(clip.start_ticks) + int(clip.duration_ticks))
+        for clip in (track.vocal_clips or [])
+        if clip.disabled and int(clip.duration_ticks) > 0
+    ]
     for breath in events:
+        if any(c_start <= int(breath.start_ticks) < c_end for c_start, c_end in disabled_clip_ranges):
+            skipped.append(breath.id)
+            continue
         start_seconds = project.ticks_to_seconds(breath.start_ticks)
         duration_seconds = project.tick_duration_seconds(breath.start_ticks, max(1, breath.duration_ticks))
         first = int(round(start_seconds * sample_rate))

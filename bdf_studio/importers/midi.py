@@ -22,11 +22,11 @@ from bdf_studio.core.models import (
 MAX_MIDI_TRACKS = 256
 MAX_MIDI_EVENTS = 500_000
 MAX_MIDI_NOTES = 100_000
-_MIDI_META_CHARSETS = ("utf-8", "gb18030", "cp932", "latin-1")
+_MIDI_META_CHARSETS = ("utf-8", "gb2312", "cp932", "gb18030", "latin-1")
 
 
 def _decode_midi_meta_text(raw: str) -> str:
-    """Decode lossless latin-1 MIDI meta text using UTF-8 -> GB18030/GBK -> Shift-JIS -> Latin-1."""
+    """Decode lossless latin-1 MIDI meta text using UTF-8 -> GB2312 -> Shift-JIS -> GB18030 -> Latin-1."""
     if not raw:
         return ""
     try:

@@ -685,6 +685,9 @@ def duplicate_track(project: Project, track_id: str, name: str | None = None) ->
         midi_clip.id = new_id("midiclip")
         for midi_note in midi_clip.notes:
             midi_note.id = new_id("mnote")
+        for curve_points in (midi_clip.controller_curves or {}).values():
+            for point in curve_points:
+                point.id = new_id("midicc")
     for effect in duplicate.effects:
         effect.id = new_id("fx")
     for voice in duplicate.unison_voices:
@@ -922,7 +925,80 @@ def delete_track(project: Project, track_id: str) -> bool:
     except Exception:
         project.tracks = original_tracks
         raise
+    project.touch()
     return True
+
+
+def transpose_track_pitch_automation(track: Track, semitones: int) -> None:
+    """Shift explicit absolute-pitch automation anchors alongside track transposition."""
+    shift = float(semitones)
+    if shift == 0.0:
+        return
+    for automation in [track.automation, *[clip.automation for clip in (track.vocal_clips or [])]]:
+        for point in automation.pitch_cents:
+            if point.absolute_pitch is not None:
+                point.absolute_pitch = max(0.0, min(127.0, float(point.absolute_pitch) + shift))
+
+
+def crop_audio_clip_temporal_metadata(
+    project: Project,
+    clip: AudioClip,
+    old_start_ticks: int,
+    old_duration_ticks: int,
+    slice_start_ticks: int,
+    slice_duration_ticks: int,
+    *,
+    fresh_ids: bool = False,
+) -> None:
+    """Trim and re-origin clip-local warp markers, beats, downbeats, and lyrics after cropping/splitting."""
+    if slice_start_ticks == old_start_ticks and slice_duration_ticks == old_duration_ticks:
+        return
+    crop_offset_sec = max(0.0, project.seconds_between_ticks(old_start_ticks, slice_start_ticks))
+    crop_dur_sec = max(0.0, project.tick_duration_seconds(slice_start_ticks, slice_duration_ticks))
+    crop_end_sec = crop_offset_sec + crop_dur_sec
+    delta_ticks = slice_start_ticks - old_start_ticks
+
+    if clip.beat_times:
+        clip.beat_times = [
+            round(max(0.0, float(t) - crop_offset_sec), 6)
+            for t in clip.beat_times
+            if crop_offset_sec - 1e-6 <= float(t) <= crop_end_sec + 1e-6
+        ]
+    if clip.downbeat_times:
+        clip.downbeat_times = [
+            round(max(0.0, float(t) - crop_offset_sec), 6)
+            for t in clip.downbeat_times
+            if crop_offset_sec - 1e-6 <= float(t) <= crop_end_sec + 1e-6
+        ]
+    if clip.transcribed_lyrics:
+        trimmed_lyrics = []
+        for ly in clip.transcribed_lyrics:
+            if float(ly.end) <= crop_offset_sec + 1e-6 or float(ly.start) >= crop_end_sec - 1e-6:
+                continue
+            new_s = round(max(0.0, float(ly.start) - crop_offset_sec), 6)
+            new_e = round(min(crop_dur_sec, float(ly.end) - crop_offset_sec), 6)
+            if new_e > new_s + 1e-6:
+                trimmed_lyrics.append(ly.model_copy(update={"start": new_s, "end": new_e}))
+        clip.transcribed_lyrics = trimmed_lyrics
+    if clip.warp_markers:
+        trimmed_markers = []
+        for marker in clip.warp_markers:
+            new_src = round(float(marker.source_seconds) - crop_offset_sec, 6)
+            new_tgt = round(float(marker.target_seconds) - crop_offset_sec, 6)
+            if new_tgt < -1e-6 or new_tgt > crop_dur_sec + 1e-6:
+                continue
+            new_src = 0.0 if abs(new_src) < 1e-6 else new_src
+            new_tgt = 0.0 if abs(new_tgt) < 1e-6 else new_tgt
+            updates: dict[str, Any] = {
+                "source_seconds": new_src,
+                "target_seconds": new_tgt,
+            }
+            if marker.target_ticks is not None:
+                updates["target_ticks"] = round(float(marker.target_ticks) - float(delta_ticks), 6)
+            if fresh_ids:
+                updates["id"] = new_id("warp")
+            trimmed_markers.append(marker.model_copy(update=updates))
+        clip.warp_markers = trimmed_markers
 
 
 def reorder_track(project: Project, track_id: str, index: int) -> Track:
@@ -1042,9 +1118,14 @@ def update_note(project: Project, track_id: str, note_id: str, patch: dict[str, 
                     continue
                 if expanded_start < other.end_ticks and expanded_end > other.start_ticks:
                     raise ValueError("note extends outside its vocal clip into an adjacent vocal clip")
+    prior_notes = list(track.notes)
     track.notes = [updated if item.id == note_id else item for item in track.notes]
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
-    validate_project(project)
+    try:
+        validate_project(project)
+    except Exception:
+        track.notes = prior_notes
+        raise
     return updated
 
 
@@ -1104,7 +1185,15 @@ def _split_phonemes_at_vowel(phonemes: list[Phoneme], split_ms: float) -> tuple[
 
     source = ordered[split_index]
     vowel_end = source.start_ms + source.duration_ms
-    second = [Phoneme(symbol=source.symbol, start_ms=0.0, duration_ms=vowel_end - split_ms, is_vowel=True)]
+    second = [
+        Phoneme(
+            symbol=source.symbol,
+            start_ms=0.0,
+            duration_ms=vowel_end - split_ms,
+            is_vowel=True,
+            locked=bool(source.locked),
+        )
+    ]
     cursor = second[0].duration_ms
     for phoneme in ordered[split_index + 1:]:
         continuation = phoneme.model_copy(deep=True)
@@ -1227,9 +1316,14 @@ def split_note(project: Project, track_id: str, note_id: str, split_ticks: int) 
     track = project.track(track_id)
     note = track.note(note_id)
     first, second = split_note_object(project, track, note, split_ticks)
+    prior_notes = list(track.notes)
     track.notes = [item for item in track.notes if item.id != note.id] + [first, second]
     track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
-    validate_project(project)
+    try:
+        validate_project(project)
+    except Exception:
+        track.notes = prior_notes
+        raise
     return first, second
 
 
@@ -1381,6 +1475,9 @@ def merge_notes(project: Project, track_id: str, note_ids: list[str]) -> Note:
     for left, right in zip(notes, notes[1:], strict=False):
         if left.end_ticks != right.start_ticks:
             raise ValueError("only exactly contiguous selected notes can be merged; include intervening notes or close gaps first")
+    distinct_clip_ids = {note.clip_id for note in notes}
+    if len(distinct_clip_ids) > 1:
+        raise ValueError("notes from different vocal clips cannot be merged")
     if len({note.velocity for note in notes}) != 1:
         raise ValueError("notes with different velocities cannot be merged truthfully into one velocity yet")
     if len({note.pitch_snap_first for note in notes}) != 1:
@@ -1413,88 +1510,98 @@ def merge_notes(project: Project, track_id: str, note_ids: list[str]) -> Note:
     else:
         merged.techniques = sorted({technique for note in notes for technique in note.techniques if technique != "continuation"})
 
-    if any(note.lyric.strip() == "-" and not note.phonemes for note in notes):
-        ensure_ordered_note_phonemes(
-            track.notes,
-            lambda item: effective_note_language(item, track),
-            lambda item: project.tick_duration_seconds(item.start_ticks, item.duration_ticks) * 1000.0,
-            require_beat_anchor=not track_allows_flexible_phoneme_timing(track),
-        )
-    merged_phonemes: list[Phoneme] = []
-    merged_pitch: list[PitchPoint] = []
-    base_pitch = first.pitch
-    flexible = track_allows_flexible_phoneme_timing(track)
-    for index, note in enumerate(notes):
-        note_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
-        if note.lyric.strip() != "-" and (note.lyric.strip() or note.phonemes):
-            ensure_note_phonemes(
-                note,
-                effective_note_language(note, track),
-                note_duration_ms,
-                require_beat_anchor=not flexible,
+    prior_notes = [n.model_copy(deep=True) for n in track.notes]
+    try:
+        if any(note.lyric.strip() == "-" and not note.phonemes for note in notes):
+            ensure_ordered_note_phonemes(
+                track.notes,
+                lambda item: effective_note_language(item, track),
+                lambda item: project.tick_duration_seconds(item.start_ticks, item.duration_ticks) * 1000.0,
+                require_beat_anchor=not track_allows_flexible_phoneme_timing(track),
             )
-        note_offset_ms = project.seconds_between_ticks(first.start_ticks, note.start_ticks) * 1000.0
-        if continuation_chain:
-            for phoneme in sorted(note.phonemes, key=lambda item: item.start_ms):
-                shifted = phoneme.model_copy(deep=True)
-                shifted.start_ms += note_offset_ms
-                merged_phonemes.append(shifted)
+        merged_phonemes: list[Phoneme] = []
+        merged_pitch: list[PitchPoint] = []
+        base_pitch = first.pitch
+        flexible = track_allows_flexible_phoneme_timing(track)
+        for index, note in enumerate(notes):
+            note_duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
+            if note.lyric.strip() != "-" and (note.lyric.strip() or note.phonemes):
+                ensure_note_phonemes(
+                    note,
+                    effective_note_language(note, track),
+                    note_duration_ms,
+                    require_beat_anchor=not flexible,
+                )
+            note_offset_ms = project.seconds_between_ticks(first.start_ticks, note.start_ticks) * 1000.0
+            if continuation_chain:
+                for phoneme in sorted(note.phonemes, key=lambda item: item.start_ms):
+                    shifted = phoneme.model_copy(deep=True)
+                    shifted.start_ms += note_offset_ms
+                    merged_phonemes.append(shifted)
 
-        ordered_pitch = sorted(note.pitch_curve, key=lambda item: item.offset_ms)
-        pitch_delta = (note.pitch - base_pitch) * 100.0
-        start_cents = pitch_delta + _pitch_cents_at(ordered_pitch, 0.0)
-        end_cents = pitch_delta + _pitch_cents_at(ordered_pitch, note_duration_ms)
-        if index > 0 and merged_pitch:
-            before = _pitch_cents_at(merged_pitch, max(0.0, note_offset_ms - 0.01))
-            merged_pitch.append(PitchPoint(offset_ms=max(0.0, note_offset_ms - 0.01), cents=before))
-        merged_pitch.append(PitchPoint(offset_ms=note_offset_ms, cents=start_cents))
-        for point in ordered_pitch:
-            absolute = note_offset_ms + point.offset_ms
-            if absolute <= note_offset_ms + 0.005 or absolute >= note_offset_ms + note_duration_ms - 0.005:
-                continue
-            merged_pitch.append(PitchPoint(offset_ms=absolute, cents=point.cents + pitch_delta))
-        end_offset = note_offset_ms + note_duration_ms
-        if index == len(notes) - 1:
-            merged_pitch.append(PitchPoint(offset_ms=end_offset, cents=end_cents))
-        else:
-            merged_pitch.append(PitchPoint(offset_ms=max(0.0, end_offset - 0.01), cents=end_cents))
-
-    if continuation_chain and merged_phonemes:
-        coalesced: list[Phoneme] = []
-        for phoneme in sorted(merged_phonemes, key=lambda item: item.start_ms):
-            if coalesced:
-                previous = coalesced[-1]
-                if previous.symbol == phoneme.symbol and previous.is_vowel and phoneme.is_vowel and abs(previous.start_ms + previous.duration_ms - phoneme.start_ms) <= 0.75:
-                    previous.duration_ms += phoneme.duration_ms
+            ordered_pitch = sorted(note.pitch_curve, key=lambda item: item.offset_ms)
+            pitch_delta = (note.pitch - base_pitch) * 100.0
+            start_cents = pitch_delta + _pitch_cents_at(ordered_pitch, 0.0)
+            end_cents = pitch_delta + _pitch_cents_at(ordered_pitch, note_duration_ms)
+            if index > 0 and merged_pitch:
+                before = _pitch_cents_at(merged_pitch, max(0.0, note_offset_ms - 0.01))
+                merged_pitch.append(PitchPoint(offset_ms=max(0.0, note_offset_ms - 0.01), cents=before))
+            merged_pitch.append(PitchPoint(offset_ms=note_offset_ms, cents=start_cents))
+            for point in ordered_pitch:
+                absolute = note_offset_ms + point.offset_ms
+                if absolute <= note_offset_ms + 0.005 or absolute >= note_offset_ms + note_duration_ms - 0.005:
                     continue
-            coalesced.append(phoneme)
-        merged_phonemes = coalesced
+                merged_pitch.append(PitchPoint(offset_ms=absolute, cents=point.cents + pitch_delta))
+            end_offset = note_offset_ms + note_duration_ms
+            if index == len(notes) - 1:
+                merged_pitch.append(PitchPoint(offset_ms=end_offset, cents=end_cents))
+            else:
+                merged_pitch.append(PitchPoint(offset_ms=max(0.0, end_offset - 0.01), cents=end_cents))
 
-    # Deduplicate near-identical anchors while preserving deliberate pitch steps.
-    deduped: list[PitchPoint] = []
-    for point in sorted(merged_pitch, key=lambda item: item.offset_ms):
-        if deduped and abs(point.offset_ms - deduped[-1].offset_ms) < 0.02 and abs(point.cents - deduped[-1].cents) < 0.01:
-            continue
-        deduped.append(point)
-    merged.pitch_curve = deduped
-    merged.phonemes = merged_phonemes if continuation_chain else []
-    merged.vibrato = None
-    if continuation_chain:
-        total_ms = project.tick_duration_seconds(first.start_ticks, merged_duration) * 1000.0
-        merged.vibrato = _reconstruct_continuation_vibrato(project, notes, total_ms)
+        if continuation_chain and merged_phonemes:
+            coalesced: list[Phoneme] = []
+            for phoneme in sorted(merged_phonemes, key=lambda item: item.start_ms):
+                if coalesced:
+                    previous = coalesced[-1]
+                    if previous.symbol == phoneme.symbol and previous.is_vowel and phoneme.is_vowel and abs(previous.start_ms + previous.duration_ms - phoneme.start_ms) <= 0.75:
+                        previous.duration_ms += phoneme.duration_ms
+                        continue
+                coalesced.append(phoneme)
+            merged_phonemes = coalesced
 
+        # Deduplicate near-identical anchors while preserving deliberate pitch steps.
+        deduped: list[PitchPoint] = []
+        for point in sorted(merged_pitch, key=lambda item: item.offset_ms):
+            if deduped and abs(point.offset_ms - deduped[-1].offset_ms) < 0.02 and abs(point.cents - deduped[-1].cents) < 0.01:
+                continue
+            deduped.append(point)
+        merged.pitch_curve = deduped
+        merged.phonemes = merged_phonemes if continuation_chain else []
+        merged.vibrato = None
+        if continuation_chain:
+            total_ms = project.tick_duration_seconds(first.start_ticks, merged_duration) * 1000.0
+            merged.vibrato = _reconstruct_continuation_vibrato(project, notes, total_ms)
 
-    ids = {note.id for note in notes}
-    track.notes = [note for note in track.notes if note.id not in ids] + [merged]
-    track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
-    validate_project(project)
+        ids = {note.id for note in notes}
+        track.notes = [note for note in track.notes if note.id not in ids] + [merged]
+        track.notes.sort(key=lambda item: (item.start_ticks, item.pitch))
+        validate_project(project)
+    except Exception:
+        track.notes = prior_notes
+        raise
     return merged
 
 
 def delete_note(project: Project, track_id: str, note_id: str) -> bool:
-    deleted = project.track(track_id).delete_note(note_id)
+    track = project.track(track_id)
+    prior_notes = list(track.notes)
+    deleted = track.delete_note(note_id)
     if deleted:
-        validate_project(project)
+        try:
+            validate_project(project)
+        except Exception:
+            track.notes = prior_notes
+            raise
     return deleted
 
 
@@ -1519,17 +1626,22 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: list
     elif any(not math.isfinite(point.value) or point.value < 0 or point.value > 1 for point in parsed):
         raise ValueError(f"{lane} values must be normalized in [0, 1]")
     if track.type == TrackType.VOCAL and lane in CLIP_VOCAL_CONTROL_LANES:
-        # This atom replaces the whole effective lane, not merely the legacy/orphan
-        # track-level portion. Redistribute points by durable clip containment so a
-        # later replacement cannot leave stale clip-owned points behind.
+        # This atom replaces the whole effective lane across active clips without
+        # mutating disabled clips. Redistribute points by active clip containment
+        # so a later replacement cannot leave stale active clip points behind.
+        active_clips = [clip for clip in (track.vocal_clips or []) if not clip.disabled]
         setattr(track.automation, lane, [])
-        for clip in track.vocal_clips or []:
+        for clip in active_clips:
             setattr(clip.automation, lane, [])
         for point in parsed:
-            containing = [clip for clip in track.vocal_clips or [] if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)]
+            containing = [
+                clip
+                for clip in active_clips
+                if int(clip.start_ticks) <= int(point.ticks) < int(clip.start_ticks) + int(clip.duration_ticks)
+            ]
             target = containing[-1].automation if containing else track.automation
             getattr(target, lane).append(point.model_copy(deep=True))
-        for owner in [track.automation, *[clip.automation for clip in track.vocal_clips or []]]:
+        for owner in [track.automation, *[clip.automation for clip in active_clips]]:
             setattr(owner, lane, sorted(getattr(owner, lane), key=lambda point: point.ticks))
     else:
         setattr(track.automation, lane, parsed)
@@ -1945,6 +2057,14 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 clip.fade_out_ticks = 0
                 clip.fade_in_ticks = min(clip.fade_in_ticks, max(0, clip.duration_ticks))
                 if clip.duration_ticks > 0:
+                    crop_audio_clip_temporal_metadata(
+                        candidate,
+                        clip,
+                        clip_start,
+                        duration,
+                        clip_start,
+                        clip.duration_ticks,
+                    )
                     new_clips.append(clip)
                     removed["clips"] += 1
             elif clip_start >= start_ticks and clip_end > end_ticks:
@@ -1954,6 +2074,15 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 clip.start_ticks = start_ticks
                 clip.fade_in_ticks = 0
                 clip.fade_out_ticks = min(clip.fade_out_ticks, max(0, clip.duration_ticks))
+                if clip.duration_ticks > 0:
+                    crop_audio_clip_temporal_metadata(
+                        candidate,
+                        clip,
+                        clip_start,
+                        duration,
+                        end_ticks,
+                        clip.duration_ticks,
+                    )
                 new_clips.append(clip)
                 removed["clips"] += 1
             else:  # crosses the whole deletion range
@@ -1968,8 +2097,25 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
                 clip.fade_out_ticks = 0
                 clip.fade_in_ticks = min(clip.fade_in_ticks, max(0, clip.duration_ticks))
                 if clip.duration_ticks > 0:
+                    crop_audio_clip_temporal_metadata(
+                        candidate,
+                        clip,
+                        clip_start,
+                        duration,
+                        clip_start,
+                        clip.duration_ticks,
+                    )
                     new_clips.append(clip)
                 if right.duration_ticks > 0:
+                    crop_audio_clip_temporal_metadata(
+                        candidate,
+                        right,
+                        clip_start,
+                        duration,
+                        end_ticks,
+                        right.duration_ticks,
+                        fresh_ids=True,
+                    )
                     new_clips.append(right)
                 removed["clips"] += 1
         track.clips = sorted(new_clips, key=lambda item: item.start_ticks)

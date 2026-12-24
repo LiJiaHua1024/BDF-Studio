@@ -11,7 +11,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from bdf_studio.core.editing import split_note_object, validate_project
+from bdf_studio.core.editing import (
+    crop_audio_clip_temporal_metadata,
+    split_note_object,
+    validate_project,
+)
+from bdf_studio.core.freeze import FrozenTrackLockError
 from bdf_studio.core.midi_clips import slice_controller_curves, strip_ai_instrument_expression_data
 from bdf_studio.core.models import (
     CLIP_VOCAL_CONTROL_LANES,
@@ -62,6 +67,15 @@ def _audio_piece(project: Project, source: AudioClip, start_ticks: int, end_tick
         piece.fade_out_ticks = 0
     piece.fade_in_ticks = min(int(piece.fade_in_ticks or 0), piece.duration_ticks)
     piece.fade_out_ticks = min(int(piece.fade_out_ticks or 0), piece.duration_ticks)
+    crop_audio_clip_temporal_metadata(
+        project,
+        piece,
+        clip_start,
+        duration,
+        start,
+        piece.duration_ticks,
+        fresh_ids=fresh,
+    )
     return piece
 
 
@@ -279,6 +293,7 @@ def _split_vocal_clip_objects_at_range(track, start: int, end: int) -> list[Voca
             piece = source.model_copy(deep=True)
             if index:
                 piece.id = new_id("vocalclip")
+            if len(ranges) > 1 or piece_start != clip_start or (piece_end - piece_start) != int(source.duration_ticks):
                 piece.render_path = None
                 piece.render_revision = 0
                 piece.render_fingerprint = None
@@ -638,6 +653,10 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
     extracted: list[tuple[str, str, list[Note], list[VocalClip], int]] = []
     lane_remainders: dict[str, list[Note]] = {}
     lane_clip_remainders: dict[str, list[VocalClip]] = {}
+    lane_breath_remainders: dict[str, list[Breath]] = {}
+    lane_auto_remainders: dict[str, dict[str, list[EnvelopePoint]]] = {}
+    extracted_breaths: list[tuple[str, list[Breath]]] = []
+    extracted_auto: list[tuple[str, dict[str, list[EnvelopePoint]]]] = []
     for track_id in track_ids:
         source = _vocal_track(working, track_id)
         split_notes = _split_vocal_notes_at_range(working, source, start, end)
@@ -650,6 +669,34 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
         }
         lane_remainders[track_id] = [note for note in split_notes if note.id not in moving_ids]
         lane_clip_remainders[track_id] = [clip for clip in split_clips if clip.id not in moving_clip_ids]
+        kept_breaths: list[Breath] = []
+        moved_breaths: list[Breath] = []
+        for breath in source.breaths:
+            if start <= int(breath.start_ticks) < end:
+                b_copy = breath.model_copy(deep=True)
+                b_copy.start_ticks = max(0, int(b_copy.start_ticks) + allowed_delta)
+                moved_breaths.append(b_copy)
+            else:
+                kept_breaths.append(breath.model_copy(deep=True))
+        lane_breath_remainders[track_id] = kept_breaths
+        extracted_breaths.append((targets[track_id], moved_breaths))
+        kept_auto: dict[str, list[EnvelopePoint]] = {}
+        moved_auto: dict[str, list[EnvelopePoint]] = {}
+        for lane in CLIP_VOCAL_CONTROL_LANES:
+            src_pts = list(getattr(source.automation, lane))
+            kept_pts: list[EnvelopePoint] = []
+            moved_pts: list[EnvelopePoint] = []
+            for pt in src_pts:
+                if start <= int(pt.ticks) < end:
+                    p_copy = pt.model_copy(deep=True)
+                    p_copy.ticks = max(0, int(p_copy.ticks) + allowed_delta)
+                    moved_pts.append(p_copy)
+                else:
+                    kept_pts.append(pt.model_copy(deep=True))
+            kept_auto[lane] = kept_pts
+            moved_auto[lane] = moved_pts
+        lane_auto_remainders[track_id] = kept_auto
+        extracted_auto.append((targets[track_id], moved_auto))
         moved = []
         for note in moving:
             item = note.model_copy(deep=True)
@@ -719,6 +766,27 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
         target_track.notes = notes
         target_track.vocal_clips = clips
 
+    for source_track_id, kept_breaths in lane_breath_remainders.items():
+        source_track = _vocal_track(working, source_track_id)
+        source_track.breaths = sorted(kept_breaths, key=lambda item: (item.start_ticks, item.id))
+    for target_track_id, moved_breaths in extracted_breaths:
+        if moved_breaths:
+            target_track = _vocal_track(working, target_track_id)
+            target_track.breaths = sorted([*target_track.breaths, *moved_breaths], key=lambda item: (item.start_ticks, item.id))
+    for source_track_id, kept_auto in lane_auto_remainders.items():
+        source_track = _vocal_track(working, source_track_id)
+        for lane, pts in kept_auto.items():
+            setattr(source_track.automation, lane, sorted(pts, key=lambda pt: pt.ticks))
+    for target_track_id, moved_auto in extracted_auto:
+        target_track = _vocal_track(working, target_track_id)
+        for lane, pts in moved_auto.items():
+            if not pts:
+                continue
+            existing_pts = list(getattr(target_track.automation, lane))
+            for pt in pts:
+                existing_pts = _upsert_automation_point(existing_pts, pt)
+            setattr(target_track.automation, lane, existing_pts)
+
     working.touch()
     validate_project(working)
 
@@ -728,6 +796,8 @@ def move_vocal_note_ranges_vertical(project: Project, track_ids: list[str], star
         if incoming is not None:
             track.notes = incoming.notes
             track.vocal_clips = incoming.vocal_clips
+            track.breaths = incoming.breaths
+            track.automation = incoming.automation
     project.updated_at = working.updated_at
     validate_project(project)
     track_results = [
@@ -1046,6 +1116,8 @@ def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks
     clip = next((item for item in track.vocal_clips or [] if item.id == clip_id), None)
     if clip is None:
         raise KeyError(clip_id)
+    old_start = int(clip.start_ticks)
+    old_end = old_start + int(clip.duration_ticks)
     start, end = _validate_range(start_ticks, end_ticks)
     for other in track.vocal_clips or []:
         if other.id == clip_id:
@@ -1087,7 +1159,12 @@ def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks
         next_clips.append(copied)
     next_clips = sorted(next_clips, key=lambda item: (item.start_ticks, item.id))
     _validate_vocal_clip_layout(next_clips, "vocal clip resize")
-    _assign_vocal_clip_membership(next_notes, next_clips)
+    if start > old_start or end < old_end:
+        track.breaths = [
+            breath
+            for breath in track.breaths
+            if not (old_start <= int(breath.start_ticks) < old_end and not (start <= int(breath.start_ticks) < end))
+        ]
     track.notes = sorted(next_notes, key=lambda item: (item.start_ticks, item.pitch, item.id))
     track.vocal_clips = next_clips
     validate_project(project)
@@ -1593,6 +1670,10 @@ def move_arrangement_time_range_vertical(project: Project, media_track_ids: list
 
     vocal_remainders: dict[str, list[Note]] = {}
     vocal_clip_remainders: dict[str, list[VocalClip]] = {}
+    vocal_breath_remainders: dict[str, list[Breath]] = {}
+    vocal_auto_remainders: dict[str, dict[str, list[EnvelopePoint]]] = {}
+    extracted_vocal_breaths: list[tuple[str, list[Breath]]] = []
+    extracted_vocal_auto: list[tuple[str, dict[str, list[EnvelopePoint]]]] = []
     extracted_vocal: list[tuple[str, str, list[Note], list[VocalClip], int]] = []
     for track_id in vocal_ids:
         source = _vocal_track(working, track_id)
@@ -1606,6 +1687,34 @@ def move_arrangement_time_range_vertical(project: Project, media_track_ids: list
         }
         vocal_remainders[track_id] = [note for note in split_notes if note.id not in moving_ids]
         vocal_clip_remainders[track_id] = [clip for clip in split_clips if clip.id not in moving_clip_ids]
+        kept_b: list[Breath] = []
+        moved_b: list[Breath] = []
+        for breath in source.breaths:
+            if start <= int(breath.start_ticks) < end:
+                b_copy = breath.model_copy(deep=True)
+                b_copy.start_ticks = max(0, int(b_copy.start_ticks) + allowed_delta)
+                moved_b.append(b_copy)
+            else:
+                kept_b.append(breath.model_copy(deep=True))
+        vocal_breath_remainders[track_id] = kept_b
+        extracted_vocal_breaths.append((vocal_targets[track_id], moved_b))
+        kept_a: dict[str, list[EnvelopePoint]] = {}
+        moved_a: dict[str, list[EnvelopePoint]] = {}
+        for lane in CLIP_VOCAL_CONTROL_LANES:
+            src_pts = list(getattr(source.automation, lane))
+            k_pts: list[EnvelopePoint] = []
+            m_pts: list[EnvelopePoint] = []
+            for pt in src_pts:
+                if start <= int(pt.ticks) < end:
+                    p_copy = pt.model_copy(deep=True)
+                    p_copy.ticks = max(0, int(p_copy.ticks) + allowed_delta)
+                    m_pts.append(p_copy)
+                else:
+                    k_pts.append(pt.model_copy(deep=True))
+            kept_a[lane] = k_pts
+            moved_a[lane] = m_pts
+        vocal_auto_remainders[track_id] = kept_a
+        extracted_vocal_auto.append((vocal_targets[track_id], moved_a))
         moved = []
         for note in moving:
             item = note.model_copy(deep=True)
@@ -1684,6 +1793,27 @@ def move_arrangement_time_range_vertical(project: Project, media_track_ids: list
         target_track.notes = notes
         target_track.vocal_clips = clips
 
+    for source_id, kept_b in vocal_breath_remainders.items():
+        source_track = _vocal_track(working, source_id)
+        source_track.breaths = sorted(kept_b, key=lambda item: (item.start_ticks, item.id))
+    for target_id, moved_b in extracted_vocal_breaths:
+        if moved_b:
+            target_track = _vocal_track(working, target_id)
+            target_track.breaths = sorted([*target_track.breaths, *moved_b], key=lambda item: (item.start_ticks, item.id))
+    for source_id, kept_a in vocal_auto_remainders.items():
+        source_track = _vocal_track(working, source_id)
+        for lane, pts in kept_a.items():
+            setattr(source_track.automation, lane, sorted(pts, key=lambda pt: pt.ticks))
+    for target_id, moved_a in extracted_vocal_auto:
+        target_track = _vocal_track(working, target_id)
+        for lane, pts in moved_a.items():
+            if not pts:
+                continue
+            existing_pts = list(getattr(target_track.automation, lane))
+            for pt in pts:
+                existing_pts = _upsert_automation_point(existing_pts, pt)
+            setattr(target_track.automation, lane, existing_pts)
+
     for track in working.tracks:
         track.clips = sorted(track.clips, key=lambda item: (item.start_ticks, item.id))
         track.midi_clips = sorted(track.midi_clips or [], key=lambda item: (item.start_ticks, item.id))
@@ -1695,6 +1825,8 @@ def move_arrangement_time_range_vertical(project: Project, media_track_ids: list
         incoming = working_tracks[track.id]
         track.notes = incoming.notes
         track.vocal_clips = incoming.vocal_clips
+        track.breaths = incoming.breaths
+        track.automation = incoming.automation
         track.clips = incoming.clips
         track.midi_clips = incoming.midi_clips
     project.updated_at = working.updated_at
@@ -1960,11 +2092,37 @@ def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str
 
     vocal_total = 0
     vocal_lane_count = 0
+    range_delta = end - start
     for track_id in vocal_ids:
         track = working.track(track_id)
         copied = copy_vocal_note_range(working, track_id, start, end, zero_based=True)
         if not copied:
             continue
+        source_lane_points: dict[str, list[EnvelopePoint]] = {}
+        for lane in CLIP_VOCAL_CONTROL_LANES:
+            collected: list[EnvelopePoint] = []
+            for source_owner in [*(clip.automation for clip in (track.vocal_clips or []) if not clip.disabled), track.automation]:
+                pts = list(getattr(source_owner, lane))
+                if not pts:
+                    continue
+                for pt in pts:
+                    if start <= int(pt.ticks) <= end:
+                        collected = _upsert_automation_point(collected, pt.model_copy(deep=True))
+                if any(int(pt.ticks) < start for pt in pts) and any(int(pt.ticks) > start for pt in pts):
+                    boundary = _automation_boundary_point(pts, start)
+                    if boundary is not None:
+                        collected = _upsert_automation_point(collected, boundary)
+                if any(int(pt.ticks) < end for pt in pts) and any(int(pt.ticks) > end for pt in pts):
+                    boundary = _automation_boundary_point(pts, end)
+                    if boundary is not None:
+                        collected = _upsert_automation_point(collected, boundary)
+            if collected:
+                source_lane_points[lane] = collected
+        source_breaths = [
+            breath.model_copy(deep=True)
+            for breath in track.breaths
+            if start <= int(breath.start_ticks) < end
+        ]
         overlap_starts = [
             max(int(note.start_ticks), start)
             for note in track.notes
@@ -1978,6 +2136,24 @@ def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str
             if "overlaps existing notes" in str(exc):
                 raise ValueError("vocal duplicate destination overlaps existing notes; move or delete the conflicting notes first") from exc
             raise
+        if source_lane_points:
+            pasted_clip_ids = {note.clip_id for note in pasted if note.clip_id}
+            pasted_clips = [clip for clip in (track.vocal_clips or []) if clip.id in pasted_clip_ids]
+            for lane, pts in source_lane_points.items():
+                for pt in pts:
+                    shifted = pt.model_copy(deep=True)
+                    shifted.ticks = int(shifted.ticks) + range_delta
+                    containing = [
+                        clip for clip in pasted_clips
+                        if int(clip.start_ticks) <= int(shifted.ticks) <= int(clip.start_ticks) + int(clip.duration_ticks)
+                    ]
+                    owner = containing[-1].automation if containing else track.automation
+                    setattr(owner, lane, _upsert_automation_point(list(getattr(owner, lane)), shifted))
+        if source_breaths:
+            for breath in source_breaths:
+                breath.id = new_id("br")
+                breath.start_ticks = int(breath.start_ticks) + range_delta
+            track.breaths = sorted([*track.breaths, *source_breaths], key=lambda item: (item.start_ticks, item.id))
         lane_result(track_id)["vocal_notes"] = [note.model_dump(mode="json") for note in pasted]
         vocal_total += len(pasted)
         vocal_lane_count += 1
@@ -1992,6 +2168,8 @@ def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str
         incoming = working_tracks[track.id]
         track.notes = incoming.notes
         track.vocal_clips = incoming.vocal_clips
+        track.breaths = incoming.breaths
+        track.automation = incoming.automation
         track.clips = incoming.clips
         track.midi_clips = incoming.midi_clips
     project.updated_at = working.updated_at
@@ -2015,7 +2193,7 @@ def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: 
     target_disabled = bool(disabled)
     for track in working.tracks:
         if track.frozen is not None:
-            continue
+            raise FrozenTrackLockError(f"track '{track.name}' is frozen; unfreeze it before editing notes, clips, or effects")
         next_audio = []
         for clip in track.clips:
             pieces = split_audio_clip_range(working, clip, start, end)

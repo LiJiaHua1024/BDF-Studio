@@ -315,8 +315,7 @@ def prepare_video_music_scoring(
 
 
 def record_video_composer_generation(project: Project, session_id: str, prompt: str, prepared: dict[str, Any], job_id: str) -> dict[str, Any]:
-    """Append truthful user/assistant chat entries for one queued scoring job."""
-    append_video_composer_message(project, session_id, "user", prompt)
+    """Append truthful user/assistant chat entries atomically for one queued scoring job."""
     overlap_note = " The scoring range only partially overlaps the video; analysis used the overlapping video portion while the generated clip keeps the exact selected musical range." if prepared["partial_video_overlap"] else ""
     backend = str(prepared.get("resolved_backend") or prepared.get("backend") or "auto")
     backend_label = "ACE Music v1 Flash" if backend == "flash" else ("ACE-Step 1.5" if backend == "acestep" else "ACE Music v1 Flash (if local service running) or ACE-Step")
@@ -328,5 +327,30 @@ def record_video_composer_generation(project: Project, session_id: str, prompt: 
         "Because ACE does not document exact refinement replacement semantics, each generation creates a new editable clip."
         + overlap_note
     )
-    append_video_composer_message(project, session_id, "assistant", assistant_text, job_id=job_id, analysis=prepared["analysis"])
+    import copy
+
+    sessions = copy.deepcopy(video_composer_sessions(project))
+    target = next((session for session in sessions if session.get("id") == session_id), None)
+    if target is None:
+        raise KeyError("video composer session not found")
+    now = time.time()
+    user_message = {
+        "id": new_id("vcmessage"),
+        "role": "user",
+        "text": str(prompt).strip(),
+        "created_at": now,
+    }
+    assistant_message: dict[str, Any] = {
+        "id": new_id("vcmessage"),
+        "role": "assistant",
+        "text": assistant_text.strip(),
+        "created_at": now,
+    }
+    if job_id:
+        assistant_message["job_id"] = job_id
+    if prepared.get("analysis") is not None:
+        assistant_message["analysis"] = prepared["analysis"]
+    target.setdefault("messages", []).extend([user_message, assistant_message])
+    target["updated_at"] = now
+    save_video_composer_sessions(project, sessions)
     return get_video_composer_session(project, session_id)
