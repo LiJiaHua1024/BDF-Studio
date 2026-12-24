@@ -77,6 +77,7 @@ def freeze_context_payload(project: Project) -> dict[str, Any]:
         "ppq": project.ppq,
         "room_size": project.room_size,
         "tempo_map": [point.model_dump(mode="json") for point in project.normalized_tempo_map()],
+        "signature_map": [point.model_dump(mode="json") for point in project.normalized_signature_map()],
     }
 
 

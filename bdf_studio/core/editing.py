@@ -912,11 +912,16 @@ def create_vocal_doubles(
 
 def delete_track(project: Project, track_id: str) -> bool:
     """Delete a track object; media/render files are user assets and are not removed."""
-    before = len(project.tracks)
+    target = project.track(track_id)
+    if target.frozen is not None:
+        raise FrozenTrackLockError(f'track "{target.name}" is frozen; unfreeze it before deleting')
+    original_tracks = list(project.tracks)
     project.tracks = [track for track in project.tracks if track.id != track_id]
-    if len(project.tracks) == before:
-        raise KeyError(f"track not found: {track_id}")
-    validate_project(project)
+    try:
+        validate_project(project)
+    except Exception:
+        project.tracks = original_tracks
+        raise
     return True
 
 
@@ -943,12 +948,20 @@ def validate_note_create_fields(payload: dict[str, Any]) -> None:
 
 def add_notes(project: Project, track_id: str, note_payloads: list[dict[str, Any]]) -> list[Note]:
     track = project.track(track_id)
+    if track.frozen is not None:
+        raise FrozenTrackLockError(f'track "{track.name}" is frozen; unfreeze it before adding notes')
     for payload in note_payloads:
         validate_note_create_fields(payload)
+    validated_notes = [Note.model_validate(payload) for payload in note_payloads]
+    prior_notes = list(track.notes)
     added = []
-    for payload in note_payloads:
-        added.append(track.add_note(Note.model_validate(payload)))
-    validate_project(project)
+    try:
+        for note_obj in validated_notes:
+            added.append(track.add_note(note_obj))
+        validate_project(project)
+    except Exception:
+        track.notes = prior_notes
+        raise
     return added
 
 

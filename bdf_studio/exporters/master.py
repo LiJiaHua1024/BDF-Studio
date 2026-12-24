@@ -995,6 +995,8 @@ def export_compressed_master(project: Project, output_path: Path, fmt: str, samp
         wav = Path(temporary) / "master.wav"
         staged = Path(temporary) / f"encoded.{fmt}"
         export_master_wav(project, wav, sample_rate=sample_rate, start_ticks=start_ticks, end_ticks=end_ticks)
+        if sf.info(str(wav)).frames == 0:
+            raise ValueError("project contains no audible or rendered audio frames to export")
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), *codec_args[fmt], str(staged)]
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **subprocess_no_window_kwargs())

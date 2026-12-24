@@ -1702,7 +1702,11 @@ def cmd_export(args) -> None:
     elif args.format == "vpr":
         export_vpr(project, output)
     elif args.format == "wav":
+        import soundfile as _sf
         export_master_wav(project, output, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
+        if _sf.info(str(output)).frames == 0:
+            output.unlink(missing_ok=True)
+            raise ValueError("project contains no audible or rendered audio frames to export")
     elif args.format == "stems":
         export_stems_zip(project, output, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
     elif args.format in {"mp3", "flac", "ogg"}:

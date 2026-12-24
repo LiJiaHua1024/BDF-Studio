@@ -3935,9 +3935,10 @@ async def generate_video_composer_music(project_id: str, session_id: str, reques
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     try:
-        project = await asyncio.to_thread(get_project, project_id)
-        record_video_composer_generation(project, session_id, request.prompt, prepared, job.id)
-        await asyncio.to_thread(store.save, project)
+        async with async_project_mutation_lock(store, project_id):
+            project = await asyncio.to_thread(get_project, project_id)
+            record_video_composer_generation(project, session_id, request.prompt, prepared, job.id)
+            await asyncio.to_thread(store.save, project)
     except Exception as exc:
         try:
             await asyncio.to_thread(render_service.cancel_job, job.id)
@@ -5469,6 +5470,14 @@ async def _create_and_enqueue_job(project_id: str, mode: RenderMode, *args, **kw
         raise HTTPException(400, "Invalid project id") from exc
     async with async_project_mutation_lock(store, project_id):
         project = await asyncio.to_thread(get_project, project_id)
+        if mode in {RenderMode.SVS_SCORE, RenderMode.INSTRUMENT_RENDER} and args:
+            track_arg = str(args[0] or "")
+            try:
+                target_track = project.track(track_arg)
+            except KeyError as exc:
+                raise HTTPException(404, f"track not found: {track_arg}") from exc
+            if target_track.frozen is not None:
+                raise HTTPException(409, f'track "{target_track.name}" is frozen; unfreeze it before rendering')
         if is_remote_mode():
             existing_paths = _collect_project_media_paths(project)
             for key in ("source_audio", "reference_voice"):
@@ -7050,6 +7059,9 @@ def _write_project_export(
         if fmt == "wav":
             path = export_dir / f"{safe_title}.wav"
             export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
+            if sf.info(str(path)).frames == 0:
+                path.unlink(missing_ok=True)
+                raise ValueError("project contains no audible or rendered audio frames to export")
         elif fmt == "stems":
             path = export_dir / f"{safe_title}_stems.zip"
             export_stems_zip(project, path, start_ticks=start_ticks, end_ticks=end_ticks)

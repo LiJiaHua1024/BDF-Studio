@@ -24,7 +24,12 @@ SESSIONS_KEY = "video_composer_sessions"
 
 def video_composer_sessions(project: Project) -> list[dict[str, Any]]:
     raw = (project.metadata or {}).get(SESSIONS_KEY, [])
-    return raw if isinstance(raw, list) else []
+    if not isinstance(raw, list):
+        return []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("video_composer_sessions entries must be objects")
+    return raw
 
 
 def save_video_composer_sessions(project: Project, sessions: list[dict[str, Any]]) -> None:
