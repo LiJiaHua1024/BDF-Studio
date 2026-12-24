@@ -1538,7 +1538,7 @@ export default function App() {
   const [uiZoom, setUiZoom] = useState(() => {
     try {
       const raw = Number(window.localStorage.getItem('bdf_studio_ui_zoom') || '1')
-      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 10) / 10)) : 1
+      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100)) : 1
     } catch {
       return 1
     }
@@ -1548,7 +1548,7 @@ export default function App() {
   const [uiZoomNotice, setUiZoomNotice] = useState('')
   const uiZoomTimerRef = useRef<number | null>(null)
   const applyUiZoom = useCallback((nextRaw: number) => {
-    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 10) / 10))
+    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 100) / 100))
     uiZoomRef.current = clamped
     setUiZoom(clamped)
     try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}
@@ -7220,7 +7220,20 @@ export default function App() {
           {t('Scale {zoom}', { zoom: uiZoomNotice })}
         </div>
       )}
-      {error && <div className="error-banner global" onClick={() => setError('')}>{error}</div>}
+      {error && (
+        <div className="error-banner global" onClick={() => setError("")}>
+          {(() => {
+            const cr = String.fromCharCode(13)
+            const lf = String.fromCharCode(10)
+            const bs = String.fromCharCode(92)
+            const lines = String(error).split(cr).join("").split(lf).map(s => s.trim()).filter(Boolean)
+            const tbIdx = lines.findIndex(s => s.startsWith("Traceback "))
+            const summary = tbIdx >= 0 && lines.length > tbIdx + 1 ? `${lines[0]} (${lines[lines.length - 1]})` : lines.slice(0, 2).join(" ")
+            const tokens = summary.split(" ").map(tok => (tok.length > 3 && tok[1] === ":" && tok[2] === bs ? "[local-path]" : tok))
+            return tokens.join(" ").slice(0, 260)
+          })()}
+        </div>
+      )}
     </div>
   )
 }

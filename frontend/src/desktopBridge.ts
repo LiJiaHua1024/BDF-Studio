@@ -297,7 +297,13 @@ export async function setDesktopZoom(zoom: number): Promise<number | null> {
 
 export function applyCssZoomFallback(scale: number): void {
   if (typeof document === 'undefined' || !document.documentElement) return
-  document.documentElement.style.zoom = Math.abs(scale - 1) < 1e-3 ? '' : String(scale)
+  const active = Math.abs(scale - 1) >= 1e-3
+  document.documentElement.style.zoom = active ? String(scale) : ''
+  if (active) {
+    document.documentElement.style.setProperty?.('--bdf-css-zoom', String(scale))
+  } else {
+    document.documentElement.style.removeProperty?.('--bdf-css-zoom')
+  }
 }
 
 export async function applyDesktopOrCssZoom(scale: number): Promise<void> {

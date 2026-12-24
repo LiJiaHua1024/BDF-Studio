@@ -154,7 +154,7 @@ export default function VideoLane(props: Props) {
           ctx.restore()
         }
       } else {
-        ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Import a video file onto the Video Track'), LABEL_WIDTH + 12, 34)
+        ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Import a video file onto the Video Track'), LABEL_WIDTH + 108, 30)
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()

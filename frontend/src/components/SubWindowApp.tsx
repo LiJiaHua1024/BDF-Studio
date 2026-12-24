@@ -293,7 +293,7 @@ export default function SubWindowApp(props: Props) {
   const [uiZoom, setUiZoom] = useState(() => {
     try {
       const raw = Number(window.localStorage.getItem('bdf_studio_ui_zoom') || '1')
-      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 10) / 10)) : 1
+      return Number.isFinite(raw) ? Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100)) : 1
     } catch {
       return 1
     }
@@ -301,7 +301,7 @@ export default function SubWindowApp(props: Props) {
   const uiZoomRef = useRef(uiZoom)
   uiZoomRef.current = uiZoom
   const applyUiZoom = useCallback((nextRaw: number) => {
-    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 10) / 10))
+    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 100) / 100))
     uiZoomRef.current = clamped
     setUiZoom(clamped)
     try { window.localStorage.setItem('bdf_studio_ui_zoom', String(clamped)) } catch {}

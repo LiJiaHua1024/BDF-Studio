@@ -2234,6 +2234,7 @@
   top: 0;
   bottom: 0;
   width: 64px;
+  background: #0b111b;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -4314,8 +4315,8 @@
 }
 
 .bdf-subwindow-shell {
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: calc(100vh / var(--bdf-css-zoom, 1));
   background: #111216;
   color: #eef2fa;
   display: flex;
@@ -4371,6 +4372,13 @@
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+@media (max-width: 640px) {
+  .bdf-subwindow-mixer-wrap .mixer-panel.v2-mixer-panel.is-subwindow .mixer-strips {
+    overflow-x: auto;
+    min-width: 0;
+  }
 }
 
 .video-monitor-shell.is-subwindow {
@@ -5894,4 +5902,24 @@
 
 .flash-score-modal .flash-primary-actions {
   margin-top: 9px;
+}
+
+@media (max-width: 980px) {
+  .transport-bar {
+    gap: 4px;
+    padding: 0 6px;
+    overflow-x: auto;
+  }
+  .transport-left {
+    flex: 0 1 auto;
+    gap: 4px;
+  }
+  .transport-bar .title-input {
+    width: 68px;
+    min-width: 56px;
+    max-width: 76px;
+  }
+  .transport-bar .save-state {
+    display: none;
+  }
 }

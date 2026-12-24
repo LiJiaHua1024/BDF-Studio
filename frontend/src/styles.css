@@ -350,8 +350,8 @@
   z-index: 1;
 }
 .lyric-editor {
-  position: absolute; z-index: 4; min-width: 94px; background: #f8faff; color: #11131d; border: 2px solid #7568ff;
-  border-radius: 4px; padding: 3px 7px; font-size: 12px; outline: none; box-shadow: 0 4px 18px #000;
+  position: absolute; z-index: 4; min-width: 94px; background: #181d2c; color: #eef2ff; border: 1.5px solid #00a8e8;
+  border-radius: 4px; padding: 3px 7px; font-size: 12px; outline: none; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.72);
 }
 
 .automation-panel { height: 194px; flex: none; display: flex; flex-direction: column; border-top: 1px solid #293044; background: #10131d; }
@@ -429,7 +429,7 @@
   position: sticky; bottom: 0; z-index: 6; box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.32);
   user-select: text; -webkit-user-select: text; cursor: text;
 }
-.error-banner.global { position: fixed; right: 16px; bottom: 68px; z-index: 950; max-width: 520px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.error-banner.global { position: fixed; right: 16px; bottom: 68px; z-index: 950; max-width: 520px; max-height: 96px; overflow: hidden; cursor: pointer; display: flex; align-items: center; gap: 8px; }
 .subwindow-banner-stack { position: fixed; right: 16px; bottom: 68px; z-index: 140; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 520px; pointer-events: none; }
 .subwindow-banner-stack > .error-banner.global { position: static; right: auto; bottom: auto; pointer-events: auto; }
 .error-banner button, .mini-btn, .mini-action {
@@ -1813,7 +1813,7 @@
 .video-monitor-hint { margin-top: 7px; color: #8493ad; font-size: 10px; }
 .video-audio-unblock { margin-top: 7px; }
 
-.video-import-button { position: absolute; left: 76px; top: 18px; z-index: 2; font-size: 10px; }
+.video-import-button { position: absolute; left: 72px; top: 16px; z-index: 2; font-size: 10px; }
 .video-clip-controls button { height: 19px; font-size: 9px; padding: 0 5px; }
 .video-lane-error { position: absolute; right: 8px; bottom: 3px; max-width: 55%; color: #ff9aa8; font-size: 9px; overflow-wrap: anywhere;
   z-index: 3; cursor: pointer; }

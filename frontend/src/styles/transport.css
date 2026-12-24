@@ -1,7 +1,7 @@
 /* BDF Studio Phase 1: 42px Commercial DAW TransportBar, Popovers & Workstation Shell Chrome */
 
 .app-shell {
-  height: 100vh;
+  height: calc(100vh / var(--bdf-css-zoom, 1));
   width: 100%;
   display: flex;
   flex-direction: column;
