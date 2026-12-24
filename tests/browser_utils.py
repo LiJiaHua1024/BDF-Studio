@@ -6,6 +6,28 @@ import shutil
 import sys
 from pathlib import Path
 
+from bdf_studio.core.service_discovery import loopback_request_headers
+
+
+def default_chromium_launch_args(*extra: str) -> list[str]:
+    """Return headless-safe Chromium launch arguments with audio muted."""
+    args = ["--no-sandbox", "--mute-audio"]
+    for item in extra:
+        if item and item not in args:
+            args.append(item)
+    return args
+
+
+def loopback_auth_headers(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return loopback auth headers with X-BDF-Studio-Token when configured (without clobbering Content-Type)."""
+    headers: dict[str, str] = {}
+    token = (loopback_request_headers().get("X-BDF-Studio-Token") or "").strip()
+    if token:
+        headers["X-BDF-Studio-Token"] = token
+    if extra:
+        headers.update(extra)
+    return headers
+
 
 def default_browser_executable() -> str:
     """Return an installed Chrome/Edge executable path, or a non-existent sentinel."""

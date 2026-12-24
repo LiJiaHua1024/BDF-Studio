@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "m51_plugin_host"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 12
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -41,7 +41,7 @@ def wait_for(predicate, timeout=10.0, interval=0.12, message="condition timed ou
 
 def wait_project_state(base: str, project_id: str, predicate, timeout=8.0):
     return wait_for(
-        lambda: (lambda payload: payload if predicate(payload) else None)(httpx.get(f"{base}/api/projects/{project_id}", timeout=1.0).json()),
+        lambda: (lambda payload: payload if predicate(payload) else None)(httpx.get(f"{base}/api/projects/{project_id}", timeout=1.0, headers=loopback_auth_headers()).json()),
         timeout=timeout,
         message="project state condition was not met",
     )
@@ -104,12 +104,12 @@ def test_m51_missing_optional_host_browser_guidance(tmp_path):
     server, base = start_server(tmp_path, fixture=False)
     try:
         wait_health(base)
-        capabilities = httpx.get(f"{base}/api/plugins/capabilities", timeout=2).json()
+        capabilities = httpx.get(f"{base}/api/plugins/capabilities", timeout=2, headers=loopback_auth_headers()).json()
         if capabilities["available"]:
             pytest.skip("pedalboard is installed in this environment, so the missing-host browser slice is not applicable")
-        httpx.post(f"{base}/api/projects", json={"title": "M5.1 Missing Host QA"}).json()
+        httpx.post(f"{base}/api/projects", json={"title": "M5.1 Missing Host QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1240, "height": 840})
                 page.goto(f"{base}/?m51-missing={time.time()}", wait_until="networkidle")
@@ -146,12 +146,12 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
     server, base = start_server(tmp_path, fixture=True)
     try:
         wait_health(base)
-        capabilities = httpx.get(f"{base}/api/plugins/capabilities", timeout=2).json()
+        capabilities = httpx.get(f"{base}/api/plugins/capabilities", timeout=2, headers=loopback_auth_headers()).json()
         assert capabilities["available"] is True and capabilities["fixture"] is True
-        project = httpx.post(f"{base}/api/projects", json={"title": "M5.1 Plugin Browser QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "M5.1 Plugin Browser QA"}, headers=loopback_auth_headers()).json()
         project_id = project["id"]
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1100, "height": 780})
                 console_errors = []
@@ -227,7 +227,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
                 page.wait_for_selector(".track-card, .mixer-toggle", timeout=5000)
                 open_master_fx(page)
                 page.wait_for_selector(".external-plugin-band", timeout=5000)
-                persisted = httpx.get(f"{base}/api/projects/{project_id}", timeout=2).json()["master_effects"][0]
+                persisted = httpx.get(f"{base}/api/projects/{project_id}", timeout=2, headers=loopback_auth_headers()).json()["master_effects"][0]
                 assert persisted["type"] == "external_plugin"
                 assert persisted["external_plugin"]["parameters"]["gain"] == pytest.approx(1.25)
                 assert persisted["external_plugin"]["parameter_metadata"][0]["name"] == "gain"

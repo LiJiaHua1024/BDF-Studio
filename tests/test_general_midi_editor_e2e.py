@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_midi_clip_actions
+from tests.browser_utils import default_browser_executable, open_midi_clip_actions, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/general_midi_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -29,7 +29,7 @@ def wait_for_midi_track(page, base: str, project_id: str, predicate, timeout_ms:
     state = None
     midi_track = None
     while True:
-        state = httpx.get(f"{base}/api/projects/{project_id}").json()
+        state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
         midi_track = next((track for track in state["tracks"] if track["type"] == "midi"), None)
         if midi_track is not None and predicate(midi_track):
             return state, midi_track
@@ -51,9 +51,9 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
     base = "http://127.0.0.1:8807"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "General MIDI QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "General MIDI QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []
@@ -173,7 +173,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
                     {"tick": 120, "value": 20},
                     {"tick": 240, "value": 90},
                     {"tick": 360, "value": 40},
-                ]},
+                ]}, headers=loopback_auth_headers()
             )
             assert response.status_code == 200, response.text
             page.wait_for_timeout(350)
@@ -197,7 +197,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert copy_button.is_enabled()
             page.keyboard.press("Escape")
             page.wait_for_timeout(120)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             initial_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
             initial_count = len(initial_cc)
@@ -217,7 +217,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.up()
             clamped_cc = []
             for _ in range(30):
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
                 clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
                 if [(point["tick"], point["value"]) for point in clamped_cc] == [(0, 20), (120, 90), (240, 40)]:
@@ -226,7 +226,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert [(point["tick"], point["value"]) for point in clamped_cc] == [(0, 20), (120, 90), (240, 40)]
             page.keyboard.press("Control+z")
             for _ in range(30):
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
                 if [(point["tick"], point["value"]) for point in sorted(clip["controller_curves"]["cc64"], key=lambda p: p["tick"])] == [(120, 20), (240, 90), (360, 40)]:
                     break
@@ -237,7 +237,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.move(editor_x(240), anchor_y - 200, steps=5)
             page.mouse.up()
             for _ in range(30):
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
                 clamped_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
                 if [(point["tick"], point["value"]) for point in clamped_cc] == [(120, 57), (240, 127), (360, 77)]:
@@ -246,7 +246,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert [(point["tick"], point["value"]) for point in clamped_cc] == [(120, 57), (240, 127), (360, 77)]
             page.keyboard.press("Control+z")
             for _ in range(30):
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
                 if [(point["tick"], point["value"]) for point in sorted(clip["controller_curves"]["cc64"], key=lambda p: p["tick"])] == [(120, 20), (240, 90), (360, 40)]:
                     break
@@ -257,7 +257,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.up()
             dragged_cc = []
             for _ in range(30):
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
                 dragged_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
                 if len(dragged_cc) == 3 and dragged_cc[0]["tick"] > 120 and dragged_cc[0]["value"] > 20:
@@ -273,7 +273,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.keyboard.press("Control+z")
             restored_cc = []
             for _ in range(30):
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
                 restored_cc = sorted(clip["controller_curves"]["cc64"], key=lambda point: point["tick"])
                 if [(point["tick"], point["value"]) for point in restored_cc] == [(120, 20), (240, 90), (360, 40)]:
@@ -352,7 +352,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(900)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
 
@@ -396,7 +396,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.keyboard.press(" ")
 
             # Documented ACE Ctrl/⌘+E clip split works in the MIDI editor at the clicked ruler position.
-            initial_clip = next(track for track in httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"] if track["type"] == "midi")["midi_clips"][0]
+            initial_clip = next(track for track in httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"] if track["type"] == "midi")["midi_clips"][0]
             initial_start = initial_clip["start_ticks"]
             initial_end = initial_clip["start_ticks"] + initial_clip["duration_ticks"]
             page.mouse.click(box["x"] + 290, box["y"] + 10)
@@ -417,7 +417,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             open_midi_clip_actions(page).get_by_text("Dup clip", exact=True).click()
             clips = []
             for _ in range(30):
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 clips = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"]
                 if len(clips) == 3:
                     break
@@ -445,9 +445,9 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
     base = "http://127.0.0.1:8812"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI multi lane QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI multi lane QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []
@@ -547,13 +547,13 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()
             assert box
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             arrangement_x = box["x"] + 64 + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
             page.mouse.dblclick(arrangement_x, box["y"] + 110)
             page.wait_for_selector(".general-midi-editor")
             page.screenshot(path=str(ARTIFACTS / "05_simultaneous_controller_lanes_reloaded.png"), full_page=True)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
             assert len(clip["controller_curves"]["pitch_bend"]) == 1
             assert len(clip["controller_curves"]["cc64"]) == 1

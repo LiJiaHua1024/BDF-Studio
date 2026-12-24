@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "gap_breath_clip_qa"
@@ -19,7 +19,7 @@ def wait_health(base: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -29,7 +29,7 @@ def wait_health(base: str, timeout: float = 10.0):
 def wait_job(base: str, job_id: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=10.0).json()
+        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=10.0, headers=loopback_auth_headers()).json()
         if job["status"] in {"completed", "failed", "canceled"}:
             return job
         time.sleep(0.12)
@@ -39,7 +39,7 @@ def wait_job(base: str, job_id: str, timeout: float = 10.0):
 def wait_vocal_job(base: str, excluded_ids=(), timeout: float = 8.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        jobs = httpx.get(f"{base}/api/jobs").json()
+        jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
         vocal_jobs = [job for job in jobs if job["mode"] == "svs_score" and job["id"] not in set(excluded_ids)]
         if vocal_jobs:
             return wait_job(base, vocal_jobs[0]["id"])
@@ -48,7 +48,7 @@ def wait_vocal_job(base: str, excluded_ids=(), timeout: float = 8.0):
 
 
 def put_project(base: str, project: dict):
-    response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, timeout=10.0)
+    response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, timeout=10.0, headers=loopback_auth_headers())
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -75,20 +75,20 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
     base = "http://127.0.0.1:8884"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Gap Breath Clip QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Gap Breath Clip QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
         for payload in [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
             {"start_ticks": 1920, "duration_ticks": 480, "pitch": 64, "lyric": "呀", "velocity": 90},
         ]:
-            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload)
+            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
 
         with reference_path.open("rb") as handle:
-            voice = httpx.post(f"{base}/api/voices", files={"file": ("gap-breath-reference.wav", handle, "audio/wav")}, timeout=10.0).json()
+            voice = httpx.post(f"{base}/api/voices", files={"file": ("gap-breath-reference.wav", handle, "audio/wav")}, timeout=10.0, headers=loopback_auth_headers()).json()
         assert voice["path"]
 
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         track_state = state["tracks"][0]
         assert len(track_state["vocal_clips"]) == 2
         track_state["reference_voice_path"] = voice["path"]
@@ -98,7 +98,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
         assert state["tracks"][0]["breaths"][0]["start_ticks"] == 480
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             failed_requests = []
@@ -112,7 +112,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             assert first_job["status"] == "completed", first_job
             assert "clip-local 2 clip(s), 0 cache reuse(s)" in first_job["message"]
             assert "1 real-donor breath overlay(s)" in first_job["message"]
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             track_state = state["tracks"][0]
             assert track_state["vocal_render_mode"] == "clip_local"
             clips = sorted(track_state["vocal_clips"], key=lambda clip: clip["start_ticks"])
@@ -138,7 +138,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             second_job = wait_vocal_job(base, excluded_ids=[first_job["id"]])
             assert second_job["status"] == "completed", second_job
             assert "clip-local 2 clip(s), 2 cache reuse(s)" in second_job["message"]
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clips = sorted(state["tracks"][0]["vocal_clips"], key=lambda clip: clip["start_ticks"])
             assert [clip["render_path"] for clip in clips] == first_paths
             page.wait_for_timeout(500)

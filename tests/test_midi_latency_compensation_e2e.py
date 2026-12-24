@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "midi_latency_comp_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -42,17 +42,17 @@ def test_midi_latency_compensation_shifts_note_earlier_without_changing_duration
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI Latency QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI Latency QA"}, headers=loopback_auth_headers()).json()
 
         def notes():
-            return httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"][0].get("notes", [])
+            return httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"][0].get("notes", [])
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             errors = []
 
             def record_in_fresh_project(comp_ms, title):
-                proj = httpx.post(f"{base}/api/projects", json={"title": title}).json()
+                proj = httpx.post(f"{base}/api/projects", json={"title": title}, headers=loopback_auth_headers()).json()
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.add_init_script("""
@@ -78,7 +78,7 @@ def test_midi_latency_compensation_shifts_note_earlier_without_changing_duration
                 deadline = time.time() + 5
                 captured = []
                 while time.time() < deadline and not captured:
-                    saved = httpx.get(f"{base}/api/projects/{proj['id']}").json()
+                    saved = httpx.get(f"{base}/api/projects/{proj['id']}", headers=loopback_auth_headers()).json()
                     captured = [note for track in saved["tracks"] for note in track.get("notes", [])]
                     if not captured:
                         time.sleep(0.12)
@@ -123,9 +123,9 @@ def test_fast_manual_midi_stop_cannot_leave_pending_playback_running(tmp_path):
     base = f"http://127.0.0.1:{port}"
     try:
         wait_health(base)
-        httpx.post(f"{base}/api/projects", json={"title": "MIDI stop race QA"})
+        httpx.post(f"{base}/api/projects", json={"title": "MIDI stop race QA"}, headers=loopback_auth_headers())
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

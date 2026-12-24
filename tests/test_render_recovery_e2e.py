@@ -6,6 +6,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from tests.browser_utils import loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,7 +43,7 @@ def test_backend_restart_automatically_requeues_interrupted_vocal_job(tmp_path):
         req = urllib.request.Request(
             base + path,
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers=loopback_auth_headers({"Content-Type": "application/json"}),
             method="GET" if payload is None else "POST",
         )
         with urllib.request.urlopen(req, timeout=5) as response:

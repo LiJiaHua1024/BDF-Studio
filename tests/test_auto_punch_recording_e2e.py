@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/auto_punch_recording_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -38,13 +38,13 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
     base = "http://127.0.0.1:8804"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Auto Punch QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Auto Punch QA"}, headers=loopback_auth_headers()).json()
         project["metadata"] = {"playback_loop": {"start": 1920, "end": 3840, "enabled": True}}
-        response = httpx.put(f"{base}/api/projects/{project['id']}", json=project)
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=[
-                "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+                "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
             ])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
@@ -63,7 +63,7 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
                 return int(minutes) * 60 + float(seconds)
 
             def saved():
-                return httpx.get(f"{base}/api/projects/{project['id']}", timeout=15.0).json()
+                return httpx.get(f"{base}/api/projects/{project['id']}", timeout=15.0, headers=loopback_auth_headers()).json()
 
             page.locator(".record-prefs-toggle").click()
             assert page.locator("input[aria-label='Automatic punch recording']").is_checked()

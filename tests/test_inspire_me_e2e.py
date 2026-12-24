@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "inspire_me_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -38,9 +38,9 @@ def test_inspire_me_instrumental_and_lyric_guided_generation(tmp_path):
     base = "http://127.0.0.1:8867"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Inspire Me QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Inspire Me QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -52,7 +52,7 @@ def test_inspire_me_instrumental_and_lyric_guided_generation(tmp_path):
             deadline = time.time() + 20
             labels = []
             while time.time() < deadline:
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 labels = [clip.get("label") for track in state["tracks"] for clip in track.get("clips", [])]
                 if "Generated instrumental" in labels:
                     break
@@ -65,9 +65,9 @@ def test_inspire_me_instrumental_and_lyric_guided_generation(tmp_path):
             deadline = time.time() + 20
             jobs = []
             while time.time() < deadline:
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 labels = [clip.get("label") for track in state["tracks"] for clip in track.get("clips", [])]
-                jobs = httpx.get(f"{base}/api/jobs").json()
+                jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
                 if "Generated song" in labels:
                     break
                 time.sleep(0.15)

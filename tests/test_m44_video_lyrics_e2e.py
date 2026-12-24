@@ -13,7 +13,7 @@ from bdf_studio.core.audio import write_wav
 from bdf_studio.core.models import AudioClip, Note, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.video import import_video_clip
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 from tests.test_video_track import make_fixture_video
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,7 +23,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -46,7 +46,7 @@ def wait_for(predicate, timeout=10.0, interval=0.12, message="condition timed ou
 
 def wait_project_state(base: str, project_id: str, predicate, timeout=8.0):
     return wait_for(
-        lambda: (lambda payload: payload if predicate(payload) else None)(httpx.get(f"{base}/api/projects/{project_id}", timeout=1.0).json()),
+        lambda: (lambda payload: payload if predicate(payload) else None)(httpx.get(f"{base}/api/projects/{project_id}", timeout=1.0, headers=loopback_auth_headers()).json()),
         timeout=timeout,
         message="project state condition was not met",
     )
@@ -89,7 +89,7 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1500, "height": 900})
                 errors = []
@@ -144,7 +144,7 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
                 wait_project_state(base, project.id, lambda payload: (payload["video_track"].get("clip") or {}).get("fade_out_ms") == 120)
                 page.reload(wait_until="networkidle")
                 page.wait_for_selector(".video-lane", timeout=5000)
-                reloaded = httpx.get(f"{base}/api/projects/{project.id}", timeout=2).json()["video_track"]["clip"]
+                reloaded = httpx.get(f"{base}/api/projects/{project.id}", timeout=2, headers=loopback_auth_headers()).json()["video_track"]["clip"]
                 assert reloaded["scale"] == pytest.approx(1.4)
                 assert reloaded["offset_x"] == pytest.approx(0.25)
                 assert reloaded["offset_y"] == pytest.approx(-0.1)
@@ -172,7 +172,7 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
                     timeout=16,
                     message="vertical cover PNG never rendered",
                 )
-                style = httpx.get(f"{base}/api/projects/{project.id}", timeout=2).json()["metadata"]["karaoke_style"]
+                style = httpx.get(f"{base}/api/projects/{project.id}", timeout=2, headers=loopback_auth_headers()).json()["metadata"]["karaoke_style"]
                 assert style["scene_template"] == "vertical-karaoke"
                 assert style["aspect_ratio"] == "9:16"
                 page.screenshot(path=str(artifacts / "m44-export-cover.png"), full_page=True)

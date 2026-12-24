@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/track_multiselect_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -52,16 +52,16 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
     base = "http://127.0.0.1:8794"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Track Multiselect QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Track Multiselect QA"}, headers=loopback_auth_headers()).json()
         lead = project["tracks"][0]
-        httpx.post(f"{base}/api/projects/{project['id']}/tracks/{lead['id']}/notes", json={"start_ticks": 0, "duration_ticks": 240, "pitch": 60, "lyric": "", "velocity": 90})
+        httpx.post(f"{base}/api/projects/{project['id']}/tracks/{lead['id']}/notes", json={"start_ticks": 0, "duration_ticks": 240, "pitch": 60, "lyric": "", "velocity": 90}, headers=loopback_auth_headers())
         created = {}
         for name in ["Bravo", "Charlie", "Delta"]:
-            created[name] = httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": name, "type": "vocal", "language": "zh"}).json()
-        httpx.post(f"{base}/api/projects/{project['id']}/tracks/{created['Bravo']['id']}/notes", json={"start_ticks": 0, "duration_ticks": 240, "pitch": 64, "lyric": "", "velocity": 88})
+            created[name] = httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": name, "type": "vocal", "language": "zh"}, headers=loopback_auth_headers()).json()
+        httpx.post(f"{base}/api/projects/{project['id']}/tracks/{created['Bravo']['id']}/notes", json={"start_ticks": 0, "duration_ticks": 240, "pitch": 64, "lyric": "", "velocity": 88}, headers=loopback_auth_headers())
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -99,12 +99,12 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-context-menu button", has_text="Copy 3 tracks").click()
             page.wait_for_timeout(250)
             def project_tracks():
-                return httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]
+                return httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"]
 
             page.locator(".track-card").first.click(button="right")
             page.locator(".track-context-menu button", has_text="Paste tracks below").click()
             _wait_until(page, lambda: len(project_tracks()) == 7)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 7
             assert [track["name"] for track in saved["tracks"][1:4]] == ["Bravo", "Charlie", "Delta"]
             assert [track["name"] for track in saved["tracks"][4:7]] == ["Bravo", "Charlie", "Delta"]
@@ -119,23 +119,23 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Duplicate 3 tracks").click()
             _wait_until(page, lambda: len(project_tracks()) == 10)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 10
             assert [track["name"] for track in saved["tracks"][4:7]] == ["Bravo copy", "Charlie copy", "Delta copy"]
             assert len({track["id"] for track in saved["tracks"]}) == 10
 
             # Group coloring is one undoable project transaction across all selected tracks.
-            before_colors = [track["color"] for track in httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"][4:7]]
+            before_colors = [track["color"] for track in httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"][4:7]]
             page.locator(".track-card").nth(4).locator(".track-name").click()
             page.locator(".track-card").nth(6).locator(".track-name").click(modifiers=["Shift"])
             page.locator(".track-card").nth(6).click(button="right")
             page.locator(".track-color-swatch").nth(2).click()
             _wait_until(page, lambda: [track["color"] for track in project_tracks()[4:7]] == ["#e6a23c"] * 3)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert [track["color"] for track in saved["tracks"][4:7]] == ["#e6a23c"] * 3
             page.keyboard.press("Control+z")
             _wait_until(page, lambda: [track["color"] for track in project_tracks()[4:7]] == before_colors)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert [track["color"] for track in saved["tracks"][4:7]] == before_colors
 
             # Cut three selected tracks, paste them below the target, then verify both paste and cut undo cleanly.
@@ -144,7 +144,7 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Cut 3 tracks").click()
             _wait_until(page, lambda: len(project_tracks()) == 7)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 7
             assert [track["name"] for track in saved["tracks"][:4]] == ["Lead Vocal", "Bravo copy", "Charlie copy", "Delta copy"]
             cut_names = [track["name"] for track in saved["tracks"][4:7]]
@@ -153,15 +153,15 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(3).click(button="right")
             page.locator(".track-context-menu button", has_text="Paste tracks below").click()
             _wait_until(page, lambda: len(project_tracks()) == 10)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 10
             assert [track["name"] for track in saved["tracks"][4:7]] == ["Bravo", "Charlie", "Delta"]
             page.keyboard.press("Control+z")
             _wait_until(page, lambda: len(project_tracks()) == 7)
-            assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 7
+            assert len(httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"]) == 7
             page.keyboard.press("Control+z")
             _wait_until(page, lambda: len(project_tracks()) == 10)
-            assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 10
+            assert len(httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"]) == 10
 
             # Multi-delete is also one undo transaction.
             page.locator(".track-card").nth(4).locator(".track-name").click()
@@ -169,10 +169,10 @@ def test_shift_multiselect_copy_cut_paste_duplicate_color_delete_undo(tmp_path):
             page.locator(".track-card").nth(6).click(button="right")
             page.locator(".track-context-menu button", has_text="Delete 3 tracks").click()
             _wait_until(page, lambda: len(project_tracks()) == 7)
-            assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 7
+            assert len(httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"]) == 7
             page.keyboard.press("Control+z")
             _wait_until(page, lambda: len(project_tracks()) == 10)
-            assert len(httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"]) == 10
+            assert len(httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"]) == 10
 
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".track-card")

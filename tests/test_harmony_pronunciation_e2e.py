@@ -14,7 +14,7 @@ from bdf_studio.core.models import ChordClip, ChordEvent, Note, Project, Track
 from bdf_studio.core.phonemes import ensure_note_phonemes
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.render_fingerprint import vocal_render_input_hash
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "harmony_pronunciation_qa"
@@ -24,7 +24,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -35,7 +35,7 @@ def wait_note_symbols(base: str, project_id: str, track_id: str, note_id: str, e
     deadline = time.time() + timeout
     seen = None
     while time.time() < deadline:
-        project = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+        project = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
         track = next(item for item in project["tracks"] if item["id"] == track_id)
         note = next(item for item in track["notes"] if item["id"] == note_id)
         seen = [item["symbol"] for item in note["phonemes"]]
@@ -49,7 +49,7 @@ def wait_track_count(base: str, project_id: str, count: int, timeout=6.0):
     deadline = time.time() + timeout
     project = None
     while time.time() < deadline:
-        project = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+        project = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
         if len(project["tracks"]) == count:
             return project
         time.sleep(0.15)
@@ -98,7 +98,7 @@ def test_m22_pronunciation_quick_pick_and_harmony_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -223,7 +223,7 @@ def test_m22_pronunciation_quick_pick_and_harmony_browser(tmp_path):
             deadline = time.time() + 5
             moved_start = None
             while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 moved_start = current["tracks"][1]["notes"][0]["start_ticks"]
                 if moved_start == 144:
                     break
@@ -233,7 +233,7 @@ def test_m22_pronunciation_quick_pick_and_harmony_browser(tmp_path):
 
             page.reload(wait_until="networkidle")
             page.wait_for_function("() => document.querySelectorAll('.track-card').length === 3", timeout=5000)
-            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
             assert persisted["tracks"][1]["notes"][0]["start_ticks"] == 144
 
             # Chinese UI exposes the same real operations with translated labels.

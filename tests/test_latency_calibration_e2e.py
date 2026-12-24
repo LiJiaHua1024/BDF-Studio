@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -121,14 +121,14 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
 
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Latency Calibration QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Latency Calibration QA"}, headers=loopback_auth_headers()).json()
         project_id = project["id"]
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=[
                 "--no-sandbox",
                 "--use-fake-device-for-media-stream",
                 "--use-fake-ui-for-media-stream",
-                f"--use-file-for-fake-audio-capture={silent_capture}",
+                f"--use-file-for-fake-audio-capture={silent_capture}", "--mute-audio",
             ])
 
             context = browser.new_context(viewport={"width": 1400, "height": 900})
@@ -158,7 +158,7 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
 
             undo_depth_before = int(page.locator('[data-testid="undo-button"]').get_attribute("data-undo-depth") or "0")
-            project_before = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+            project_before = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
             modal.get_by_role("button", name="Start measurement", exact=True).click()
             page.wait_for_selector(".latency-calibration-result", timeout=8000)
             result_text = modal.inner_text()
@@ -188,7 +188,7 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             assert stored["quality"] == "high"
             assert stored["confidence"] >= 70
             assert int(page.locator('[data-testid="undo-button"]').get_attribute("data-undo-depth") or "0") == undo_depth_before
-            assert httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json() == project_before
+            assert httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json() == project_before
 
             open_prefs(page)
             assert page.locator("input[aria-label='Recording latency compensation milliseconds']").input_value() == applied

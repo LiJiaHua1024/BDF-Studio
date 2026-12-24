@@ -23,7 +23,7 @@ from bdf_studio.core.models import (
     ensure_track_vocal_clip_integrity,
 )
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sample_arrangement_library_qa"
@@ -50,7 +50,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -108,7 +108,7 @@ def test_arrangement_range_sample_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -152,7 +152,7 @@ def test_arrangement_range_sample_browser(tmp_path):
             vocal = None
             pasted = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 vocal = next(item for item in saved["tracks"] if item["id"] == track.id)
                 pasted = next((item for item in vocal["vocal_clips"] if item["start_ticks"] == 2400), None)
                 if pasted is not None:
@@ -198,8 +198,8 @@ def test_arrangement_range_sample_browser(tmp_path):
             row.locator(".sample-delete-button").click()
             page.get_by_test_id("daw-dialog-confirm").click()
             page.wait_for_timeout(500)
-            assert httpx.get(f"{base}/api/samples", timeout=3).json() == []
-            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+            assert httpx.get(f"{base}/api/samples", timeout=3, headers=loopback_auth_headers()).json() == []
+            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
             persisted_vocal = next(item for item in persisted["tracks"] if item["id"] == track.id)
             assert any(item["start_ticks"] == 2400 for item in persisted_vocal["vocal_clips"])
             page.reload(wait_until="networkidle")

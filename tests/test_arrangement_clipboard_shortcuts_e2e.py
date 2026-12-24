@@ -13,7 +13,7 @@ import soundfile as sf
 from bdf_studio.core.midi_clips import create_midi_track
 from bdf_studio.core.models import AudioClip, MidiClip, MidiNote, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/arrangement_clipboard_shortcuts_qa"
@@ -30,7 +30,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -41,7 +41,7 @@ def wait_saved(base: str, project_id: str, predicate, timeout=5):
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
-        last = httpx.get(f"{base}/api/projects/{project_id}").json()
+        last = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
         if predicate(last):
             return last
         time.sleep(0.12)
@@ -96,7 +96,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1700, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []
@@ -130,7 +130,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             page.wait_for_timeout(120)
             page.keyboard.press("Control+v")
             wait_saved(base, project.id, lambda saved: len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 2 and len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 2)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             pasted_audio = next(item for item in next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"] if item["start_ticks"] == 2400)
             pasted_midi = next(item for item in next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"] if item["start_ticks"] == 2400)
             assert pasted_audio["duration_ticks"] == 720
@@ -157,7 +157,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             page.keyboard.press("Control+v")
             page.wait_for_selector(".audio-tool-toast", timeout=3000)
             assert "invalid BDF Studio arrangement data" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 2
 
             # Restoring the valid external payload pastes the whole MIDI clip at
@@ -165,7 +165,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             page.evaluate("(text) => navigator.clipboard.writeText(text)", midi_clipboard_text)
             page.keyboard.press("Control+v")
             wait_saved(base, project.id, lambda saved: len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 3)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             pasted_whole_midi = next(item for item in next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"] if item["start_ticks"] == 3360)
             assert pasted_whole_midi["duration_ticks"] == 1920
             assert [(note["start_ticks"], note["pitch"]) for note in pasted_whole_midi["notes"]] == [(0, 60)]
@@ -185,7 +185,7 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
             page.wait_for_timeout(150)
             page.keyboard.press("Control+v")
             wait_saved(base, project.id, lambda saved: len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             pasted_whole_audio = next(item for item in next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"] if item["start_ticks"] == 3840)
             assert pasted_whole_audio["duration_ticks"] == 1920
             assert pasted_whole_audio["offset_ticks"] == 0

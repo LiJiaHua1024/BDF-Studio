@@ -10,7 +10,7 @@ import pytest
 import soundfile as sf
 
 from bdf_studio.core.audio import read_audio
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "clip_independent_vocal_qa"
@@ -20,7 +20,7 @@ def wait_health(base: str, timeout: float = 25.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -30,7 +30,7 @@ def wait_health(base: str, timeout: float = 25.0):
 def wait_job(base: str, job_id: str, timeout: float = 25.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0).json()
+        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0, headers=loopback_auth_headers()).json()
         if job["status"] in {"completed", "failed", "canceled"}:
             return job
         time.sleep(0.12)
@@ -56,25 +56,25 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
     base = "http://127.0.0.1:8880"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Clip Independent Vocal QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Clip Independent Vocal QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
         for payload in [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
             {"start_ticks": 2880, "duration_ticks": 480, "pitch": 67, "lyric": "呀", "velocity": 90},
         ]:
-            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload)
+            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
-        job = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]}).json()
+        job = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]}, headers=loopback_auth_headers()).json()
         final = wait_job(base, job["id"])
         assert final["status"] == "completed", final
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         track_state = state["tracks"][0]
         assert track_state.get("vocal_render_mode") == "clip_local"
         assert len(track_state["vocal_clips"]) == 2
         silence_file(track_state["render_path"])
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1320, "height": 860})
             errors = []
             failed_requests = []
@@ -97,7 +97,7 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
             page.locator(".play-button").click()
 
             second_clip = track_state["vocal_clips"][1]
-            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/vocal-clips/{second_clip['id']}/disabled", json={"disabled": True})
+            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/vocal-clips/{second_clip['id']}/disabled", json={"disabled": True}, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             page.wait_for_timeout(700)
             page.reload(wait_until="networkidle")
@@ -112,7 +112,7 @@ def test_clip_independent_vocal_playback_survives_disabled_clip_without_rerender
             page.wait_for_timeout(2200)
             loudness = page.locator(".loudness-values").inner_text()
             assert "max −∞" not in loudness and "max -120.0" not in loudness, loudness
-            jobs = httpx.get(f"{base}/api/jobs").json()
+            jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
             assert len([item for item in jobs if item["mode"] == "svs_score"]) == 1
             assert len([url for url in media_requests if "/vocal_clip_cache/" in url]) >= 2
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
@@ -153,28 +153,28 @@ def test_gap_breath_playback_uses_materialized_independent_mix(tmp_path):
             reference_noise[burst_start:burst_start + 2400] += (rng.standard_normal(2400) * 0.05).astype(np.float32)
         reference_path = tmp_path / "gap-breath-reference.wav"
         sf.write(str(reference_path), reference_noise, 48000, subtype="PCM_24")
-        project = httpx.post(f"{base}/api/projects", json={"title": "Gap Breath Independent Playback QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Gap Breath Independent Playback QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
         for payload in [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
             {"start_ticks": 2880, "duration_ticks": 480, "pitch": 67, "lyric": "呀", "velocity": 90},
         ]:
-            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload)
+            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         track_state = state["tracks"][0]
         first = track_state["vocal_clips"][0]
         breath_start_ticks = int(first["start_ticks"]) + int(first["duration_ticks"])
         track_state["reference_voice_path"] = str(reference_path)
         track_state["breaths"] = [{"start_ticks": breath_start_ticks, "duration_ticks": 240, "intensity": 0.9, "timbre": "natural"}]
-        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
-        job = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]}).json()
+        job = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]}, headers=loopback_auth_headers()).json()
         final = wait_job(base, job["id"])
         assert final["status"] == "completed", final
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         track_state = state["tracks"][0]
-        mix_response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/independent-vocal-mix")
+        mix_response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/independent-vocal-mix", headers=loopback_auth_headers())
         assert mix_response.status_code == 200, mix_response.text
         mix_path = mix_response.json()["path"]
         assert "vocal_independent_mixes" in mix_path
@@ -182,7 +182,7 @@ def test_gap_breath_playback_uses_materialized_independent_mix(tmp_path):
         silence_file(track_state["render_path"])
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1320, "height": 860})
             errors = []
             failed_requests = []
@@ -207,7 +207,7 @@ def test_gap_breath_playback_uses_materialized_independent_mix(tmp_path):
             page.locator(".play-button").click()
             assert mix_api_requests, "playback did not materialize the independent vocal mix"
             assert any("/vocal_independent_mixes/" in url for url in media_requests), media_requests
-            assert len([item for item in httpx.get(f"{base}/api/jobs").json() if item["mode"] == "svs_score"]) == 1
+            assert len([item for item in httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json() if item["mode"] == "svs_score"]) == 1
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "03_gap_breath_independent_mix_playback.png"), full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1

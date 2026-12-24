@@ -14,7 +14,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "template_library_qa"
@@ -30,7 +30,7 @@ def wait_health(base: str):
     deadline = time.time() + 25
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -68,7 +68,7 @@ def test_local_template_library_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -104,9 +104,9 @@ def test_local_template_library_browser(tmp_path):
 
             row.locator(".template-instantiate-button").click()
             page.wait_for_timeout(1000)
-            projects = httpx.get(f"{base}/api/projects", timeout=3).json()
+            projects = httpx.get(f"{base}/api/projects", timeout=3, headers=loopback_auth_headers()).json()
             instance_summary = next(item for item in projects if item["title"] == "Browser Template")
-            instance = httpx.get(f"{base}/api/projects/{instance_summary['id']}", timeout=3).json()
+            instance = httpx.get(f"{base}/api/projects/{instance_summary['id']}", timeout=3, headers=loopback_auth_headers()).json()
             assert instance["id"] != project.id
             assert instance["metadata"]["template_instance_of"]
             clip_path = Path(instance["tracks"][0]["clips"][0]["path"])
@@ -130,13 +130,13 @@ def test_local_template_library_browser(tmp_path):
             page.wait_for_timeout(700)
             assert page.locator(".template-library-row", has_text="Browser Template").count() == 0
             assert clip_path.is_file(), "template deletion must not delete instantiated project assets"
-            assert httpx.get(f"{base}/api/templates", timeout=3).json() == []
+            assert httpx.get(f"{base}/api/templates", timeout=3, headers=loopback_auth_headers()).json() == []
             page.screenshot(path=str(ARTIFACTS / "03_template_deleted_instance_persistent.png"), full_page=True)
 
             page.locator(".template-package-input").set_input_files(str(package_path))
             imported_row = page.locator(".template-library-row", has_text="Browser Template")
             imported_row.wait_for(timeout=5000)
-            imported_templates = httpx.get(f"{base}/api/templates", timeout=3).json()
+            imported_templates = httpx.get(f"{base}/api/templates", timeout=3, headers=loopback_auth_headers()).json()
             assert len(imported_templates) == 1
             assert imported_templates[0]["imported_from_package"] is True
             assert imported_templates[0]["asset_count"] >= 1
@@ -144,7 +144,7 @@ def test_local_template_library_browser(tmp_path):
             imported_row.locator(".template-delete-button").click()
             page.get_by_test_id("daw-dialog-confirm").click()
             page.wait_for_timeout(600)
-            assert httpx.get(f"{base}/api/templates", timeout=3).json() == []
+            assert httpx.get(f"{base}/api/templates", timeout=3, headers=loopback_auth_headers()).json() == []
             assert clip_path.is_file(), "deleting an imported template must not delete existing instance assets"
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1

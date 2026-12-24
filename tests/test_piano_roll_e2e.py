@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable
+from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,7 +16,7 @@ def _wait_health(base: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -55,7 +55,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
     try:
         _wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -110,10 +110,10 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.down()
             page.mouse.move(box["x"] + 198, box["y"] + 300, steps=4)
             page.mouse.up()
-            project_id = httpx.get(f"{base}/api/projects").json()[0]["id"]
+            project_id = httpx.get(f"{base}/api/projects", headers=loopback_auth_headers()).json()[0]["id"]
 
             def get_notes():
-                return httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
+                return httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["notes"]
 
             def get_note_360():
                 return next((n for n in get_notes() if n["start_ticks"] == 360), None)
@@ -142,7 +142,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             assert page.locator(".selection-count").inner_text() == "2 selected"
             page.keyboard.press("Control+d")
             _wait_until(page, lambda: len(get_notes()) == 7)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             notes = project["tracks"][0]["notes"]
             assert len(notes) == 7  # 3 original + 2 pasted + 2 duplicated
 
@@ -152,7 +152,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.mouse.move(box["x"] + 170, box["y"] + box["height"] - 8, steps=3)
             page.mouse.up()
             _wait_until(page, lambda: (n := get_note_360()) is not None and n["velocity"] < 20)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             velocities = {note["start_ticks"]: note["velocity"] for note in project["tracks"][0]["notes"]}
             assert velocities[360] < 20
 
@@ -210,12 +210,12 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             assert first["vibrato"] == direct_vibrato
             page.keyboard.press("Control+z")
             _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("vibrato") is None)
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
 
             # Manual phoneme override is timed by the backend and round-trips into the note.
             httpx.patch(
                 f"{base}/api/projects/{project_id}/tracks/{project['tracks'][0]['id']}/notes/{first['id']}",
-                json={"lyric": "你"},
+                json={"lyric": "你"}, headers=loopback_auth_headers()
             )
             _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("lyric") == "你")
             page.mouse.click(box["x"] + 170, box["y"] + 315, button="right")
@@ -227,7 +227,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 page,
                 lambda: (n := get_note_360()) is not None and [item["symbol"] for item in n.get("phonemes", [])] == ["m", "i"],
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert [item["symbol"] for item in first["phonemes"]] == ["m", "i"]
             assert first["phonemes"][0]["start_ms"] < 0
@@ -239,21 +239,21 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 page,
                 lambda: (n := get_note_360()) is not None and bool(n.get("phonemes")) and n["phonemes"][0]["symbol"] == "n",
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert first["phonemes"][0]["symbol"] == "n"
 
             # Phoneme boundaries are draggable in the Breath & Phoneme lane while preserving contiguity.
             track_id = project["tracks"][0]["id"]
             project["tracks"][0]["language"] = "en"
-            httpx.put(f"{base}/api/projects/{project_id}", json=project).raise_for_status()
-            response = httpx.patch(f"{base}/api/projects/{project_id}/tracks/{track_id}/notes/{first['id']}", json={"lyric": "sing", "phonemes": []})
+            httpx.put(f"{base}/api/projects/{project_id}", json=project, headers=loopback_auth_headers()).raise_for_status()
+            response = httpx.patch(f"{base}/api/projects/{project_id}/tracks/{track_id}/notes/{first['id']}", json={"lyric": "sing", "phonemes": []}, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             _wait_until(
                 page,
                 lambda: (n := get_note_360()) is not None and [item["symbol"] for item in n.get("phonemes", [])] == ["s", "ɪ", "ŋ"],
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert [item["symbol"] for item in first["phonemes"]] == ["s", "ɪ", "ŋ"]
             page.locator('button', has_text="Breath & Phoneme").click()
@@ -276,7 +276,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 page,
                 lambda: (n := get_note_360()) is not None and len(n.get("phonemes", [])) >= 3 and n["phonemes"][2]["start_ms"] > original_boundary + 20,
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             moved_vowel, moved_coda = first["phonemes"][1], first["phonemes"][2]
             assert moved_coda["start_ms"] > original_boundary + 20
@@ -286,7 +286,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 page,
                 lambda: (n := get_note_360()) is not None and len(n.get("phonemes", [])) >= 3 and abs(n["phonemes"][2]["start_ms"] - original_boundary) < 0.8,
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert abs(first["phonemes"][2]["start_ms"] - original_boundary) < 0.8
 
@@ -304,7 +304,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 page,
                 lambda: (n := get_note_360()) is not None and len(n.get("pitch_curve", [])) == 3,
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert len(first["pitch_curve"]) == 3
             assert max(point["cents"] for point in first["pitch_curve"]) > 30
@@ -328,7 +328,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 and bool(n.get("pitch_curve"))
                 and min(n["pitch_curve"], key=lambda item: abs(item["offset_ms"] - point["offset_ms"]))["cents"] < before_cents,
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             moved = min(first["pitch_curve"], key=lambda item: abs(item["offset_ms"] - point["offset_ms"]))
             assert moved["cents"] < before_cents
@@ -342,7 +342,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 page,
                 lambda: (n := get_note_360()) is not None and len(n.get("pitch_curve", [])) == 2,
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             first = next(note for note in project["tracks"][0]["notes"] if note["start_ticks"] == 360)
             assert len(first["pitch_curve"]) == 2
 
@@ -352,16 +352,16 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             page.keyboard.press("Control+c")
             page.locator('button[aria-label="Add track"]').click()
             page.locator('.rail-menu-item', has_text="+ Vocal").click()
-            _wait_until(page, lambda: len(httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"]) == 2)
+            _wait_until(page, lambda: len(httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"]) == 2)
             page.locator('.track-card').last.click(position={"x": 8, "y": 8})
             page.keyboard.press("Control+v")
             _wait_until(
                 page,
-                lambda: (tracks := httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"])
+                lambda: (tracks := httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"])
                 and len(tracks) == 2
                 and len(tracks[1]["notes"]) == 1,
             )
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert len(project["tracks"]) == 2
             assert len(project["tracks"][1]["notes"]) == 1
             assert project["tracks"][1]["notes"][0]["pitch"] == 60

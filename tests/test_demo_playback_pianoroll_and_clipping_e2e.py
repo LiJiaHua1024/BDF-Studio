@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,7 +30,7 @@ def _wait_health(base: str) -> None:
     deadline = time.time() + 12
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -64,7 +64,7 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
 
     server, base = _start_server(tmp_path)
     try:
-        demo = httpx.post(f"{base}/api/projects/studio-demo").json()
+        demo = httpx.post(f"{base}/api/projects/studio-demo", headers=loopback_auth_headers()).json()
         project_id = demo["id"]
         track = demo["tracks"][0]
         clips = sorted(track["vocal_clips"], key=lambda item: item["start_ticks"])
@@ -73,7 +73,7 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
         assert clip1["name"] != clips[0]["name"]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
@@ -152,7 +152,7 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
                 page.wait_for_timeout(150)
 
                 # Now create a purple track (#7c5cff) with a wide note overlapping left edge + green phoneme strip
-                purple_proj = httpx.post(f"{base}/api/projects", json={"title": "Clipping Proof QA"}).json()
+                purple_proj = httpx.post(f"{base}/api/projects", json={"title": "Clipping Proof QA"}, headers=loopback_auth_headers()).json()
                 t0 = purple_proj["tracks"][0]
                 t0["color"] = "#7c5cff"
                 t0["notes"] = [
@@ -172,7 +172,7 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
                         "techniques": [],
                     }
                 ]
-                httpx.put(f"{base}/api/projects/{purple_proj['id']}", json=purple_proj)
+                httpx.put(f"{base}/api/projects/{purple_proj['id']}", json=purple_proj, headers=loopback_auth_headers())
 
                 page.evaluate(
                     """pid => {
@@ -228,7 +228,7 @@ def test_tauri_zoom_hotkeys_dirty_flag_and_visible_close_error(tmp_path):
 
     server, base = _start_server(tmp_path)
     try:
-        httpx.post(f"{base}/api/projects", json={"title": "Tauri Bridge QA"})
+        httpx.post(f"{base}/api/projects", json={"title": "Tauri Bridge QA"}, headers=loopback_auth_headers())
         tauri_mock = """
 window.__tauriCalls = [];
 window.__tauriFailClose = false;
@@ -251,7 +251,7 @@ window.__TAURI_INTERNALS__ = {
 };
 """
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 page.add_init_script(tauri_mock)

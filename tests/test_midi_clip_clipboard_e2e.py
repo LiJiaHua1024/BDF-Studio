@@ -12,7 +12,7 @@ from bdf_studio.core.instruments import create_ai_instrument_track
 from bdf_studio.core.midi_clips import create_midi_clip, create_midi_track, replace_midi_clip_notes
 from bdf_studio.core.models import Project
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/midi_clip_clipboard_qa"
@@ -22,7 +22,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -72,7 +72,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -96,7 +96,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             paste_button.click()
             page.wait_for_selector(".audio-tool-toast", timeout=3000)
             assert "copy an arrangement clip or selected part first" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(next(item for item in saved["tracks"] if item["type"] == "midi")["midi_clips"]) == 1
             assert len(next(item for item in saved["tracks"] if item["type"] == "ai_instrument")["midi_clips"]) == 0
             page.keyboard.press("Escape")
@@ -109,7 +109,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             page.mouse.move(box["x"] + 150, box["y"] + 95, steps=6)
             page.mouse.up()
             page.wait_for_timeout(600)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             midi_saved = next(item for item in saved["tracks"] if item["type"] == "midi")
             ai_saved = next(item for item in saved["tracks"] if item["type"] == "ai_instrument")
             assert len(midi_saved["midi_clips"]) == 0
@@ -146,7 +146,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
             def midi_track_state():
-                proj = httpx.get(f"{base}/api/projects/{project.id}").json()
+                proj = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 return next(item for item in proj["tracks"] if item["type"] == "midi")
 
             page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")

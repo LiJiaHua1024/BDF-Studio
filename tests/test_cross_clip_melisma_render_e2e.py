@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "cross_clip_melisma_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -27,7 +27,7 @@ def wait_health(base: str, timeout: float = 10.0):
 def wait_job(base: str, job_id: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=10.0).json()
+        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=10.0, headers=loopback_auth_headers()).json()
         if job["status"] in {"completed", "failed", "canceled"}:
             return job
         time.sleep(0.12)
@@ -37,7 +37,7 @@ def wait_job(base: str, job_id: str, timeout: float = 10.0):
 def wait_vocal_job(base: str, excluded_ids=(), timeout: float = 8.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        jobs = httpx.get(f"{base}/api/jobs").json()
+        jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
         vocal_jobs = [job for job in jobs if job["mode"] == "svs_score" and job["id"] not in set(excluded_ids)]
         if vocal_jobs:
             return wait_job(base, vocal_jobs[0]["id"])
@@ -59,33 +59,33 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
     base = "http://127.0.0.1:8883"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Cross Clip Melisma QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Cross Clip Melisma QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
         response = httpx.post(
             f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes",
-            json={"start_ticks": 0, "duration_ticks": 960, "pitch": 60, "lyric": "你", "velocity": 90},
+            json={"start_ticks": 0, "duration_ticks": 960, "pitch": 60, "lyric": "你", "velocity": 90}, headers=loopback_auth_headers()
         )
         assert response.status_code == 200, response.text
         response = httpx.post(
             f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes",
-            json={"start_ticks": 2400, "duration_ticks": 480, "pitch": 64, "lyric": "呀", "velocity": 90},
+            json={"start_ticks": 2400, "duration_ticks": 480, "pitch": 64, "lyric": "呀", "velocity": 90}, headers=loopback_auth_headers()
         )
         assert response.status_code == 200, response.text
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         track_state = state["tracks"][0]
         source_note = next(note for note in track_state["notes"] if note["start_ticks"] == 0)
         source_clip = next(clip for clip in track_state["vocal_clips"] if clip["start_ticks"] == 0)
         response = httpx.post(
             f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes/{source_note['id']}/split",
-            json={"split_ticks": 480},
+            json={"split_ticks": 480}, headers=loopback_auth_headers()
         )
         assert response.status_code == 200, response.text
         response = httpx.post(
             f"{base}/api/projects/{project['id']}/tracks/{track['id']}/vocal-clips/{source_clip['id']}/split",
-            json={"split_ticks": 480},
+            json={"split_ticks": 480}, headers=loopback_auth_headers()
         )
         assert response.status_code == 200, response.text
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         track_state = state["tracks"][0]
         assert len(track_state["vocal_clips"]) == 3
         continuation_clip = next(clip for clip in track_state["vocal_clips"] if clip["start_ticks"] == 480)
@@ -94,7 +94,7 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
         assert continuation_note["clip_id"] == continuation_clip["id"]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             failed_requests = []
@@ -107,7 +107,7 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
             first_job = wait_vocal_job(base)
             assert first_job["status"] == "completed", first_job
             assert "clip-local 3 clip(s), 0 cache reuse(s)" in first_job["message"]
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clips = sorted(state["tracks"][0]["vocal_clips"], key=lambda clip: clip["start_ticks"])
             assert [clip["start_ticks"] for clip in clips] == [0, 480, 2400]
             assert all(clip.get("render_path") and clip.get("render_fingerprint") for clip in clips)
@@ -125,7 +125,7 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
             page.locator(".lyric-correction-list").click(position={"x": 8, "y": 8})
             deadline = time.time() + 3
             while time.time() < deadline:
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 if next(note for note in state["tracks"][0]["notes"] if note["start_ticks"] == 0)["lyric"] == "好":
                     break
                 time.sleep(0.1)
@@ -135,7 +135,7 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
             second_job = wait_vocal_job(base, excluded_ids=[first_job["id"]])
             assert second_job["status"] == "completed", second_job
             assert "clip-local 3 clip(s), 1 cache reuse(s)" in second_job["message"]
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clips = sorted(state["tracks"][0]["vocal_clips"], key=lambda clip: clip["start_ticks"])
             assert clips[0]["render_path"] != first_paths[0]
             assert clips[1]["render_path"] != first_paths[1]

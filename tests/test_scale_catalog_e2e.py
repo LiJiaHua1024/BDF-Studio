@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / 'artifacts/e2e_screenshots/scale_catalog_qa'
@@ -17,7 +17,7 @@ def wait_health(base):
     end = time.time() + 10
     while time.time() < end:
         try:
-            if httpx.get(base + '/api/health', timeout=0.5).status_code == 200:
+            if httpx.get(base + '/api/health', timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,11 +37,11 @@ def test_expanded_scale_catalog_highlight_and_persistence_browser(tmp_path):
     base = 'http://127.0.0.1:8848'
     try:
         wait_health(base)
-        project = httpx.post(base + '/api/projects', json={'title': 'Scale catalog QA'}).json()
-        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={'name': 'Keys'}).json()['track']
-        httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={'track_id': track['id'], 'start_ticks': 0, 'duration_ticks': 1920, 'name': 'Theme'})
+        project = httpx.post(base + '/api/projects', json={'title': 'Scale catalog QA'}, headers=loopback_auth_headers()).json()
+        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={'name': 'Keys'}, headers=loopback_auth_headers()).json()['track']
+        httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={'track_id': track['id'], 'start_ticks': 0, 'duration_ticks': 1920, 'name': 'Theme'}, headers=loopback_auth_headers())
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox'])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox', "--mute-audio"])
             page = browser.new_page(viewport={'width': 1400, 'height': 900})
             errors = []
             page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)

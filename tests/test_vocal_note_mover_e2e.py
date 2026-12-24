@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/vocal_note_mover_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -38,16 +38,16 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
     base = "http://127.0.0.1:8853"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal Note Mover QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal Note Mover QA"}, headers=loopback_auth_headers()).json()
         track = next(item for item in project["tracks"] if item["type"] == "vocal")
 
         def state_notes():
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             return next(item for item in state["tracks"] if item["id"] == track["id"])["notes"]
 
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

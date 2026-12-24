@@ -11,7 +11,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, TimedLyric, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "consolidation_multitrack_qa"
@@ -26,7 +26,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -80,7 +80,7 @@ def test_consolidate_simultaneous_multitrack_selection_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -100,7 +100,7 @@ def test_consolidate_simultaneous_multitrack_selection_browser(tmp_path):
             deadline = time.time() + 10
             saved = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 counts = [len(saved["tracks"][index].get("clips", [])) for index in (1, 2)]
                 if counts == [1, 1]:
                     break

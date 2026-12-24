@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,7 +16,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,7 +37,7 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -112,8 +112,8 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
             assert page.evaluate("document.querySelector('.arrangement-view').scrollTop") == 0
 
             def current_project():
-                summary = httpx.get(f"{base}/api/projects").json()[0]
-                return httpx.get(f"{base}/api/projects/{summary['id']}").json()
+                summary = httpx.get(f"{base}/api/projects", headers=loopback_auth_headers()).json()[0]
+                return httpx.get(f"{base}/api/projects/{summary['id']}", headers=loopback_auth_headers()).json()
 
             first = page.locator('.track-card').first
             first.hover()

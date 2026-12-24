@@ -12,7 +12,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,7 +27,7 @@ def _wait_health(base: str) -> None:
     deadline = time.time() + 25.0
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -81,7 +81,7 @@ def _poll_track_state(base: str, project_id: str, predicate, timeout_s: float = 
     deadline = time.time() + timeout_s
     last_payload: dict | None = None
     while time.time() < deadline:
-        resp = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0)
+        resp = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0, headers=loopback_auth_headers())
         if resp.status_code == 200:
             payload = resp.json()
             last_payload = payload
@@ -116,7 +116,7 @@ def test_beginner_full_loop_drawing_lyrics_render_and_playback_e2e(tmp_path: Pat
     try:
         _wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors: list[str] = []
             page_errors: list[str] = []
@@ -139,7 +139,7 @@ def test_beginner_full_loop_drawing_lyrics_render_and_playback_e2e(tmp_path: Pat
                 page.wait_for_selector(".first-run-welcome", state="detached", timeout=5000)
 
             page.wait_for_selector(".piano-roll-canvas", timeout=8000)
-            projects = httpx.get(f"{base}/api/projects", timeout=2.0).json()
+            projects = httpx.get(f"{base}/api/projects", timeout=2.0, headers=loopback_auth_headers()).json()
             assert len(projects) == 1
             project_id = projects[0]["id"]
 
@@ -269,7 +269,7 @@ def test_beginner_full_loop_drawing_lyrics_render_and_playback_e2e(tmp_path: Pat
             page.mouse.dblclick(arr_box["x"] + 64 + px_per_beat + 30, arr_box["y"] + 45)
             page.wait_for_timeout(350)
             assert page.locator(".conflict-banner").count() == 0
-            after_arr = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0).json()
+            after_arr = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0, headers=loopback_auth_headers()).json()
             assert len(after_arr["tracks"][0]["notes"]) == 2
 
             # 9. Type a new lyric and IMMEDIATELY click Render vocal (tests save flush before POST /render/vocal!)

@@ -9,7 +9,7 @@ import pytest
 
 from bdf_studio.core.models import MidiClip, MidiNote, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8918
@@ -19,7 +19,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -66,7 +66,7 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
         )
 
     def saved_project():
-        return httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+        return httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
 
     def wait_saved(predicate, description: str, timeout: float = 8.0):
         deadline = time.time() + timeout
@@ -98,7 +98,7 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900})
             page = context.new_page()
             attach_error_probes(page, "main")

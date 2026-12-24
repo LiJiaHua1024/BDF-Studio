@@ -10,7 +10,7 @@ import pytest
 
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 from tests.test_vocal_musicxml_drag_import import write_mixed_musicxml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,7 +21,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -51,7 +51,7 @@ def test_mixed_musicxml_arrangement_drag_and_undo_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -75,11 +75,11 @@ def test_mixed_musicxml_arrangement_drag_and_undo_browser(tmp_path):
             )
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["tracks"][0]["notes"]) == 3:
                     break
                 time.sleep(0.15)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             lead = saved["tracks"][0]
             ui_error = page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''")
             notes = sorted(lead["notes"], key=lambda note: note["start_ticks"])
@@ -99,7 +99,7 @@ def test_mixed_musicxml_arrangement_drag_and_undo_browser(tmp_path):
 
             page.keyboard.press("Control+z")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 1
             assert not saved["tracks"][0]["notes"]
             assert not any(track["midi_clips"] for track in saved["tracks"])
@@ -119,7 +119,7 @@ def test_mixed_musicxml_arrangement_drag_and_undo_browser(tmp_path):
             page.wait_for_timeout(1000)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"][0]["notes"]) == 3
             keys = next(track for track in saved["tracks"] if track["type"] == "midi" and len(track["midi_clips"]) == 1)
             assert keys["midi_program"] == 0

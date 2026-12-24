@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/desktop_chrome_qa"
@@ -127,7 +127,7 @@ def test_desktop_splash_and_error_pages_render_without_overflow():
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     splash_html = (ROOT / "src-tauri" / "splash" / "index.html").read_text(encoding="utf-8")
     with playwright.sync_playwright() as p:
-        browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+        browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
         try:
             page = browser.new_page(viewport={"width": 720, "height": 520})
             page.set_content(splash_html)
@@ -157,10 +157,10 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
     try:
-        project = httpx.post(f"{base}/api/projects", json={"title": "Desktop Chrome QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Desktop Chrome QA"}, headers=loopback_auth_headers()).json()
         assert project["id"]
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             try:
                 for width, height, label in [(1400, 900, "wide"), (1120, 800, "narrow"), (1060, 720, "minimum")]:
@@ -252,9 +252,9 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
     (log_dir / "bdf-studio.log").write_text("桌面运行日志 UTF-8\nsecond runtime line\n", encoding="utf-8")
     server, base = _start_server(tmp_path)
     try:
-        httpx.post(f"{base}/api/projects", json={"title": "Desktop Subwindow QA"})
+        httpx.post(f"{base}/api/projects", json={"title": "Desktop Subwindow QA"}, headers=loopback_auth_headers())
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 720, "height": 620})
                 page.add_init_script(TAURI_CONTROL_MOCK)
@@ -307,7 +307,7 @@ def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
     server, base = _start_server(tmp_path)
     try:
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 720, "height": 680})
                 page.add_init_script(TAURI_CONTROL_MOCK)
@@ -354,7 +354,7 @@ def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
     try:
-        project = httpx.post(f"{base}/api/projects", json={"title": "Native Import QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Native Import QA"}, headers=loopback_auth_headers()).json()
         assert project["id"]
         native_mock = TAURI_CONTROL_MOCK + """
 (() => {
@@ -370,7 +370,7 @@ def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
 })();
 """
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 page.add_init_script(native_mock)
@@ -412,7 +412,7 @@ def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
     try:
-        project = httpx.post(f"{base}/api/projects", json={"title": "Native Export QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Native Export QA"}, headers=loopback_auth_headers()).json()
         assert project["id"]
         native_mock = TAURI_CONTROL_MOCK + """
 (() => {
@@ -433,7 +433,7 @@ def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
 })();
 """
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 page.add_init_script(native_mock)
@@ -480,8 +480,8 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
     try:
-        project = httpx.post(f"{base}/api/projects", json={"title": "Native Template QA"}).json()
-        saved = httpx.post(f"{base}/api/projects/{project['id']}/templates", json={"name": "Native Template", "description": "desktop", "tags": ["desktop"]})
+        project = httpx.post(f"{base}/api/projects", json={"title": "Native Template QA"}, headers=loopback_auth_headers()).json()
+        saved = httpx.post(f"{base}/api/projects/{project['id']}/templates", json={"name": "Native Template", "description": "desktop", "tags": ["desktop"]}, headers=loopback_auth_headers())
         assert saved.status_code == 200, saved.text
         native_mock = TAURI_CONTROL_MOCK + """
 (() => {
@@ -502,7 +502,7 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
 })();
 """
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 page.add_init_script(native_mock)
@@ -557,7 +557,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
         pytest.skip("system Chrome not available")
     server, base = _start_server(tmp_path)
     try:
-        project = httpx.post(f"{base}/api/projects", json={"title": "Close Handshake QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Close Handshake QA"}, headers=loopback_auth_headers()).json()
         assert project["id"]
 
         def open_page(browser, lang="en"):
@@ -579,7 +579,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
             raise AssertionError(f"project title did not reach {expected!r}")
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 clean = open_page(browser)
                 assert clean.evaluate("window.__bdfStudioCloseRequested()") is True
@@ -621,7 +621,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
                 deadline = time.time() + 4
                 saved_title = ""
                 while time.time() < deadline:
-                    saved_title = httpx.get(f"{base}/api/projects/{project['id']}").json()["title"]
+                    saved_title = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["title"]
                     if saved_title == "Saved close title":
                         break
                     time.sleep(0.05)
@@ -635,7 +635,7 @@ def test_desktop_dirty_close_modal_cancel_save_and_discard_paths(tmp_path):
                 discard.locator(".desktop-close-modal .bdf-btn.danger").click()
                 discard.wait_for_function("window.__bdfStudioWindowCalls.includes('resolve:exit')", timeout=3000)
                 discard.wait_for_timeout(350)
-                assert httpx.get(f"{base}/api/projects/{project['id']}").json()["title"] == "Saved close title"
+                assert httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["title"] == "Saved close title"
                 discard.close()
             finally:
                 browser.close()
@@ -656,7 +656,7 @@ def test_desktop_zh_setup_no_overflow_titlebar_dblclick_and_copyable_logs(tmp_pa
     server, base = _start_server(tmp_path)
     try:
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.add_init_script(TAURI_CONTROL_MOCK)

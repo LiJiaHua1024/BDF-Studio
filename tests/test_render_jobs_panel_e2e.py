@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,7 +16,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -26,7 +26,7 @@ def wait_health(base: str):
 def wait_job_status(base: str, job_id: str, status: str):
     deadline = time.time() + 5
     while time.time() < deadline:
-        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=2).json()
+        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=2, headers=loopback_auth_headers()).json()
         if job["status"] == status:
             return job
         time.sleep(0.05)
@@ -50,38 +50,38 @@ def test_jobs_panel_fifo_positions_follow_global_queue_order_browser(tmp_path):
     browser = None
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "FIFO Jobs QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "FIFO Jobs QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
         response = httpx.post(
             f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes",
-            json={"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
+            json={"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90}, headers=loopback_auth_headers()
         )
         assert response.status_code == 200, response.text
-        other = httpx.post(f"{base}/api/projects", json={"title": "FIFO Other Project"}).json()
+        other = httpx.post(f"{base}/api/projects", json={"title": "FIFO Other Project"}, headers=loopback_auth_headers()).json()
         other_track = other["tracks"][0]
         response = httpx.post(
             f"{base}/api/projects/{other['id']}/tracks/{other_track['id']}/notes",
-            json={"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
+            json={"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90}, headers=loopback_auth_headers()
         )
         assert response.status_code == 200, response.text
 
         jobs = []
-        response = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]})
+        response = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]}, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
         jobs.append(response.json())
-        response = httpx.post(f"{base}/api/projects/{other['id']}/render/vocal", json={"track_id": other_track["id"]})
+        response = httpx.post(f"{base}/api/projects/{other['id']}/render/vocal", json={"track_id": other_track["id"]}, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
         other_queued = response.json()
         for _ in range(2):
-            response = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]})
+            response = httpx.post(f"{base}/api/projects/{project['id']}/render/vocal", json={"track_id": track["id"]}, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             jobs.append(response.json())
         wait_job_status(base, jobs[0]["id"], "running")
         for queued in [other_queued, *jobs[1:]]:
-            assert httpx.get(f"{base}/api/jobs/{queued['id']}").json()["status"] == "queued"
+            assert httpx.get(f"{base}/api/jobs/{queued['id']}", headers=loopback_auth_headers()).json()["status"] == "queued"
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             project_id = project["id"]
             page.add_init_script(f"window.localStorage.setItem('bdf_studio_current_project_id', '{project_id}')")

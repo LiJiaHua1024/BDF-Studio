@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / 'artifacts/e2e_screenshots/vocal_automation_clipboard_qa'
@@ -18,7 +18,7 @@ def wait_health(base):
     end = time.time() + 10
     while time.time() < end:
         try:
-            if httpx.get(base + '/api/health', timeout=0.5).status_code == 200:
+            if httpx.get(base + '/api/health', timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -52,17 +52,17 @@ def test_vocal_automation_clipboard_system_reload_validation_browser(tmp_path):
     base = 'http://127.0.0.1:8847'
     try:
         wait_health(base)
-        project = httpx.post(base + '/api/projects', json={'title': 'Automation clipboard QA'}).json()
-        project = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        project = httpx.post(base + '/api/projects', json={'title': 'Automation clipboard QA'}, headers=loopback_auth_headers()).json()
+        project = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         project['tracks'][0]['automation']['dynamic'] = [{'ticks': 0, 'value': 0.2, 'curve': 'linear'}, {'ticks': 240, 'value': 0.8, 'curve': 'step'}, {'ticks': 480, 'value': 0.5, 'curve': 'linear'}]
-        assert httpx.put(f"{base}/api/projects/{project['id']}", json=project).status_code == 200
+        assert httpx.put(f"{base}/api/projects/{project['id']}", json=project, headers=loopback_auth_headers()).status_code == 200
 
         def dynamic():
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             return sorted(state['tracks'][0]['automation']['dynamic'], key=lambda p: p['ticks'])
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox'])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox', "--mute-audio"])
             context = browser.new_context(viewport={'width': 1400, 'height': 900}, permissions=['clipboard-read', 'clipboard-write'])
             page = context.new_page()
             errors = []

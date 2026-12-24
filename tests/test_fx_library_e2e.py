@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/fx_library_qa"
@@ -19,7 +19,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -47,10 +47,10 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "FX Library QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "FX Library QA"}, headers=loopback_auth_headers()).json()
         project_id = project["id"]
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
             failed_responses = []
@@ -199,14 +199,14 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.wait_for_timeout(250)
             wait_fx_names(["De-Esser", "Vocal Comp", "EQ 3"])
             save_wait()
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             track_ids = [effect["id"] for effect in saved["tracks"][0]["effects"]]
             master_ids = [effect["id"] for effect in saved["master_effects"]]
             assert len(track_ids) == 5 and len(master_ids) == 3 and not set(track_ids) & set(master_ids)
 
             page.locator(".fx-chip").first.locator("button", has_text="Byp").click()
             save_wait()
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert saved["master_effects"][0]["bypassed"] is True
             assert saved["tracks"][0]["effects"][0]["bypassed"] is False
             page.locator(".fx-chip").first.locator("button", has_text="Byp").click()
@@ -229,7 +229,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "05_save_fx_chain_dialog.png"))
             page.locator(".fx-save-actions button", has_text="Save Chain").click()
             page.wait_for_selector(".fx-save-dialog", state="detached")
-            library = httpx.get(f"{base}/api/fx-library").json()
+            library = httpx.get(f"{base}/api/fx-library", headers=loopback_auth_headers()).json()
             user_chain = next(item for item in library["chains"] if item["name"] == "QA Chain")
             assert [effect["type"] for effect in user_chain["effects"]] == ["vocal_deesser", "vocal_compressor"]
 
@@ -242,7 +242,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.wait_for_timeout(250)
             wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3", "De-Esser", "Vocal Comp"])
             save_wait()
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"][0]["effects"]) == 7
             assert saved["tracks"][0]["effects"][-2]["id"] not in {item["id"] for item in user_chain["effects"]}
             assert saved["master_effects"]
@@ -270,7 +270,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             assert "Renamed QA Chain" not in page.locator(".fx-library-results").inner_text()
             close_library()
             wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3", "De-Esser", "Vocal Comp"])
-            library = httpx.get(f"{base}/api/fx-library").json()
+            library = httpx.get(f"{base}/api/fx-library", headers=loopback_auth_headers()).json()
             assert all(item["id"] != user_chain["id"] for item in library["chains"])
 
             # Narrow layout remains inside its viewport without horizontal overflow.

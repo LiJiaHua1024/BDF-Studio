@@ -10,7 +10,7 @@ import pytest
 
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, undo_depth, wait_for_undo_ready
+from tests.browser_utils import default_browser_executable, undo_depth, wait_for_undo_ready, loopback_auth_headers
 from tests.test_vocal_midi_drag_import import write_overlap_midi
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,7 +21,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -51,7 +51,7 @@ def test_vocal_midi_arrangement_drag_normal_ctrl_and_undo_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -84,11 +84,11 @@ def test_vocal_midi_arrangement_drag_normal_ctrl_and_undo_browser(tmp_path):
             synthetic_drop(340, False)
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved["tracks"][0]["notes"]:
                     break
                 time.sleep(0.15)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 1
             lead = saved["tracks"][0]
             ui_error = page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''")
@@ -106,11 +106,11 @@ def test_vocal_midi_arrangement_drag_normal_ctrl_and_undo_browser(tmp_path):
             synthetic_drop(800, True)
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["tracks"]) == 2:
                     break
                 time.sleep(0.15)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 2
             lead = saved["tracks"][0]
             split = saved["tracks"][1]
@@ -128,17 +128,17 @@ def test_vocal_midi_arrangement_drag_normal_ctrl_and_undo_browser(tmp_path):
             page.keyboard.press("Control+z")
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["tracks"]) == 1:
                     break
                 time.sleep(0.15)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 1
             assert not any(note["start_ticks"] > normal_start + 720 for note in saved["tracks"][0]["notes"])
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 1
             assert [(note["pitch"], note["lyric"]) for note in saved["tracks"][0]["notes"]] == [(60, "la"), (64, "-")]
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0

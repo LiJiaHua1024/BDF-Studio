@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "first_run_template_welcome"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -44,7 +44,7 @@ def test_first_run_template_wizard_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -76,7 +76,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             page.wait_for_timeout(500)
             assert page.locator(".first-run-welcome").count() == 0
             assert page.locator(".title-input").input_value() == "Untitled BDF Studio Project"
-            blank_projects = httpx.get(f"{base}/api/projects", timeout=3).json()
+            blank_projects = httpx.get(f"{base}/api/projects", timeout=3, headers=loopback_auth_headers()).json()
             assert len(blank_projects) == 1, "blank choice must reuse the auto-created untouched blank project rather than spamming duplicates"
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
@@ -98,9 +98,9 @@ def test_first_run_template_wizard_browser(tmp_path):
             page.wait_for_timeout(1400)
             assert page.locator(".first-run-welcome").count() == 0
             assert page.locator(".title-input").input_value() == "流行抒情 4/4"
-            projects = httpx.get(f"{base}/api/projects", timeout=3).json()
+            projects = httpx.get(f"{base}/api/projects", timeout=3, headers=loopback_auth_headers()).json()
             created_summary = next(item for item in projects if item["title"] == "流行抒情 4/4")
-            created = httpx.get(f"{base}/api/projects/{created_summary['id']}", timeout=3).json()
+            created = httpx.get(f"{base}/api/projects/{created_summary['id']}", timeout=3, headers=loopback_auth_headers()).json()
             assert created["metadata"]["builtin_template_id"] == "pop-ballad-4x4"
             assert created["metadata"]["template_provenance"] == "bdf-builtin-original"
             assert created["metadata"]["community_template"] is False

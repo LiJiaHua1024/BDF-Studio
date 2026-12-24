@@ -13,7 +13,7 @@ import yaml
 
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,7 +30,7 @@ def wait_health(base: str) -> None:
     deadline = time.time() + 12
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -92,7 +92,7 @@ def _poll_project(base: str, project_id: str, predicate, *, timeout: float = 4.0
     deadline = time.time() + timeout
     last: dict = {}
     while time.time() < deadline:
-        last = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+        last = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
         if predicate(last):
             return last
         time.sleep(0.1)
@@ -128,7 +128,7 @@ def test_ux_ime_modal_focus_and_layered_dismissal_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 console_errors: list[str] = []
@@ -200,7 +200,7 @@ def test_ux_ime_modal_focus_and_layered_dismissal_browser(tmp_path):
                 page.keyboard.press("ArrowUp")
                 page.keyboard.press("b")
                 page.wait_for_timeout(200)
-                after_modal_keys = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                after_modal_keys = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 assert len(after_modal_keys["tracks"][0]["notes"]) == 1, "Delete inside dialog must not delete selected note"
                 assert after_modal_keys["tracks"][0]["notes"][0]["pitch"] == initial_pitch, "ArrowUp inside dialog must not transpose selected note"
                 assert "active" not in (brush_btn.get_attribute("class") or ""), "Shortcut key inside dialog must not switch piano roll tool"
@@ -286,12 +286,12 @@ def test_cpu_diffsinger_ready_suppresses_setup_nudge_and_shows_catalog_browser(t
     base = f"http://127.0.0.1:{port}"
     try:
         wait_health(base)
-        diag = httpx.get(f"{base}/api/system/diagnostics", timeout=3).json()
+        diag = httpx.get(f"{base}/api/system/diagnostics", timeout=3, headers=loopback_auth_headers()).json()
         assert diag["fixture_mode"] is False
         assert diag["diffsinger"]["ready"] is True
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 console_errors: list[str] = []

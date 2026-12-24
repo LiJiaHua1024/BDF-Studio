@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/scale_chord_background_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -48,14 +48,14 @@ def test_scale_and_chord_backgrounds_are_real_and_persistent(tmp_path):
     base = "http://127.0.0.1:8847"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Scale background QA"}).json()
-        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}).json()["track"]
-        httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Theme"})
-        response = httpx.post(f"{base}/api/projects/{project['id']}/chord-track/clips", json={"start_ticks": 0})
+        project = httpx.post(f"{base}/api/projects", json={"title": "Scale background QA"}, headers=loopback_auth_headers()).json()
+        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}, headers=loopback_auth_headers()).json()["track"]
+        httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Theme"}, headers=loopback_auth_headers())
+        response = httpx.post(f"{base}/api/projects/{project['id']}/chord-track/clips", json={"start_ticks": 0}, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -157,20 +157,20 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
     base = "http://127.0.0.1:8854"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Scale fold QA"}).json()
-        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}).json()["track"]
+        project = httpx.post(f"{base}/api/projects", json={"title": "Scale fold QA"}, headers=loopback_auth_headers()).json()
+        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}, headers=loopback_auth_headers()).json()["track"]
         clip = httpx.post(
             f"{base}/api/projects/{project['id']}/midi-clips",
-            json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Theme"},
+            json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Theme"}, headers=loopback_auth_headers()
         ).json()["clip"]
 
         def state_notes():
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             midi_track = next(item for item in state["tracks"] if item["id"] == track["id"])
             return midi_track["midi_clips"][0]["notes"]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -216,7 +216,7 @@ def test_instrument_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
                     {"start_ticks": 0, "duration_ticks": 480, "pitch": 73, "velocity": 99},
                 ]
             )
-            response = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": existing})
+            response = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": existing}, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             page.wait_for_timeout(500)
 
@@ -273,15 +273,15 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
     base = "http://127.0.0.1:8855"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal scale fold QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal scale fold QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
 
         def state_notes():
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             return next(item for item in state["tracks"] if item["id"] == track["id"])["notes"]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -346,7 +346,7 @@ def test_vocal_scale_fold_collapses_rows_without_deleting_notes(tmp_path):
                     "lyric": "啊",
                     "velocity": 100,
                     "clip_id": notes[0].get("clip_id"),
-                },
+                }, headers=loopback_auth_headers()
             )
             assert response.status_code == 200, response.text
             page.wait_for_timeout(500)
@@ -407,36 +407,36 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
     base = "http://127.0.0.1:8856"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Chord fold QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Chord fold QA"}, headers=loopback_auth_headers()).json()
         vocal_track = project["tracks"][0]
-        midi_track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}).json()["track"]
+        midi_track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}, headers=loopback_auth_headers()).json()["track"]
         midi_clip = httpx.post(
             f"{base}/api/projects/{project['id']}/midi-clips",
-            json={"track_id": midi_track["id"], "start_ticks": 0, "duration_ticks": 3840, "name": "Theme"},
+            json={"track_id": midi_track["id"], "start_ticks": 0, "duration_ticks": 3840, "name": "Theme"}, headers=loopback_auth_headers()
         ).json()["clip"]
-        httpx.post(f"{base}/api/projects/{project['id']}/chord-track/clips", json={"start_ticks": 0}).json()["clip"]
+        httpx.post(f"{base}/api/projects/{project['id']}/chord-track/clips", json={"start_ticks": 0}, headers=loopback_auth_headers()).json()["clip"]
 
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         clip_state = state["chord_track"]["clips"][0]
         first, second = clip_state["chords"][0], clip_state["chords"][1]
         first.update({"start_ticks": 0, "duration_ticks": 1920, "root": 0, "quality": "major", "bass_pc": None})
         second.update({"start_ticks": 1920, "duration_ticks": 1920, "root": 2, "quality": "minor", "bass_pc": None})
         clip_state["chords"] = [first, second]
         clip_state["loop_count"] = 1
-        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=state, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
 
         def midi_notes():
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             track = next(item for item in state["tracks"] if item["id"] == midi_track["id"])
             return track["midi_clips"][0]["notes"]
 
         def vocal_notes():
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             return next(item for item in state["tracks"] if item["id"] == vocal_track["id"])["notes"]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -448,7 +448,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
 
             response = httpx.put(
                 f"{base}/api/projects/{project['id']}/midi-clips/{midi_clip['id']}/notes",
-                json={"notes": [{"start_ticks": 0, "duration_ticks": 480, "pitch": 71, "velocity": 99}]},
+                json={"notes": [{"start_ticks": 0, "duration_ticks": 480, "pitch": 71, "velocity": 99}]}, headers=loopback_auth_headers()
             )
             assert response.status_code == 200, response.text
             page.wait_for_timeout(450)
@@ -540,7 +540,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             _wait_until(page, lambda: (items := vocal_notes()) and items[0]["pitch"] == 69)
             assert vocal_notes()[0]["pitch"] == 69
 
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             vocal_state = next(item for item in state["tracks"] if item["id"] == vocal_track["id"])
             vocal_state["notes"].append(
                 {
@@ -558,7 +558,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
                     "clip_id": vocal_state["notes"][0].get("clip_id"),
                 }
             )
-            response = httpx.put(f"{base}/api/projects/{project['id']}", json=state)
+            response = httpx.put(f"{base}/api/projects/{project['id']}", json=state, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             page.wait_for_timeout(500)
             assert sorted(note["pitch"] for note in vocal_notes()) == [69, 71]

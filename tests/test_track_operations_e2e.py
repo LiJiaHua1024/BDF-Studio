@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/track_operations"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -41,19 +41,19 @@ def test_track_context_duplicate_reorder_color_delete_and_undo(tmp_path):
     base = "http://127.0.0.1:8793"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Track Operations"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Track Operations"}, headers=loopback_auth_headers()).json()
         lead = project["tracks"][0]
         httpx.post(
             f"{base}/api/projects/{project['id']}/tracks/{lead['id']}/notes",
-            json={"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
+            json={"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90}, headers=loopback_auth_headers()
         )
         httpx.post(
             f"{base}/api/projects/{project['id']}/tracks",
-            json={"name": "BGM Operations", "type": "accompaniment", "language": "zh", "color": "#2fb996"},
+            json={"name": "BGM Operations", "type": "accompaniment", "language": "zh", "color": "#2fb996"}, headers=loopback_auth_headers()
         )
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -67,7 +67,7 @@ def test_track_context_duplicate_reorder_color_delete_and_undo(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "01_track_context_menu.png"))
             page.locator(".track-context-menu button", has_text="Duplicate track").click()
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert [track["name"] for track in saved["tracks"]] == ["Lead Vocal", "Lead Vocal copy", "BGM Operations"]
             copy_track = saved["tracks"][1]
             assert len(copy_track["notes"]) == 1
@@ -76,28 +76,28 @@ def test_track_context_duplicate_reorder_color_delete_and_undo(tmp_path):
             page.locator(".track-card").nth(1).click(button="right")
             page.locator(".track-context-menu button", has_text="Move down").click()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert [track["name"] for track in saved["tracks"]] == ["Lead Vocal", "BGM Operations", "Lead Vocal copy"]
 
             page.locator(".track-card").nth(2).click(button="right")
             page.locator(".track-color-swatch").nth(2).click()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][2]["color"] == "#e6a23c"
 
             page.locator(".track-card").nth(2).click(button="right")
             page.locator(".track-context-menu button", has_text="Delete track").click()
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert [track["name"] for track in saved["tracks"]] == ["Lead Vocal", "BGM Operations"]
 
             page.keyboard.press("Control+z")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert [track["name"] for track in saved["tracks"]] == ["Lead Vocal", "BGM Operations", "Lead Vocal copy"]
             page.keyboard.press("Control+y")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             assert [track["name"] for track in saved["tracks"]] == ["Lead Vocal", "BGM Operations"]
 
             page.locator(".track-card .track-menu-button").first.click()

@@ -22,7 +22,7 @@ from bdf_studio.core.models import (
     ensure_track_vocal_clip_integrity,
 )
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sample_library_qa"
@@ -35,7 +35,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -89,7 +89,7 @@ def test_local_sample_library_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -117,7 +117,7 @@ def test_local_sample_library_browser(tmp_path):
 
             row.locator(".sample-insert-button").click()
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
             midi_saved = next(track for track in saved["tracks"] if track["id"] == midi_track.id)
             inserted = next(clip for clip in midi_saved["midi_clips"] if clip["start_ticks"] == 1920)
             assert inserted["id"] != midi_clip.id
@@ -130,7 +130,7 @@ def test_local_sample_library_browser(tmp_path):
             undo.click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 current_midi = next(track for track in current["tracks"] if track["id"] == midi_track.id)
                 if all(clip["start_ticks"] != 1920 for clip in current_midi["midi_clips"]):
                     break
@@ -142,7 +142,7 @@ def test_local_sample_library_browser(tmp_path):
             redo.click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 current_midi = next(track for track in current["tracks"] if track["id"] == midi_track.id)
                 if any(clip["start_ticks"] == 1920 for clip in current_midi["midi_clips"]):
                     break
@@ -164,7 +164,7 @@ def test_local_sample_library_browser(tmp_path):
             assert "2 notes" in vocal_row.inner_text()
             vocal_row.locator(".sample-insert-button").click()
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
             vocal_saved = next(track for track in saved["tracks"] if track["id"] == vocal_track.id)
             pasted = next(clip for clip in vocal_saved["vocal_clips"] if clip["start_ticks"] == 1920)
             assert pasted["id"] != vocal_clip.id
@@ -179,8 +179,8 @@ def test_local_sample_library_browser(tmp_path):
                 sample_row.locator(".sample-delete-button").click()
                 page.get_by_test_id("daw-dialog-confirm").click()
                 page.wait_for_timeout(400)
-            assert httpx.get(f"{base}/api/samples", timeout=3).json() == []
-            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+            assert httpx.get(f"{base}/api/samples", timeout=3, headers=loopback_auth_headers()).json() == []
+            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
             assert any(clip["start_ticks"] == 1920 for track in persisted["tracks"] for clip in track.get("midi_clips", []))
             assert any(clip["start_ticks"] == 1920 for track in persisted["tracks"] for clip in track.get("vocal_clips", []))
             page.reload(wait_until="networkidle")

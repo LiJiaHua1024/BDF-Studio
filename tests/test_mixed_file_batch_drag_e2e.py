@@ -12,6 +12,7 @@ import pytest
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import (
+    loopback_auth_headers,
     default_browser_executable,
     undo_depth,
     wait_for_clip_error,
@@ -28,7 +29,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -57,7 +58,7 @@ def test_mixed_score_audio_arrangement_drag_order_undo_and_rejections(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -80,7 +81,7 @@ def test_mixed_score_audio_arrangement_drag_order_undo_and_rejections(tmp_path):
                 )
 
             def saved():
-                return httpx.get(f"{base}/api/projects/{project.id}").json()
+                return httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
 
             drop(
                 [

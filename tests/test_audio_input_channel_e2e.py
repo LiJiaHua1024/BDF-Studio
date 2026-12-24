@@ -11,7 +11,7 @@ import httpx
 import numpy as np
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/audio_input_channel_qa"
@@ -21,7 +21,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -88,16 +88,16 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Audio Input Channel QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Audio Input Channel QA"}, headers=loopback_auth_headers()).json()
         project_id = project["id"]
         project["tracks"][0]["id"]
-        audio_track = httpx.post(f"{base}/api/projects/{project_id}/tracks", json={"name": "Input QA Audio", "type": "audio"}).json()
+        audio_track = httpx.post(f"{base}/api/projects/{project_id}/tracks", json={"name": "Input QA Audio", "type": "audio"}, headers=loopback_auth_headers()).json()
         track_id = audio_track["id"]
 
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=[
                 "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-                f"--use-file-for-fake-audio-capture={fake}", "--autoplay-policy=no-user-gesture-required",
+                f"--use-file-for-fake-audio-capture={fake}", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
             ])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
@@ -126,15 +126,15 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
 
             channel_input.fill("1")
             page.wait_for_timeout(850)
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert saved["metadata"]["audio_input_channels"][track_id] == 1
             page.locator('button[aria-label="Undo"]').click()
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert track_id not in (saved.get("metadata") or {}).get("audio_input_channels", {})
             page.locator('button[aria-label="Redo"]').click()
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert saved["metadata"]["audio_input_channels"][track_id] == 1
             page.reload(wait_until="networkidle")
             if page.locator(".mixer-panel").count() == 0:
@@ -146,7 +146,7 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             def wait_clip_count(count):
                 deadline = time.time() + 10
                 while time.time() < deadline:
-                    payload = httpx.get(f"{base}/api/projects/{project_id}").json()
+                    payload = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
                     track = next(item for item in payload["tracks"] if item["id"] == track_id)
                     if len(track.get("clips", [])) >= count:
                         return track["clips"]
@@ -204,11 +204,11 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             page.wait_for_selector(".mixer-monitor-error", timeout=5000)
             assert "Input channel 3 is unavailable" in page.locator(".mixer-monitor-error").inner_text()
             assert "active" not in (strip.locator("button", has_text="In").get_attribute("class") or "")
-            clip_count = len(httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][-1]["clips"])
+            clip_count = len(httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][-1]["clips"])
             page.locator(".record-toggle").click()
             page.wait_for_timeout(1400)
             assert "Input channel 3 is unavailable" in page.locator(".record-toggle").inner_text() or page.locator(".record-toggle").evaluate("el => el.title").find("Input channel 3") >= 0
-            after = httpx.get(f"{base}/api/projects/{project_id}").json()
+            after = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             track = next(item for item in after["tracks"] if item["id"] == track_id)
             assert len(track["clips"]) == clip_count
             page.screenshot(path=str(ARTIFACTS / "02_unavailable_channel.png"))

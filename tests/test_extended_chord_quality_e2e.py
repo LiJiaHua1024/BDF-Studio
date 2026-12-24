@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/extended_chord_quality_qa"
@@ -23,7 +23,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -47,7 +47,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -68,7 +68,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
 
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved.get("chord_track", {}).get("clips"):
                     break
                 time.sleep(0.12)
@@ -81,7 +81,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             page.get_by_label("Bass pitch A#").click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
                 if chord["quality"] == "minor9" and chord["bass_pc"] == 10:
                     break
@@ -93,7 +93,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             page.get_by_label("Clear bass inversion").click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
                 if chord["bass_pc"] is None:
                     break
@@ -102,7 +102,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             page.get_by_label("Bass pitch A#").click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
                 if chord["bass_pc"] == 10:
                     break
@@ -119,7 +119,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             page.keyboard.press(" ")
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".chord-lane canvas")
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
             assert chord["quality"] == "minor9" and chord["bass_pc"] == 10
 

@@ -11,7 +11,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "music_enhancer_qa"
@@ -25,7 +25,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -93,7 +93,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
 
@@ -147,7 +147,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             # Style is required: empty caption surfaces a validation error instead of generating.
             modal.locator(".enhancer-generate-button").click()
             assert "target style" in modal.locator(".add-layer-error").inner_text().lower()
-            assert not httpx.get(f"{base}/api/jobs").json()
+            assert not httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
 
             # Preset chips fill the editable caption rather than hiding fixed style text.
             modal.locator(".enhancer-preset-chip").first.click()
@@ -156,7 +156,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             modal.locator(".enhancer-consistency-slider").fill("0.7")
 
             def enhance_jobs():
-                return [row for row in httpx.get(f"{base}/api/jobs").json() if row.get("mode") == "music_enhance" and row.get("project_id") == project.id]
+                return [row for row in httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json() if row.get("mode") == "music_enhance" and row.get("project_id") == project.id]
 
             # Three versions snapshotting the same original arrangement state.
             for expected_count in (1, 2, 3):
@@ -184,7 +184,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
                 assert output_info.frames / output_info.samplerate == pytest.approx(2.0, abs=0.01)
 
             # Completion is non-mutating: the arrangement gains no clips or tracks.
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 1
             assert not [clip for track in saved["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id")]
 
@@ -210,7 +210,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             assert page.locator('[data-testid="enhancer-ab-player"]').count() == 0
 
             def committed_clip(job_id):
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 found = []
                 for track in saved["tracks"]:
                     for clip in track.get("clips", []):
@@ -226,7 +226,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             assert track["created_by_job_id"] == first["id"]
             assert clip["start_ticks"] == 960
             assert clip["duration_ticks"] == 1920
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 2
             bed_after = next(item for item in saved["tracks"] if item["id"] == bed.id)
             assert len(bed_after["clips"]) == 1  # original clip untouched by new-track placement
@@ -261,7 +261,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             second_row.locator(".enhancer-place-replace-confirm").click()
 
             def replacement_state():
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 bed_now = next((item for item in saved["tracks"] if item["id"] == bed.id), None)
                 clips = committed_clip(second["id"])
                 if bed_now and len(bed_now.get("clips", [])) == 2 and clips:
@@ -285,7 +285,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             undo.click()
 
             def restored_original():
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 bed_now = next((item for item in saved["tracks"] if item["id"] == bed.id), None)
                 if bed_now and len(bed_now.get("clips", [])) == 1 and bed_now["clips"][0]["duration_ticks"] == total_ticks and not committed_clip(second["id"]):
                     return bed_now

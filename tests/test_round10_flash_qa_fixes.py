@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _wait_health(base: str) -> None:
-    deadline = time.time() + 12
+    deadline = time.time() + 20
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=2.5).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -72,18 +72,21 @@ def test_round10_desktop_splash_layout_numeric_inputs_and_handoff_blur_race(tmp_
     stderr_path = tmp_path / f"server-{port}.stderr.log"
     stdout = open(stdout_path, "w", encoding="utf-8")
     stderr = open(stderr_path, "w", encoding="utf-8")
+    from bdf_studio.core.platform_utils import subprocess_no_window_kwargs
+
     server = subprocess.Popen(
         [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=stdout,
         stderr=stderr,
+        **subprocess_no_window_kwargs(),
     )
     base = f"http://127.0.0.1:{port}"
     try:
         _wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 # 1. Verify Tauri splash layout is flex-centered (W10-05)
                 splash_html = (ROOT / "src-tauri" / "splash" / "index.html").read_text(encoding="utf-8")
@@ -112,8 +115,8 @@ def test_round10_desktop_splash_layout_numeric_inputs_and_handoff_blur_race(tmp_
                 # 2. Verify live UI regressions in desktop Chromium (W10-07, W10-09, W10-13)
                 context = browser.new_context(viewport={"width": 1360, "height": 880})
                 page = context.new_page()
-                page.add_init_script("localStorage.setItem('bdf_studio.locale', 'en')")
-                page.goto(f"{base}/?round10-qa={time.time()}", wait_until="networkidle")
+                page.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'en')")
+                page.goto(f"{base}/?round10-qa={time.time()}&lang=en", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
                 # W10-07: TransportBar Tempo BPM preserves partial decimal typing ("128.5")

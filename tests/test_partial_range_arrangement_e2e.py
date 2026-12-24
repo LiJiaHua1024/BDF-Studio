@@ -13,7 +13,7 @@ import soundfile as sf
 from bdf_studio.core.midi_clips import create_midi_track
 from bdf_studio.core.models import AudioClip, MidiClip, MidiNote, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/partial_range_arrangement_qa"
@@ -26,7 +26,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -41,7 +41,7 @@ def wait_saved(base: str, project_id: str, predicate, timeout=4):
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
-        last = httpx.get(f"{base}/api/projects/{project_id}").json()
+        last = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
         if predicate(last):
             return last
         time.sleep(0.12)
@@ -85,7 +85,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []
@@ -121,7 +121,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Split out selected part").click()
             wait_saved(base, project.id, lambda saved: len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
             midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
             assert [(item["start_ticks"], item["duration_ticks"]) for item in audio_saved["clips"]] == [(0, 240), (240, 720), (960, 960)]
@@ -145,7 +145,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.mouse.move(box["x"] + x_for_tick(600), box["y"] + 35, steps=5)
             page.mouse.up()
             wait_saved(base, project.id, lambda current: any(item["start_ticks"] == 360 for item in next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]))
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
             midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
             assert sorted((item["start_ticks"], item["duration_ticks"]) for item in audio_saved["clips"]) == [(0, 240), (360, 720), (960, 960)]
@@ -188,7 +188,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.get_by_role("button", name="Paste copied part at cursor").click()
             page.wait_for_selector(".audio-tool-toast", timeout=3000)
             assert "invalid BDF Studio arrangement data" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 1
             assert len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 1
 
@@ -196,7 +196,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.evaluate("(text) => navigator.clipboard.writeText(text)", clipboard_text)
             page.get_by_role("button", name="Paste copied part at cursor").click()
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 2 and len(next(t for t in current["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 2)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
             midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
             pasted_audio = next(item for item in audio_saved["clips"] if item["start_ticks"] == 2400)
@@ -212,7 +212,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Duplicate selected part").click()
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
             midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
             duplicated_audio = next(item for item in audio_saved["clips"] if item["start_ticks"] == 960 and item["duration_ticks"] == 720)
@@ -228,7 +228,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Activate/Deactivate selected part").click()
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 4)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
             midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
             assert next(item for item in audio_saved["clips"] if item["start_ticks"] == 240)["disabled"] is True
@@ -244,7 +244,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Delete selected part").click()
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 3)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             audio_saved = next(t for t in saved["tracks"] if t["id"] == audio_track.id)
             midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
             original_audio = sorted((item["start_ticks"], item["duration_ticks"]) for item in audio_saved["clips"] if item["start_ticks"] < 2400)
@@ -264,7 +264,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 3
 
             # A fresh valid external payload must remain pasteable after reload even
@@ -282,7 +282,7 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
             assert paste_button.is_enabled()
             paste_button.click()
             wait_saved(base, project.id, lambda current: len(next(t for t in current["tracks"] if t["id"] == audio_track.id)["clips"]) == 4 and len(next(t for t in current["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 4)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             midi_saved = next(t for t in saved["tracks"] if t["id"] == midi_track.id)
             fresh_paste = next(item for item in midi_saved["midi_clips"] if any(note["pitch"] == 61 for note in item["notes"]))
             assert fresh_paste["start_ticks"] >= 3120
@@ -327,7 +327,7 @@ def test_vertical_media_only_range_drag_move_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -374,7 +374,7 @@ def test_vertical_media_only_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: state(saved) == original)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == original
 
             select_range()
@@ -385,7 +385,7 @@ def test_vertical_media_only_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: state(saved) == moved)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == moved
             page.screenshot(path=str(artifacts / "03_vertical_media_reloaded.png"), full_page=True)
             assert errors == []

@@ -11,7 +11,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "add_vocal_layer_qa"
@@ -24,7 +24,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -63,7 +63,7 @@ def test_add_backing_vocal_layer_with_lyrics_browser_zh(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900})
             context.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'zh-CN')")
             page = context.new_page()
@@ -90,14 +90,14 @@ def test_add_backing_vocal_layer_with_lyrics_browser_zh(tmp_path):
             deadline = time.time() + 20
             generated = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 generated = next((clip for item in saved["tracks"] for clip in item.get("clips", []) if clip.get("created_by_job_id")), None)
                 if generated:
                     break
                 time.sleep(0.15)
             assert generated is not None
             assert generated["label"] == "Backing Vocals layer"
-            jobs = httpx.get(f"{base}/api/jobs").json()
+            jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
             job = next(item for item in jobs if item["id"] == generated["created_by_job_id"])
             assert job["music_track"] == "backing_vocals"
             assert job["lyrics"] == "啦啦啦"
@@ -110,13 +110,13 @@ def test_add_backing_vocal_layer_with_lyrics_browser_zh(tmp_path):
             instrumental_generated = None
             deadline = time.time() + 20
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 instrumental_generated = next((clip for item in saved["tracks"] for clip in item.get("clips", []) if clip.get("created_by_job_id") and clip.get("created_by_job_id") != job["id"]), None)
                 if instrumental_generated:
                     break
                 time.sleep(0.15)
             assert instrumental_generated is not None
-            jobs = httpx.get(f"{base}/api/jobs").json()
+            jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
             instrumental_job = next(item for item in jobs if item["id"] == instrumental_generated["created_by_job_id"])
             assert instrumental_job["music_track"] == "strings"
             assert instrumental_job["lyrics"] == ""

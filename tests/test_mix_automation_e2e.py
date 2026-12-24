@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -23,7 +23,7 @@ def wait_health(base):
     end = time.time() + 10
     while time.time() < end:
         try:
-            if httpx.get(base + '/api/health', timeout=0.5).status_code == 200:
+            if httpx.get(base + '/api/health', timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -45,9 +45,9 @@ def test_volume_automation_lane_reaches_track_gain_domain_browser(tmp_path):
     base = f'http://127.0.0.1:{port}'
     try:
         wait_health(base)
-        project = httpx.post(base + '/api/projects', json={'title': 'Mix automation QA'}).json()
+        project = httpx.post(base + '/api/projects', json={'title': 'Mix automation QA'}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox'])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox', "--mute-audio"])
             try:
                 page = browser.new_page(viewport={'width': 1400, 'height': 900})
                 errors = []
@@ -64,7 +64,7 @@ def test_volume_automation_lane_reaches_track_gain_domain_browser(tmp_path):
                 # ceiling as the track fader and browser playback scheduler.
                 page.mouse.click(box['x'] + 64 + 112, box['y'] + 20)
                 page.wait_for_timeout(1000)
-                state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 points = state['tracks'][0]['automation']['volume']
                 assert len(points) == 1
                 assert points[0]['value'] == pytest.approx(2.0, abs=0.02), (

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/chord_arrangement_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -42,7 +42,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -57,7 +57,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             deadline = time.time() + 5
             saved = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved.get("chord_track", {}).get("clips"):
                     break
                 time.sleep(0.1)
@@ -80,11 +80,11 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             def wait_clip_count(count: int) -> dict:
                 deadline = time.time() + 5
                 while time.time() < deadline:
-                    current = httpx.get(f"{base}/api/projects/{project.id}").json()
+                    current = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                     if len(current["chord_track"]["clips"]) == count:
                         return current
                     time.sleep(0.1)
-                return httpx.get(f"{base}/api/projects/{project.id}").json()
+                return httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
 
             # Drag the whole clip exactly one measure right using the musical grid.
             page.mouse.move(x_for_tick(240), box["y"] + 30)
@@ -93,7 +93,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             page.mouse.up()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved["chord_track"]["clips"][0]["start_ticks"] == measure:
                     break
                 time.sleep(0.1)
@@ -102,10 +102,10 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             # Move is undoable/redoable without losing the clip contents.
             page.keyboard.press("Control+z")
             page.wait_for_timeout(180)
-            assert httpx.get(f"{base}/api/projects/{project.id}").json()["chord_track"]["clips"][0]["start_ticks"] == 0
+            assert httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["chord_track"]["clips"][0]["start_ticks"] == 0
             page.keyboard.press("Control+y")
             page.wait_for_timeout(180)
-            assert httpx.get(f"{base}/api/projects/{project.id}").json()["chord_track"]["clips"][0]["start_ticks"] == measure
+            assert httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["chord_track"]["clips"][0]["start_ticks"] == measure
 
             # Copy through the clip context menu; overlap paste is honestly refused.
             page.mouse.click(x_for_tick(measure + 240), box["y"] + 30, button="right")
@@ -115,7 +115,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             page.wait_for_selector('.chord-lane-error')
             assert "cannot overlap" in page.locator('.chord-lane-error').inner_text()
             assert page.locator('.chord-context-menu').count() == 0
-            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["chord_track"]["clips"]) == 1
+            assert len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["chord_track"]["clips"]) == 1
             page.locator('.chord-lane-error').click()
 
             # Duplicate places a deep copy immediately after the source looped/cycle end.
@@ -123,7 +123,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             page.locator('.chord-context-menu button', has_text="Duplicate chord clip").click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["chord_track"]["clips"]) == 2:
                     break
                 time.sleep(0.1)
@@ -141,7 +141,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             page.locator('.chord-context-menu button', has_text="Paste chord clip here").click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["chord_track"]["clips"]) == 2:
                     break
                 time.sleep(0.1)
@@ -164,7 +164,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
 
             page.reload(wait_until="networkidle")
             page.wait_for_selector('.chord-lane canvas')
-            reloaded = httpx.get(f"{base}/api/projects/{project.id}").json()
+            reloaded = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(reloaded["chord_track"]["clips"]) == 1
             assert reloaded["chord_track"]["clips"][0]["start_ticks"] == measure
             overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")

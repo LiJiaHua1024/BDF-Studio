@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,7 +16,7 @@ def wait_health(base: str):
     deadline = time.time() + 15
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.15)
@@ -63,7 +63,7 @@ def test_frontend_en_zh_i18n_switch_persistence_and_layout(tmp_path):
     base = "http://127.0.0.1:8822"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "I18n E2E Project"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "I18n E2E Project"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
         for note in [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你"},
@@ -71,7 +71,7 @@ def test_frontend_en_zh_i18n_switch_persistence_and_layout(tmp_path):
         ]:
             assert httpx.post(
                 f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes",
-                json=note,
+                json=note, headers=loopback_auth_headers()
             ).status_code in (200, 201)
 
         console_errors: list[str] = []
@@ -80,7 +80,7 @@ def test_frontend_en_zh_i18n_switch_persistence_and_layout(tmp_path):
             browser = p.chromium.launch(
                 headless=True,
                 executable_path=str(chrome),
-                args=["--no-sandbox", "--disable-dev-shm-usage"],
+                args=["--no-sandbox", "--disable-dev-shm-usage", "--mute-audio"],
             )
             context = browser.new_context(viewport={"width": 1400, "height": 900})
             page = context.new_page()

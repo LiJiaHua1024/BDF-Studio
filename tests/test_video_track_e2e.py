@@ -11,7 +11,7 @@ import pytest
 
 from bdf_studio.core.models import Project, Track
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -32,7 +32,7 @@ def wait_project_state(base: str, project_id: str, predicate, timeout=8.0):
     last = None
     while time.time() < deadline:
         try:
-            last = httpx.get(f"{base}/api/projects/{project_id}", timeout=1.0).json()
+            last = httpx.get(f"{base}/api/projects/{project_id}", timeout=1.0, headers=loopback_auth_headers()).json()
             if predicate(last):
                 return last
         except Exception:
@@ -78,7 +78,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1500, "height": 900})
             errors = []
             failed_requests = []
@@ -117,7 +117,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             imported_project = wait_project_state(base, project.id, lambda p: bool(p["video_track"].get("clip")))
             assert imported_project["video_track"]["clip"]["start_ticks"] > 0
             page.wait_for_timeout(900)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clip = saved["video_track"]["clip"]
             assert clip is not None, "stale autosave erased the imported video clip"
             assert clip["width"] == 320 and clip["height"] == 180 and clip["has_audio"] is True
@@ -179,7 +179,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             assert moved["start_ticks"] > before_start + 300
             page.keyboard.press("Control+z")
             page.wait_for_timeout(650)
-            undone = httpx.get(f"{base}/api/projects/{project.id}").json()["video_track"]["clip"]
+            undone = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["video_track"]["clip"]
             assert undone["start_ticks"] == before_start
 
             # Numeric gain/fades are real editable state and survive reload.
@@ -189,7 +189,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             page.wait_for_timeout(750)
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".video-lane")
-            reloaded = httpx.get(f"{base}/api/projects/{project.id}").json()["video_track"]["clip"]
+            reloaded = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["video_track"]["clip"]
             assert reloaded["gain_db"] == -4
             assert reloaded["fade_in_ticks"] == 120
             assert reloaded["fade_out_ticks"] == 240
@@ -201,7 +201,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             page.locator(".mixer-video-strip input[aria-label='Video volume']").fill("0.45")
             page.locator(".mixer-video-strip button", has_text="M").click()
             page.wait_for_timeout(650)
-            state = httpx.get(f"{base}/api/projects/{project.id}").json()["video_track"]
+            state = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["video_track"]
             assert state["volume"] == 0.45 and state["mute"] is True
             assert page.locator(".video-lane-controls .toggle.active").first.count() == 1
             page.locator(".mixer-video-strip button", has_text="M").click()
@@ -211,7 +211,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             original_duration = reloaded["duration_ticks"]
             page.locator(".video-lane input[type=file]").nth(1).set_input_files(str(replacement))
             wait_project_state(base, project.id, lambda p: (p["video_track"].get("clip") or {}).get("label") == "replacement-video")
-            replaced = httpx.get(f"{base}/api/projects/{project.id}").json()["video_track"]["clip"]
+            replaced = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["video_track"]["clip"]
             assert replaced["start_ticks"] == reloaded["start_ticks"]
             assert replaced["duration_ticks"] == original_duration
             assert replaced["fade_in_ticks"] == 120 and replaced["fade_out_ticks"] == 240 and replaced["gain_db"] == -4
@@ -223,7 +223,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
                 (p["video_track"].get("clip") or {}).get("audio_detached")
                 and any(item.get("id") == (p["video_track"].get("clip") or {}).get("detached_clip_id") for track in p["tracks"] for item in track.get("clips", []))
             ))
-            detached_project = httpx.get(f"{base}/api/projects/{project.id}").json()
+            detached_project = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             video_clip = detached_project["video_track"]["clip"]
             detached_id = video_clip["detached_clip_id"]
             audio_clip = next(item for track in detached_project["tracks"] for item in track.get("clips", []) if item["id"] == detached_id)
@@ -234,7 +234,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             page.locator(".video-clip-controls button", has_text="Detach").wait_for(state="detached", timeout=5000)
             page.locator(".video-clip-controls button", has_text="Reattach").click()
             wait_project_state(base, project.id, lambda p: not (p["video_track"].get("clip") or {}).get("audio_detached"))
-            reattached_project = httpx.get(f"{base}/api/projects/{project.id}").json()
+            reattached_project = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert reattached_project["video_track"]["clip"]["detached_clip_id"] is None
             assert not any(item.get("id") == detached_id for track in reattached_project["tracks"] for item in track.get("clips", []))
             page.locator(".video-clip-controls button", has_text="Detach").wait_for(state="visible", timeout=5000)

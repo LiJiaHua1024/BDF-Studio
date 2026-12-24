@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable
+from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/signature_lane_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -25,7 +25,7 @@ def wait_health(base: str):
 
 
 def saved_project(base: str, project_id: str):
-    return httpx.get(f"{base}/api/projects/{project_id}").json()
+    return httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -41,12 +41,12 @@ def test_signature_lane_measure_markers_editing_drag_clipboard_and_toggle(tmp_pa
     base = "http://127.0.0.1:8801"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Signature Lane QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Signature Lane QA"}, headers=loopback_auth_headers()).json()
         seeded = saved_project(base, project["id"])
         seeded["tempo_map"] = [{"ticks": 1920, "bpm": 90, "curve": "step"}]
-        httpx.put(f"{base}/api/projects/{project['id']}", json=seeded).raise_for_status()
+        httpx.put(f"{base}/api/projects/{project['id']}", json=seeded, headers=loopback_auth_headers()).raise_for_status()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

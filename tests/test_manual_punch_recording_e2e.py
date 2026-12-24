@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/manual_punch_recording_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,10 +37,10 @@ def test_manual_punch_in_during_playback_uses_moving_playhead(tmp_path):
     base = "http://127.0.0.1:8803"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Manual Punch QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Manual Punch QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=[
-                "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+                "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
             ])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
@@ -55,7 +55,7 @@ def test_manual_punch_in_during_playback_uses_moving_playhead(tmp_path):
                 return int(minutes) * 60 + float(seconds)
 
             def saved():
-                return httpx.get(f"{base}/api/projects/{project['id']}").json()
+                return httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
 
             page.locator(".play-button").click()
             deadline = time.time() + 5

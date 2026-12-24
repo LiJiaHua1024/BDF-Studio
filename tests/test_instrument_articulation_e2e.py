@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/instrument_articulation_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -25,7 +25,7 @@ def wait_health(base: str):
 
 
 def project_with_ai_clip(base: str):
-    project = httpx.post(f"{base}/api/projects", json={"title": "Instrument articulation QA"}).json()
+    project = httpx.post(f"{base}/api/projects", json={"title": "Instrument articulation QA"}, headers=loopback_auth_headers()).json()
     track = project["tracks"][0]
     track.update({
         "type": "ai_instrument",
@@ -57,7 +57,7 @@ def project_with_ai_clip(base: str):
             "fade_out_ticks": 0,
         }],
     })
-    response = httpx.put(f"{base}/api/projects/{project['id']}", json=project)
+    response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, headers=loopback_auth_headers())
     assert response.status_code == 200, response.text
     return project["id"]
 
@@ -77,7 +77,7 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
         wait_health(base)
         project_id = project_with_ai_clip(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
             network_failures = []
@@ -98,26 +98,26 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
             assert not select.is_disabled(), "seeded note was not selected at the deterministic pitch-row hit point"
             select.select_option("pizzicato")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             note = state["tracks"][0]["midi_clips"][0]["notes"][0]
             assert note["articulation"] == "pizzicato"
 
             page.keyboard.press("ControlOrMeta+c")
             page.keyboard.press("ControlOrMeta+v")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             notes = state["tracks"][0]["midi_clips"][0]["notes"]
             assert len(notes) == 2
             assert {note["articulation"] for note in notes} == {"pizzicato"}
 
             page.keyboard.press("ControlOrMeta+z")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert len(state["tracks"][0]["midi_clips"][0]["notes"]) == 1
 
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".general-midi-editor", timeout=5000)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "pizzicato"
             assert "continuous glissando/scoop" in page.locator(".midi-editor-truth").inner_text()
 
@@ -136,11 +136,11 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
             assert not select.is_disabled()
             select.select_option("scoop")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "scoop"
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".general-midi-editor", timeout=5000)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "scoop"
 
             ARTIFACTS.mkdir(parents=True, exist_ok=True)

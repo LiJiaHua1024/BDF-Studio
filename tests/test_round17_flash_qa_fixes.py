@@ -78,10 +78,10 @@ def _make_zero_tempo_midi(path: Path) -> Path:
 
 
 def _wait_health(base: str) -> None:
-    deadline = time.time() + 12
+    deadline = time.time() + 20
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=2.5).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -262,28 +262,31 @@ def test_round17_daw_select_subwindow_and_frozen_mixer_browser(tmp_path):
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["BDF_STUDIO_PORT"] = str(port)
+    from bdf_studio.core.platform_utils import subprocess_no_window_kwargs
+
     server = subprocess.Popen(
         [sys.executable, "-m", "bdf_studio.server.app"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        **subprocess_no_window_kwargs(),
     )
     base = f"http://127.0.0.1:{port}"
     errors: list[str] = []
     try:
         _wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 # 1. Mixer FX lock + DawSelect focus/Tab/clamp on main workstation
                 ctx = browser.new_context(viewport={"width": 1280, "height": 820})
                 page = ctx.new_page()
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 page.add_init_script(
-                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project_a.id}');"
+                    f"localStorage.setItem('bdf_studio_ui_locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project_a.id}');"
                 )
-                page.goto(f"{base}/?round17-qa=1", wait_until="networkidle")
+                page.goto(f"{base}/?round17-qa=1&lang=en", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=8000)
 
                 page.get_by_label("Toggle mixer", exact=True).click()

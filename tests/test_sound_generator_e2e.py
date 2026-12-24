@@ -13,7 +13,7 @@ import soundfile as sf
 from bdf_studio.core.audio import read_audio
 from bdf_studio.core.models import Project
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sound_generator_qa"
@@ -26,7 +26,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -40,10 +40,10 @@ def x_for_tick(ticks: int) -> float:
 def wait_generated_clip(base: str, project_id: str, mode: str):
     deadline = time.time() + 15
     while time.time() < deadline:
-        project = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+        project = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
         candidates = [clip for track in project["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id")]
         if candidates:
-            jobs = httpx.get(f"{base}/api/jobs", timeout=3).json()
+            jobs = httpx.get(f"{base}/api/jobs", timeout=3, headers=loopback_auth_headers()).json()
             by_id = {job["id"]: job for job in jobs}
             for clip in candidates:
                 job = by_id.get(clip["created_by_job_id"])
@@ -82,7 +82,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -140,7 +140,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             # The waiter can return the first completed sound job; poll explicitly for a job with source audio.
             deadline = time.time() + 8
             while time.time() < deadline:
-                jobs = httpx.get(f"{base}/api/jobs", timeout=3).json()
+                jobs = httpx.get(f"{base}/api/jobs", timeout=3, headers=loopback_auth_headers()).json()
                 reference_job = next((job for job in jobs if job.get("mode") == "sound_generate" and job.get("source_audio") and job.get("status") == "completed" and job.get("output_path")), None)
                 if reference_job:
                     break
@@ -148,7 +148,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             assert reference_job
             ref_audio, ref_sr = read_audio(Path(reference_job["output_path"]))
             assert len(ref_audio) / ref_sr == pytest.approx(2.0, abs=0.04)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             reference_clip = next(clip for track in saved["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") == reference_job["id"])
             assert reference_clip["start_ticks"] == 1040
             assert reference_clip["duration_ticks"] == pytest.approx(2080, abs=30)
@@ -162,7 +162,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             undo_button.click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 labels = [clip.get("label") for track in current["tracks"] for clip in track.get("clips", [])]
                 if len(labels) == 1 and current.get("bpm") == pytest.approx(130):
                     break
@@ -172,7 +172,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             undo_button.click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 labels = [clip.get("label") for track in current["tracks"] for clip in track.get("clips", [])]
                 if not labels and current.get("bpm") == pytest.approx(130):
                     break
@@ -182,7 +182,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             undo_button.click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 if current.get("bpm") == pytest.approx(120):
                     break
                 time.sleep(0.15)
@@ -195,7 +195,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
                 page.wait_for_timeout(250)
             deadline = time.time() + 5
             while time.time() < deadline:
-                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 labels = [clip.get("label") for track in current["tracks"] for clip in track.get("clips", [])]
                 if len(labels) == 2 and current.get("bpm") == pytest.approx(130):
                     break
@@ -206,7 +206,7 @@ def test_sound_generator_time_selection_browser(tmp_path):
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
             assert page.locator("text=Sound Generator").count() >= 1
-            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+            persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
             assert len([clip for track in persisted["tracks"] for clip in track.get("clips", []) if clip.get("label") == "Generated sound"]) == 2
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1

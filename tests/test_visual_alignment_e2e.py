@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/visual_alignment_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,17 +37,17 @@ def test_ace_visual_alignment_layout_and_context_panel(tmp_path):
     base = "http://127.0.0.1:8812"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Visual Alignment QA"}).json()
-        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}).json()["track"]
-        clip = httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Verse keys"}).json()["clip"]
+        project = httpx.post(f"{base}/api/projects", json={"title": "Visual Alignment QA"}, headers=loopback_auth_headers()).json()
+        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}, headers=loopback_auth_headers()).json()["track"]
+        clip = httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Verse keys"}, headers=loopback_auth_headers()).json()["clip"]
         notes = []
         for start, pitches in [(0, [60, 64, 67]), (480, [62, 65, 69]), (960, [59, 62, 67]), (1440, [60, 64, 69])]:
             for pitch in pitches:
                 notes.append({"start_ticks": start, "duration_ticks": 420, "pitch": pitch, "velocity": 96})
-        assert httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": notes}).status_code == 200
+        assert httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": notes}, headers=loopback_auth_headers()).status_code == 200
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             results = {}
             for width, height, label in [(1400, 900, "wide"), (1120, 800, "narrow")]:
                 page = browser.new_page(viewport={"width": width, "height": height})

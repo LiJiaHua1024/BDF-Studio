@@ -44,7 +44,7 @@ def test_video_export_browser_controls_and_download(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1500, "height": 900}, accept_downloads=True)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

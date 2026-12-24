@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/recording_latency_estimate_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,10 +37,10 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
     base = "http://127.0.0.1:8827"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Latency Estimate QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Latency Estimate QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=[
-                "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+                "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
             ])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []

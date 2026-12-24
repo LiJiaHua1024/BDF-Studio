@@ -10,7 +10,7 @@ import pytest
 
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "studio_smoke"
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -31,7 +31,7 @@ def wait_for_project(base: str, project_id: str, predicate, timeout: float = 4.0
     deadline = time.time() + timeout
     saved = {}
     while time.time() < deadline:
-        saved = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0).json()
+        saved = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0, headers=loopback_auth_headers()).json()
         if predicate(saved):
             return saved
         time.sleep(0.1)
@@ -62,7 +62,7 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
             page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
@@ -128,7 +128,7 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
             page.wait_for_timeout(500)
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
-            reloaded = httpx.get(f"{base}/api/projects/{project.id}").json()
+            reloaded = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(reloaded["tracks"][0].get("vocal_clips") or []) == 1
             assert len(reloaded["tracks"][0]["notes"]) == 1
             assert reloaded["tracks"][0]["effects"][0]["type"] == "vocal_eq"

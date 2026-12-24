@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -25,7 +25,7 @@ def _wait_health(base: str) -> None:
     deadline = time.time() + 12
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             pass
@@ -72,7 +72,7 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
     try:
         _wait_health(base)
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1320, "height": 900})
                 errors = []
@@ -83,7 +83,7 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
                 page.wait_for_selector('[data-testid="speech-storyboard"]', timeout=8000)
                 assert page.locator('[data-testid^="speech-row-"]').count() == 0
 
-                response = httpx.put(f"{base}/api/projects/{project.id}/speech/storyboard", json={"rows": first_rows}, timeout=10)
+                response = httpx.put(f"{base}/api/projects/{project.id}/speech/storyboard", json={"rows": first_rows}, timeout=10, headers=loopback_auth_headers())
                 assert response.status_code == 200, response.text
                 first_text = page.locator('[data-testid="speech-row-0"] .speech-row-text')
                 _wait_for(
@@ -110,7 +110,7 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
                 )
                 assert page.locator('[data-testid="speech-row-0"] .speech-row-text').input_value() == "cli replacement row"
 
-                cleared = httpx.put(f"{base}/api/projects/{project.id}/speech/storyboard", json={"rows": []}, timeout=10)
+                cleared = httpx.put(f"{base}/api/projects/{project.id}/speech/storyboard", json={"rows": []}, timeout=10, headers=loopback_auth_headers())
                 assert cleared.status_code == 200, cleared.text
                 _wait_for(
                     lambda: page.locator('[data-testid^="speech-row-"]').count() == 0,

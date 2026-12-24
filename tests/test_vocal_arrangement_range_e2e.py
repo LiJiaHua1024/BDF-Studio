@@ -9,7 +9,7 @@ import pytest
 
 from bdf_studio.core.models import AudioClip, MidiClip, MidiNote, Note, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/vocal_arrangement_range_qa"
@@ -22,7 +22,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,7 +37,7 @@ def wait_saved(base: str, project_id: str, predicate, timeout=5):
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
-        last = httpx.get(f"{base}/api/projects/{project_id}").json()
+        last = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
         if predicate(last):
             return last
         time.sleep(0.12)
@@ -70,7 +70,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -113,7 +113,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(1920), box["y"] + 41, button="right")
             page.get_by_role("button", name="Paste copied part at cursor").click()
             wait_saved(base, project.id, lambda saved: any(n["start_ticks"] == 1920 and n["duration_ticks"] == 720 and n["lyric"] == "你" for n in saved["tracks"][0]["notes"]))
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             pasted_clip = next((clip for clip in saved["tracks"][0].get("vocal_clips", []) if clip["start_ticks"] == 1920), None)
             assert pasted_clip and pasted_clip["duration_ticks"] == 720
             pasted_notes = [note for note in saved["tracks"][0]["notes"] if note["start_ticks"] >= 1920]
@@ -130,7 +130,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Split out selected part").click()
             wait_saved(base, project.id, lambda saved: len(saved["tracks"][0]["notes"]) == 3)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == [(240, 720, "你"), (960, 240, "-"), (1200, 480, "好")]
             assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in saved["tracks"][0].get("vocal_clips", [])] == [(240, 720), (960, 720)]
             page.keyboard.press("Control+z")
@@ -142,7 +142,7 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(480), box["y"] + 41, button="right")
             page.get_by_role("button", name="Delete selected part").click()
             wait_saved(base, project.id, lambda saved: notes_state(saved) == [(960, 240, "-"), (1200, 480, "好")])
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in saved["tracks"][0].get("vocal_clips", [])] == [(960, 720)]
             page.screenshot(path=str(ARTIFACTS / "03_vocal_range_deleted.png"), full_page=True)
 
@@ -184,7 +184,7 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -223,7 +223,7 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
             drag_selection(960, "01_move_collision_preview.png")
             page.wait_for_selector(".audio-tool-toast", timeout=4000)
             assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == [(480, 960, "你"), (1440, 480, "好")]
 
             # A valid leftward drag commits through the truth-preserving backend
@@ -245,7 +245,7 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: len(saved["tracks"][0]["notes"]) == 3)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == [(0, 720, "你"), (1200, 240, "-"), (1440, 480, "好")]
             page.screenshot(path=str(artifacts / "04_move_reloaded.png"), full_page=True)
 
@@ -289,7 +289,7 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -340,7 +340,7 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
             drag_selection(960, "01_multi_collision_ghost.png")
             page.wait_for_selector(".audio-tool-toast", timeout=4000)
             assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == original
 
             # Drag far left. Harmony is the first track to reach tick zero, so the
@@ -359,7 +359,7 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == moved
             page.screenshot(path=str(artifacts / "04_multi_move_reloaded.png"), full_page=True)
 
@@ -407,7 +407,7 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -466,7 +466,7 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
             drag_selection(960, "01_mixed_collision_ghost.png")
             page.wait_for_selector(".audio-tool-toast", timeout=4000)
             assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == original
 
             # A valid far-left drag clamps once against the MIDI piece at tick 240,
@@ -484,7 +484,7 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: state(saved) == moved)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == moved
             page.screenshot(path=str(artifacts / "04_mixed_move_reloaded.png"), full_page=True)
 
@@ -529,7 +529,7 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -593,13 +593,13 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
             duplicate_selection()
             page.wait_for_selector(".audio-tool-toast", timeout=4000)
             assert "vocal duplicate destination overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == duplicated
             page.screenshot(path=str(artifacts / "02_mixed_duplicate_collision_atomic.png"), full_page=True)
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == duplicated
             page.screenshot(path=str(artifacts / "03_mixed_duplicate_reloaded.png"), full_page=True)
 
@@ -643,7 +643,7 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -696,7 +696,7 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
             paste_at(3000)
             page.wait_for_selector(".audio-tool-toast", timeout=4000)
             assert "overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "02_multi_vocal_paste_collision_atomic.png"), full_page=True)
 
@@ -707,7 +707,7 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: state(saved) == pasted)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "03_multi_vocal_paste_reloaded.png"), full_page=True)
 
@@ -752,7 +752,7 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -819,13 +819,13 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
             paste_at(1920)
             page.wait_for_selector(".audio-tool-toast", timeout=4000)
             assert "vocal paste destination overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "02_mixed_paste_collision_atomic.png"), full_page=True)
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "03_mixed_paste_reloaded.png"), full_page=True)
 
@@ -864,7 +864,7 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -902,7 +902,7 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
             page.screenshot(path=str(artifacts / "01_vertical_move_ghost.png"), full_page=True)
             page.mouse.up()
             wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             lead_clips = saved["tracks"][0].get("vocal_clips", [])
             harmony_clips = saved["tracks"][1].get("vocal_clips", [])
             assert [(clip["start_ticks"], clip["duration_ticks"]) for clip in lead_clips] == [(1200, 240)]
@@ -923,7 +923,7 @@ def test_vertical_vocal_arrangement_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: notes_state(saved) == moved)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == moved
             page.screenshot(path=str(artifacts / "03_vertical_move_reloaded.png"), full_page=True)
             assert errors == []
@@ -968,7 +968,7 @@ def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -1027,7 +1027,7 @@ def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: state(saved) == original)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == original
 
             page.mouse.move(box["x"] + x_for_tick(240), box["y"] + 30)
@@ -1042,7 +1042,7 @@ def test_vertical_mixed_arrangement_range_drag_move_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: state(saved) == moved)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == moved
             page.screenshot(path=str(artifacts / "03_vertical_mixed_reloaded.png"), full_page=True)
             assert errors == []

@@ -237,7 +237,7 @@ def test_golden_beginner_journey_e2e(tmp_path: Path):
     try:
         _wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 context = browser.new_context(
                     viewport={"width": 1400, "height": 900},

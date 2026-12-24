@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -23,7 +23,7 @@ def _wait_health(base: str) -> None:
     deadline = time.time() + 12
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -52,9 +52,9 @@ def test_custom_daw_tooltip_replaces_native_title_and_restores_on_leave_or_click
     base = f"http://127.0.0.1:{port}"
     try:
         _wait_health(base)
-        httpx.post(f"{base}/api/projects", json={"title": "Tooltip QA"}).raise_for_status()
+        httpx.post(f"{base}/api/projects", json={"title": "Tooltip QA"}, headers=loopback_auth_headers()).raise_for_status()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1360, "height": 860})
                 errors: list[str] = []

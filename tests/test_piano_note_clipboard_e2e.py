@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from tests.browser_utils import (
+    loopback_auth_headers,
     click_tempo_signature_toggle,
     default_browser_executable,
     open_clip_editor_actions,
@@ -22,7 +23,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -33,7 +34,7 @@ def wait_project(base: str, project_id: str, predicate, timeout=5):
     deadline = time.time() + timeout
     last = None
     while time.time() < deadline:
-        last = httpx.get(f"{base}/api/projects/{project_id}").json()
+        last = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
         if predicate(last):
             return last
         time.sleep(0.12)
@@ -71,7 +72,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []
@@ -95,8 +96,8 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             drag_note(140, 315)
             drag_note(275, 285)
             page.wait_for_timeout(900)
-            project_id = httpx.get(f"{base}/api/projects").json()[0]["id"]
-            project = httpx.get(f"{base}/api/projects/{project_id}").json()
+            project_id = httpx.get(f"{base}/api/projects", headers=loopback_auth_headers()).json()[0]["id"]
+            project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             notes = sorted(project["tracks"][0]["notes"], key=lambda note: note["start_ticks"])
             assert len(notes) == 2
             notes[0].update({
@@ -110,7 +111,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
                 "techniques": ["breathy"],
             })
             notes[1].update({"lyric": "好", "velocity": 71, "pitch_curve": [{"offset_ms": 10, "cents": 18}], "techniques": ["accent"]})
-            update_response = httpx.put(f"{base}/api/projects/{project_id}", json=project)
+            update_response = httpx.put(f"{base}/api/projects/{project_id}", json=project, headers=loopback_auth_headers())
             assert update_response.status_code == 200, update_response.text
 
             page.reload(wait_until="networkidle")
@@ -142,7 +143,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             page.mouse.click(box["x"] + 650, box["y"] + 15)
             page.keyboard.press("Control+v")
             wait_project(base, project_id, lambda saved: len(saved["tracks"][0]["notes"]) == 4)
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             pasted = sorted(saved["tracks"][0]["notes"], key=lambda note: note["start_ticks"])[-2:]
             copied_sources = sorted(copied_payload["notes"], key=lambda note: note["start_ticks"])
             source_min = copied_sources[0]["start_ticks"]
@@ -191,7 +192,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             wait_project(base, project_id, lambda saved: len(saved["tracks"][0]["notes"]) == 8)
 
             # A malformed marked payload is a loud no-op rather than a silent mutation.
-            before = httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
+            before = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["notes"]
             page.evaluate("""() => navigator.clipboard.writeText(JSON.stringify({
               application: 'bdf-studio', kind: 'bdf-studio-piano-note-clipboard', version: 1,
               notes: [{start_ticks: 'corrupt'}]
@@ -199,7 +200,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             page.keyboard.press("Control+v")
             page.wait_for_selector(".split-error", timeout=3000)
             assert "invalid BDF Studio note data" in page.locator(".split-error").inner_text()
-            after = httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["notes"]
+            after = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["notes"]
             assert after == before
 
             ARTIFACTS.mkdir(parents=True, exist_ok=True)

@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/auto_punch_midi_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -42,12 +42,12 @@ def test_auto_punch_midi_clips_note_to_loop_range_and_playback_continues(tmp_pat
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Auto Punch MIDI QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Auto Punch MIDI QA"}, headers=loopback_auth_headers()).json()
         project["metadata"] = {"playback_loop": {"start": 1920, "end": 3840, "enabled": True}}
-        response = httpx.put(f"{base}/api/projects/{project['id']}", json=project)
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -78,7 +78,7 @@ def test_auto_punch_midi_clips_note_to_loop_range_and_playback_continues(tmp_pat
             deadline = time.time() + 5
             notes = []
             while time.time() < deadline and not notes:
-                saved = httpx.get(f"{base}/api/projects/{project['id']}").json()
+                saved = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
                 notes = saved["tracks"][0].get("notes", [])
                 if not notes:
                     time.sleep(0.2)

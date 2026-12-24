@@ -13,7 +13,7 @@ import soundfile as sf
 from bdf_studio.core.audio_editing import set_clip_warp_enabled
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType, WarpMarker
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "warp_cropped_coordinates_qa"
@@ -29,7 +29,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,7 +37,7 @@ def wait_health(base: str):
 
 
 def project_clip(base: str, project_id: str) -> dict:
-    payload = httpx.get(f"{base}/api/projects/{project_id}", timeout=4).json()
+    payload = httpx.get(f"{base}/api/projects/{project_id}", timeout=4, headers=loopback_auth_headers()).json()
     return payload["tracks"][0]["clips"][0]
 
 
@@ -78,7 +78,7 @@ def test_cropped_unwarped_clip_insertion_uses_clicked_warp_position(tmp_path, in
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -210,7 +210,7 @@ def test_cropped_unwarped_identity_marker_drag_and_ctrl_bypass_browser(tmp_path)
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -317,7 +317,7 @@ def test_unwarped_active_warp_end_trim_is_bounded_by_output_graph_browser(tmp_pa
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -406,7 +406,7 @@ def test_warp_insertion_outside_unwarped_input_is_inert_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
@@ -509,7 +509,7 @@ def test_unwarped_active_warp_arrangement_edge_trim_is_bounded_browser(tmp_path,
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
@@ -585,7 +585,7 @@ def test_unwarped_inactive_arrangement_edges_keep_full_source_reextension_browse
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
@@ -668,7 +668,7 @@ def test_unwarped_active_warp_arrangement_slip_is_bounded_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
@@ -746,7 +746,7 @@ def test_unwarped_inactive_arrangement_slip_keeps_physical_source_behavior_brows
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
@@ -823,7 +823,7 @@ def test_unwarped_active_warp_arrangement_slip_inside_output_graph_still_moves_b
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []

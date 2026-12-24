@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "render_progress_shortcuts_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -27,7 +27,7 @@ def wait_health(base: str, timeout: float = 10.0):
 def wait_job(base: str, job_id: str, timeout: float = 12.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0).json()
+        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0, headers=loopback_auth_headers()).json()
         if job["status"] in {"completed", "failed", "canceled"}:
             return job
         time.sleep(0.1)
@@ -82,15 +82,15 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
     base = "http://127.0.0.1:8897"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Render Progress Shortcut QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Render Progress Shortcut QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
         for payload in [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "你", "velocity": 90},
             {"start_ticks": 2880, "duration_ticks": 480, "pitch": 67, "lyric": "好", "velocity": 90},
         ]:
-            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload)
+            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track['id']}/notes", json=payload, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
-        state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         clips = sorted(state["tracks"][0]["vocal_clips"], key=lambda clip: clip["start_ticks"])
         assert len(clips) == 2
         ppq = state["ppq"]
@@ -105,7 +105,7 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
         ]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             failed_requests = []
@@ -161,7 +161,7 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_clip_progress_running.png"), full_page=True)
 
-            jobs = httpx.get(f"{base}/api/jobs").json()
+            jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
             vocal_jobs = [job for job in jobs if job["mode"] == "svs_score"]
             assert vocal_jobs
             final_job = wait_job(base, vocal_jobs[0]["id"])

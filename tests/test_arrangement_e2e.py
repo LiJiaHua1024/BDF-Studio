@@ -11,7 +11,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -70,7 +70,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -101,7 +101,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.up()
             saved = {}
             for _ in range(30):
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved["tracks"][1]["clips"][0]["start_ticks"] == 480:
                     break
                 page.wait_for_timeout(100)
@@ -130,7 +130,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.move(box["x"] + 220, box["y"] + 95, steps=5)
             page.mouse.up()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][1]["clips"][0]["start_ticks"] == 0
 
             # Drag clip fade handles on the top edge: half a beat inward on both sides.
@@ -143,7 +143,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.move(box["x"] + 456, box["y"] + 95, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clip = saved["tracks"][1]["clips"][0]
             assert (clip["fade_in_ticks"], clip["fade_out_ticks"]) == (240, 240)
 
@@ -153,7 +153,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.move(box["x"] + 176, box["y"] + 95, steps=3)
             page.mouse.up()
             page.wait_for_timeout(450)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][1]["clips"][0]["fade_in_ticks"] == 480
             page.mouse.move(box["x"] + 176, box["y"] + 95)
             page.mouse.down()
@@ -167,7 +167,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             gain_input.fill("-6")
             saved = {}
             for _ in range(30):
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved["tracks"][1]["clips"][0]["gain_db"] == -6:
                     break
                 page.wait_for_timeout(100)
@@ -200,7 +200,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.move(box["x"] + 400, box["y"] + 120, steps=4)
             page.mouse.up()
             page.wait_for_timeout(500)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][1]["clips"][0]["duration_ticks"] == 1440
 
             page.mouse.move(box["x"] + 64, box["y"] + 120)
@@ -208,7 +208,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.move(box["x"] + 176, box["y"] + 120, steps=4)
             page.mouse.up()
             page.wait_for_timeout(500)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clip = saved["tracks"][1]["clips"][0]
             assert (clip["start_ticks"], clip["offset_ticks"], clip["duration_ticks"]) == (480, 480, 960)
 
@@ -216,7 +216,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.click(box["x"] + 288, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Split at cursor").click()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clips = saved["tracks"][1]["clips"]
             assert len(clips) == 2
             assert [(c["start_ticks"], c["offset_ticks"], c["duration_ticks"]) for c in clips] == [
@@ -257,7 +257,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.move(box["x"] + 264, box["y"] + 95, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clips = saved["tracks"][1]["clips"]
             assert [c["start_ticks"] for c in clips] == [480, 720]
             cyan_pixels = page.evaluate(
@@ -297,7 +297,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.click(box["x"] + 620, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Paste copied part at cursor").click()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clips = saved["tracks"][1]["clips"]
             assert len(clips) == 3
             pasted = clips[-1]
@@ -307,7 +307,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.click(box["x"] + 680, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Duplicate").click()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clips = saved["tracks"][1]["clips"]
             assert len(clips) == 4
             assert clips[-1]["start_ticks"] == 2880
@@ -315,15 +315,15 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             page.mouse.click(box["x"] + 792, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu").get_by_role("button", name="Delete", exact=True).click()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"][1]["clips"]) == 3
             page.keyboard.press("Control+z")
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"][1]["clips"]) == 4
             page.keyboard.press("Control+y")
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"][1]["clips"]) == 3
             assert errors == []
             browser.close()
@@ -348,14 +348,14 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
     base = "http://127.0.0.1:8856"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clips QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clips QA"}, headers=loopback_auth_headers()).json()
         track = project["tracks"][0]
 
         def state():
-            return httpx.get(f"{base}/api/projects/{project['id']}").json()
+            return httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -457,15 +457,15 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
     base = "http://127.0.0.1:8857"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip ops QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip ops QA"}, headers=loopback_auth_headers()).json()
         first_track = project["tracks"][0]
-        httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#2fb996"}).json()
+        httpx.post(f"{base}/api/projects/{project['id']}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#2fb996"}, headers=loopback_auth_headers()).json()
 
         def state():
-            return httpx.get(f"{base}/api/projects/{project['id']}").json()
+            return httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -644,17 +644,17 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
     base = "http://127.0.0.1:8858"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip clipboard QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Vocal clip clipboard QA"}, headers=loopback_auth_headers()).json()
         track_id = project["tracks"][0]["id"]
         for start in (0, 1680):
-            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track_id}/notes", json={"start_ticks": start, "duration_ticks": 480, "pitch": 60, "lyric": "你"})
+            response = httpx.post(f"{base}/api/projects/{project['id']}/tracks/{track_id}/notes", json={"start_ticks": start, "duration_ticks": 480, "pitch": 60, "lyric": "你"}, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
 
         def state():
-            return httpx.get(f"{base}/api/projects/{project['id']}").json()["tracks"][0]
+            return httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"][0]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

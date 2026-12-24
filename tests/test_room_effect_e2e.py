@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from bdf_studio.core.audio import write_wav
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/room_effect_qa"
@@ -21,7 +21,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -45,11 +45,11 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Room QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Room QA"}, headers=loopback_auth_headers()).json()
         project_id = project["id"]
         track_id = project["tracks"][0]["id"]
-        second = httpx.post(f"{base}/api/projects/{project_id}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#ff7a90"}).json()
-        httpx.patch(f"{base}/api/projects/{project_id}/tracks/{second['id']}", json={"room_x": 0.5, "room_distance": 0.2}).raise_for_status()
+        second = httpx.post(f"{base}/api/projects/{project_id}/tracks", json={"name": "Harmony", "type": "vocal", "language": "zh", "color": "#ff7a90"}, headers=loopback_auth_headers()).json()
+        httpx.patch(f"{base}/api/projects/{project_id}/tracks/{second['id']}", json={"room_x": 0.5, "room_distance": 0.2}, headers=loopback_auth_headers()).raise_for_status()
         renders = tmp_path / "data" / "renders"
         renders.mkdir(parents=True, exist_ok=True)
         fixture_wav = renders / "room_vocal_fixture.wav"
@@ -57,7 +57,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
         fixture = (0.18 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)[:, None]
         write_wav(fixture_wav, fixture, 48000, normalize=False)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
             failed_responses = []
@@ -96,7 +96,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             distance = float(marker.get_attribute("data-room-distance") or 0)
             assert abs(x - (-0.6)) < 0.04
             assert abs(distance - 0.75) < 0.04
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             saved_track = next(track for track in saved["tracks"] if track["id"] == track_id)
             assert abs(saved_track["room_x"] - x) < 0.002
             assert abs(saved_track["room_distance"] - distance) < 0.002
@@ -115,7 +115,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
 
             page.get_by_label("Room size").select_option(value="church_30")
             page.wait_for_timeout(800)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["room_size"] == "church_30"
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["room_size"] == "church_30"
 
             # Keyboard control is precise and independent per voice.
             harmony = page.locator(f'.room-voice-marker[data-track-id="{second["id"]}"]')
@@ -123,7 +123,7 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             page.keyboard.press("ArrowRight")
             page.keyboard.press("ArrowUp")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             harmony_saved = next(track for track in saved["tracks"] if track["id"] == second["id"])
             lead_saved = next(track for track in saved["tracks"] if track["id"] == track_id)
             assert harmony_saved["room_x"] == pytest.approx(0.53, abs=0.001)
@@ -154,9 +154,9 @@ def test_room_effect_marker_drag_room_size_and_persistence(tmp_path):
             # Browser playback smoke: a real PCM rendered-vocal fixture flows through the
             # nonzero room-position WebAudio chain and the diagnostics-only node registry
             # reflects the exact wet delay/gain/distance/pan values.
-            current = httpx.get(f"{base}/api/projects/{project_id}").json()
+            current = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             current["tracks"][0]["clips"] = [{"path": str(fixture_wav), "start_ticks": 0, "duration_ticks": 480, "label": "room vocal fixture"}]
-            put = httpx.put(f"{base}/api/projects/{project_id}", json=current)
+            put = httpx.put(f"{base}/api/projects/{project_id}", json=current, headers=loopback_auth_headers())
             assert put.status_code == 200, put.text[:300]
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".track-card")

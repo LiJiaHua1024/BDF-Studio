@@ -152,7 +152,7 @@ def _require_browser():
 def browser_session(playwright, chrome: Path, *, locale: str = "en-US"):
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch(
-            headless=True, executable_path=str(chrome), args=["--no-sandbox"]
+            headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"]
         )
         context = browser.new_context(viewport={"width": 1400, "height": 900}, locale=locale)
         page = context.new_page()

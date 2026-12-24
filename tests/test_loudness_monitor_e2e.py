@@ -10,7 +10,7 @@ import pytest
 
 from bdf_studio.core.models import MidiClip, MidiNote, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8927
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -106,7 +106,7 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900})
             page = context.new_page()
             attach_error_probes(page, "main")
@@ -205,13 +205,13 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
             wait_metric(popup, ".loudness-values", "I")
             page.get_by_label("Pause", exact=True).click()
             undo_depth_before = int(page.locator('[data-testid="undo-button"]').get_attribute("data-undo-depth") or "0")
-            project_before = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+            project_before = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
             page.locator(".transport-loudness-pill").click()
             page.wait_for_timeout(500)
             assert "I −∞" in transport_text(page)
             assert "I −∞" in popup.locator(".loudness-values").inner_text()
             assert int(page.locator('[data-testid="undo-button"]').get_attribute("data-undo-depth") or "0") == undo_depth_before
-            assert httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json() == project_before
+            assert httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json() == project_before
 
             without_channel = context.new_page()
             attach_error_probes(without_channel, "no-broadcast-channel")

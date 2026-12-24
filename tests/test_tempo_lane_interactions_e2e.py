@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/tempo_lane_interaction_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,23 +37,23 @@ def test_tempo_lane_ace_interactions(tmp_path):
     base = "http://127.0.0.1:8802"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Tempo Lane QA"}).json()
-        current = httpx.get(f"{base}/api/projects/{project['id']}").json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Tempo Lane QA"}, headers=loopback_auth_headers()).json()
+        current = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
         current["tempo_map"] = [
             {"ticks": 0, "bpm": 120, "curve": "step"},
             {"ticks": 960, "bpm": 100, "curve": "step"},
             {"ticks": 1920, "bpm": 140, "curve": "step"},
         ]
-        assert httpx.put(f"{base}/api/projects/{project['id']}", json=current).status_code == 200
+        assert httpx.put(f"{base}/api/projects/{project['id']}", json=current, headers=loopback_auth_headers()).status_code == 200
 
         def saved():
-            return httpx.get(f"{base}/api/projects/{project['id']}").json()
+            return httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
 
         def positive():
             return sorted((p for p in saved()["tempo_map"] if p["ticks"] > 0), key=lambda p: p["ticks"])
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/instrument_expression_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -25,7 +25,7 @@ def wait_health(base: str):
 
 
 def project_with_ai_clip(base: str):
-    project = httpx.post(f"{base}/api/projects", json={"title": "Instrument vibrato QA"}).json()
+    project = httpx.post(f"{base}/api/projects", json={"title": "Instrument vibrato QA"}, headers=loopback_auth_headers()).json()
     track = project["tracks"][0]
     track.update({
         "type": "ai_instrument",
@@ -57,7 +57,7 @@ def project_with_ai_clip(base: str):
             "fade_out_ticks": 0,
         }],
     })
-    response = httpx.put(f"{base}/api/projects/{project['id']}", json=project)
+    response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, headers=loopback_auth_headers())
     assert response.status_code == 200, response.text
     return project["id"]
 
@@ -77,7 +77,7 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
         wait_health(base)
         project_id = project_with_ai_clip(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
             network_failures = []
@@ -103,7 +103,7 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             page.mouse.move(start_x + 130, lane_y - 18, steps=12)
             page.mouse.up()
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             clip_state = state["tracks"][0]["midi_clips"][0]
             points = clip_state.get("controller_curves", {}).get("vibrato", [])
             assert len(points) >= 2
@@ -111,7 +111,7 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
 
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".general-midi-editor", timeout=5000)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             persisted = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("vibrato", [])
             assert len(persisted) == len(points)
 
@@ -125,18 +125,18 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             page.mouse.move(start_x + 130, lane_y, steps=10)
             page.mouse.up(button="right")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             erased = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("vibrato", [])
             assert len(erased) < len(persisted)
 
             page.keyboard.press("ControlOrMeta+z")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             restored = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("vibrato", [])
             assert len(restored) >= len(erased)
             page.keyboard.press("ControlOrMeta+z")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             undone = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("vibrato", [])
             assert len(undone) <= len(restored)
 
@@ -152,13 +152,13 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             page.mouse.move(brightness_x + 90, lane_y - 22, steps=10)
             page.mouse.up()
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             brightness_points = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("brightness", [])
             assert len(brightness_points) >= 2
             assert all(0 <= point["value"] <= 127 for point in brightness_points)
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".general-midi-editor", timeout=5000)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             persisted_brightness = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("brightness", [])
             assert len(persisted_brightness) == len(brightness_points)
 
@@ -174,13 +174,13 @@ def test_ai_instrument_vibrato_browser_slice(tmp_path):
             page.mouse.move(volume_x + 95, lane_y - 20, steps=10)
             page.mouse.up()
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             volume_points = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("volume", [])
             assert len(volume_points) >= 2
             assert all(0 <= point["value"] <= 127 for point in volume_points)
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".general-midi-editor", timeout=5000)
-            state = httpx.get(f"{base}/api/projects/{project_id}").json()
+            state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             persisted_volume = state["tracks"][0]["midi_clips"][0].get("controller_curves", {}).get("volume", [])
             assert len(persisted_volume) == len(volume_points)
 

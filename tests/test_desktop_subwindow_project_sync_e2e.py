@@ -72,7 +72,7 @@ def test_restored_mixer_prefers_current_project_over_stale_url_project(tmp_path)
             browser = p.chromium.launch(
                 headless=True,
                 executable_path=str(chrome),
-                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"],
             )
             try:
                 context = browser.new_context(viewport={"width": 980, "height": 580})
@@ -218,7 +218,7 @@ def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
             browser = p.chromium.launch(
                 headless=True,
                 executable_path=str(chrome),
-                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"],
             )
             try:
                 context = browser.new_context(viewport={"width": 980, "height": 580})
@@ -316,7 +316,7 @@ def test_latest_project_switch_wins_over_slower_stale_subwindow_load(tmp_path):
             browser = p.chromium.launch(
                 headless=True,
                 executable_path=str(chrome),
-                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"],
             )
             try:
                 page = browser.new_page(viewport={"width": 980, "height": 580})
@@ -455,7 +455,7 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
             browser = p.chromium.launch(
                 headless=True,
                 executable_path=str(chrome),
-                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
+                args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"],
             )
             try:
                 page = browser.new_page(viewport={"width": 980, "height": 580})

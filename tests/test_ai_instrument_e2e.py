@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/ai_instrument_qa"
@@ -17,7 +17,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -38,20 +38,20 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
     base = "http://127.0.0.1:8813"
     try:
         wait_health(base)
-        catalog = httpx.get(f"{base}/api/instruments").json()
+        catalog = httpx.get(f"{base}/api/instruments", headers=loopback_auth_headers()).json()
         assert catalog["backend"] == "midi-ddsp"
         assert "MIDI-DDSP/URMP" in catalog["truth_boundary"]
-        project = httpx.post(f"{base}/api/projects", json={"title": "AI Instrument QA"}).json()
-        track = httpx.post(f"{base}/api/projects/{project['id']}/ai-instrument-tracks", json={"instrument_name": "violin", "name": "Solo violin"}).json()["track"]
+        project = httpx.post(f"{base}/api/projects", json={"title": "AI Instrument QA"}, headers=loopback_auth_headers()).json()
+        track = httpx.post(f"{base}/api/projects/{project['id']}/ai-instrument-tracks", json={"instrument_name": "violin", "name": "Solo violin"}, headers=loopback_auth_headers()).json()["track"]
         assert track["type"] == "ai_instrument"
-        clip = httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Theme"}).json()["clip"]
+        clip = httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 1920, "name": "Theme"}, headers=loopback_auth_headers()).json()["clip"]
         response = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": [
             {"start_ticks": 0, "duration_ticks": 480, "pitch": 69, "velocity": 100},
             {"start_ticks": 480, "duration_ticks": 480, "pitch": 72, "velocity": 96},
-        ]})
+        ]}, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -86,7 +86,7 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             page.wait_for_timeout(550)
             page.get_by_label("Instrument unison layer 2").select_option("cello")
             page.wait_for_timeout(550)
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             ai_track = next(item for item in state["tracks"] if item["id"] == track["id"])
             assert ai_track["instrument_unison_enabled"] is True
             assert [layer["instrument_name"] for layer in ai_track["instrument_unison_layers"]] == ["violin", "cello"]
@@ -118,7 +118,7 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             page.wait_for_timeout(750)
             assert page.locator(".instrument-unison-panel input[type=checkbox]").first.is_checked()
             assert page.get_by_label("Instrument unison layer 2").input_value() == "cello"
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             ai_track = next(item for item in state["tracks"] if item["id"] == track["id"])
             assert ai_track["instrument_unison_enabled"] is True
             assert len(ai_track["instrument_unison_layers"]) == 2
@@ -126,9 +126,9 @@ def test_ai_instrument_track_browser_foundation(tmp_path):
             overlap = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/notes", json={"notes": [
                 {"start_ticks": 0, "duration_ticks": 960, "pitch": 69, "velocity": 100},
                 {"start_ticks": 480, "duration_ticks": 480, "pitch": 72, "velocity": 96},
-            ]})
+            ]}, headers=loopback_auth_headers())
             assert overlap.status_code == 200, overlap.text
-            unavailable = httpx.post(f"{base}/api/projects/{project['id']}/render/instrument", json={"track_id": track["id"]})
+            unavailable = httpx.post(f"{base}/api/projects/{project['id']}/render/instrument", json={"track_id": track["id"]}, headers=loopback_auth_headers())
             assert unavailable.status_code == 422
             assert "overlapping" not in unavailable.text.lower()
             assert "monophonic" not in unavailable.text.lower()

@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/midi_input_routing_qa"
@@ -19,7 +19,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -44,17 +44,17 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI Routing QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI Routing QA"}, headers=loopback_auth_headers()).json()
         project_id = project["id"]
         track_id = project["tracks"][0]["id"]
-        httpx.post(f"{base}/api/projects/{project_id}/tracks/{track_id}/notes", json={"start_ticks": 9600, "duration_ticks": 240, "pitch": 60, "lyric": "", "velocity": 90}).raise_for_status()
+        httpx.post(f"{base}/api/projects/{project_id}/tracks/{track_id}/notes", json={"start_ticks": 9600, "duration_ticks": 240, "pitch": 60, "lyric": "", "velocity": 90}, headers=loopback_auth_headers()).raise_for_status()
         # The generic track patch atom validates and persists the same routing used by UI/CLI/MCP.
-        patched = httpx.patch(f"{base}/api/projects/{project_id}/tracks/{track_id}", json={"midi_input_channel": 2})
+        patched = httpx.patch(f"{base}/api/projects/{project_id}/tracks/{track_id}", json={"midi_input_channel": 2}, headers=loopback_auth_headers())
         assert patched.status_code == 200
-        assert httpx.patch(f"{base}/api/projects/{project_id}/tracks/{track_id}", json={"midi_input_channel": 16}).status_code == 422
+        assert httpx.patch(f"{base}/api/projects/{project_id}/tracks/{track_id}", json={"midi_input_channel": 16}, headers=loopback_auth_headers()).status_code == 422
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
             failed_responses = []
@@ -115,7 +115,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             assert channel_select.input_value() == "2"  # patched before load; zero-based Ch 3
             device_select.select_option(value="dev-a")
             page.wait_for_timeout(900)
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             track = saved["tracks"][0]
             assert track["midi_input_device_id"] == "dev-a"
             assert track["midi_input_device_name"] == "Controller A"
@@ -125,10 +125,10 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             # Undo/redo are real project operations even when initiated from the toolbar.
             page.locator('button[aria-label="Undo"]').click()
             page.wait_for_timeout(500)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_device_id"] is None
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["midi_input_device_id"] is None
             page.locator('button[aria-label="Redo"]').click()
             page.wait_for_timeout(700)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_device_id"] == "dev-a"
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["midi_input_device_id"] == "dev-a"
 
             # Hotplug is reflected without a reload.
             page.evaluate("window.__fakeMidi.add('dev-c','Controller C')")
@@ -181,14 +181,14 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             # BDF Studio interpretation because ACE does not document live overlap behavior.
             mode_select.select_option(value="polyphonic")
             page.wait_for_timeout(850)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "polyphonic"
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["midi_input_mode"] == "polyphonic"
             page.locator('button[aria-label="Undo"]').click()
             page.wait_for_timeout(600)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "monophonic"
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["midi_input_mode"] == "monophonic"
             assert mode_select.input_value() == "monophonic"
             page.locator('button[aria-label="Redo"]').click()
             page.wait_for_timeout(700)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_input_mode"] == "polyphonic"
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["midi_input_mode"] == "polyphonic"
             assert mode_select.input_value() == "polyphonic"
             poly_base = len(osc_log())
             page.evaluate("window.__fakeMidi.send('dev-a',[0x92,64,100])")
@@ -223,7 +223,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             # recording remains independent when monitoring is off.
             monitor_button.click()
             page.wait_for_timeout(850)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_monitor_enabled"] is False
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["midi_monitor_enabled"] is False
             assert "active" not in (monitor_button.get_attribute("class") or "")
             muted_base = len(osc_log())
             page.evaluate("window.__fakeMidi.send('dev-a',[0x92,67,100])")
@@ -232,7 +232,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             page.evaluate("window.__fakeMidi.send('dev-a',[0x82,67,0])")
             monitor_button.click()
             page.wait_for_timeout(850)
-            assert httpx.get(f"{base}/api/projects/{project_id}").json()["tracks"][0]["midi_monitor_enabled"] is True
+            assert httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][0]["midi_monitor_enabled"] is True
             page.screenshot(path=str(ARTIFACTS / "04_midi_monitor_modes.png"))
 
             # Exact device+channel filtering: wrong device/channel events are ignored; dev-a/channel-3 records.
@@ -251,7 +251,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             page.wait_for_timeout(120)
             page.keyboard.press(" ")
             page.wait_for_timeout(1200)
-            saved = httpx.get(f"{base}/api/projects/{project_id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             notes = saved["tracks"][0]["notes"] + (saved["tracks"][1]["notes"] if len(saved["tracks"]) > 1 else [])
             recorded = [note for note in notes if note["start_ticks"] < 9600]
             assert len(recorded) == 1

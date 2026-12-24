@@ -11,7 +11,7 @@ import pytest
 
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / 'artifacts/e2e_screenshots/ape_audio_import_qa'
@@ -22,7 +22,7 @@ def wait_health(base):
     end = time.time() + 10
     while time.time() < end:
         try:
-            if httpx.get(base + '/api/health', timeout=0.5).status_code == 200:
+            if httpx.get(base + '/api/health', timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -60,7 +60,7 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox'])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=['--no-sandbox', "--mute-audio"])
             page = browser.new_page(viewport={'width': 1400, 'height': 900})
             errors = []
             decoded = []
@@ -82,11 +82,11 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
             page.evaluate(drop_script(), {'files': payload, 'x': 288, 'y': 140})
             end = time.time() + 7
             while time.time() < end:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved['tracks']) == 2:
                     break
                 time.sleep(0.15)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert [t['name'] for t in saved['tracks']] == ['Vocal', 'Audio — bdf-studio-sine']
             clip = saved['tracks'][1]['clips'][0]
             assert clip['start_ticks'] == 960
@@ -125,11 +125,11 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
             page.screenshot(path=str(ARTIFACTS / '01_ape_waveform.png'), full_page=True)
             page.reload(wait_until='networkidle')
             page.wait_for_timeout(900)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved['tracks']) == 2 and len(saved['tracks'][1]['clips']) == 1
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
             page.screenshot(path=str(ARTIFACTS / '02_ape_reloaded.png'), full_page=True)
-            media = httpx.get(base + '/api/media').json()
+            media = httpx.get(base + '/api/media', headers=loopback_auth_headers()).json()
             item = next(x for x in media if x['name'] == 'bdf-studio-sine.ape')
             assert abs(item['duration_seconds'] - 0.37) < 0.002
             (ARTIFACTS / 'results.json').write_text(json.dumps({'clip': clip, 'decoded_audio_responses': decoded, 'browser_decode': decode_info, 'media_duration': item['duration_seconds'], 'console_errors': errors}, indent=2))

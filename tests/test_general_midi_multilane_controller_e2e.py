@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_midi_clip_actions
+from tests.browser_utils import default_browser_executable, open_midi_clip_actions, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 PPQ = 480
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -67,14 +67,14 @@ def test_general_midi_multilane_controller_marquee_clipboard_move_delete_and_lay
     base = "http://127.0.0.1:8850"
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "GM multi-lane controller QA"}).json()
-        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}).json()["track"]
-        clip = httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 3840, "name": "Theme"}).json()["clip"]
+        project = httpx.post(f"{base}/api/projects", json={"title": "GM multi-lane controller QA"}, headers=loopback_auth_headers()).json()
+        track = httpx.post(f"{base}/api/projects/{project['id']}/midi-tracks", json={"name": "Keys"}, headers=loopback_auth_headers()).json()["track"]
+        clip = httpx.post(f"{base}/api/projects/{project['id']}/midi-clips", json={"track_id": track["id"], "start_ticks": 0, "duration_ticks": 3840, "name": "Theme"}, headers=loopback_auth_headers()).json()["clip"]
         for key, points in {
             "pitch_bend": [{"tick": 240, "value": -4000}, {"tick": 480, "value": 4000}],
             "cc64": [{"tick": 240, "value": 20}, {"tick": 480, "value": 90}],
         }.items():
-            response = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/controllers/{key}", json={"points": points})
+            response = httpx.put(f"{base}/api/projects/{project['id']}/midi-clips/{clip['id']}/controllers/{key}", json={"points": points}, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
 
         layout = {
@@ -91,11 +91,11 @@ def test_general_midi_multilane_controller_marquee_clipboard_move_delete_and_lay
         project_file.write_text(json.dumps(stored))
 
         def state_clip():
-            state = httpx.get(f"{base}/api/projects/{project['id']}").json()
+            state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             return state, next(item for item in state["tracks"] if item["id"] == track["id"])["midi_clips"][0]
 
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []

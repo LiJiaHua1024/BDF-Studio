@@ -11,7 +11,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Note, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "add_layer_panel_qa"
@@ -24,7 +24,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -75,7 +75,7 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             failed_responses = []
@@ -108,13 +108,13 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
                 result.pop("updated_at", None)
                 return result
 
-            pre_generation_project = httpx.get(f"{base}/api/projects/{project.id}").json()
+            pre_generation_project = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             modal.locator(".add-layer-caption-input").fill("airy supportive backing harmony")
             assert "Generate 2 candidates" in modal.locator(".add-layer-generate-button").inner_text()
             modal.locator(".add-layer-generate-button").click()
 
             def completed_jobs():
-                jobs = httpx.get(f"{base}/api/jobs").json()
+                jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
                 add_layer = [job for job in jobs if job.get("mode") == "add_layer" and job.get("project_id") == project.id]
                 return add_layer if len(add_layer) == 2 and all(job["status"] == "completed" for job in add_layer) else None
 
@@ -138,7 +138,7 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
                 assert output_info.frames / output_info.samplerate == pytest.approx(1.0, abs=0.01)
 
             # Completed candidates are durable preview artifacts only: no automatic lane/clip mutation.
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             job_ids = {job["id"] for job in jobs}
             assert not [clip for track in saved["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") in job_ids]
             assert page.locator(".add-layer-candidate").count() == 2
@@ -160,26 +160,26 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
             page.locator('.add-layer-modal .bdf-modal-close').click()
             page.wait_for_function("window.__bdfStudioAddLayerAudition === null")
             page.wait_for_function("window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === false")
-            assert not [clip for track in httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") in job_ids]
+            assert not [clip for track in httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") in job_ids]
             page.locator(".add-layer-dock-button").click()
 
             second_row.locator(".add-layer-audition-button").click()
             page.wait_for_function("id => window.__bdfStudioAddLayerAudition && window.__bdfStudioAddLayerAudition.jobId === id", arg=second_id)
             page.wait_for_function("id => window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === true && window.__bdfStudioAddLayerPlayback.jobId === id", arg=second_id)
             assert page.locator(".play-button.playing").count() == 1
-            assert comparable_project(httpx.get(f"{base}/api/projects/{project.id}").json()) == comparable_project(pre_generation_project)
+            assert comparable_project(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()) == comparable_project(pre_generation_project)
 
             second_row.locator(".add-layer-audition-button").click()
             page.wait_for_function("window.__bdfStudioAddLayerAudition === null")
             page.wait_for_function("window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === false")
-            assert not [clip for track in httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") in job_ids]
+            assert not [clip for track in httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") in job_ids]
 
             first_row.locator(".add-layer-audition-button").click()
             page.wait_for_function("id => window.__bdfStudioAddLayerPlayback && window.__bdfStudioAddLayerPlayback.injected === true && window.__bdfStudioAddLayerPlayback.jobId === id", arg=first_id)
             first_row.locator(".add-layer-commit-button").click()
 
             def committed_clip():
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 for track in saved["tracks"]:
                     for clip in track.get("clips", []):
                         if clip.get("created_by_job_id") == first_id:

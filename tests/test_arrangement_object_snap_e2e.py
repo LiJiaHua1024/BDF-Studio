@@ -12,7 +12,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "arrangement_object_snap_qa"
@@ -28,7 +28,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -68,7 +68,7 @@ def test_arrangement_cross_track_object_snap_and_ctrl_bypass_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -116,7 +116,7 @@ def test_arrangement_cross_track_object_snap_and_ctrl_bypass_browser(tmp_path):
             )
             assert guide_pixels_after_release <= 2, "object snap guide must disappear when the drag ends"
             page.wait_for_timeout(530)
-            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=4).json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=4, headers=loopback_auth_headers()).json()
             moving = saved["tracks"][1]["clips"][0]
             assert moving["start_ticks"] == 1000, "cross-lane object edge must win over the default musical grid"
 
@@ -128,7 +128,7 @@ def test_arrangement_cross_track_object_snap_and_ctrl_bypass_browser(tmp_path):
             page.mouse.up()
             page.keyboard.up("Control")
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=4).json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=4, headers=loopback_auth_headers()).json()
             moving = saved["tracks"][1]["clips"][0]
             assert moving["start_ticks"] == 1043, "10 CSS px at 112px/beat must become exact round(42.857)=43 ticks under Ctrl bypass"
 

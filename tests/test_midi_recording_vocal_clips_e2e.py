@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/midi_recording_vocal_clips_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -72,7 +72,7 @@ def start_server(tmp_path):
 
 
 def saved_project(base, project_id):
-    return httpx.get(f"{base}/api/projects/{project_id}").json()
+    return httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
 
 
 def wait_for_saved(base, project_id, predicate, timeout=6):
@@ -117,9 +117,9 @@ def test_midi_recording_creates_merges_and_collides_with_durable_vocal_clips(tmp
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI Vocal Clip QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "MIDI Vocal Clip QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -154,7 +154,7 @@ def test_midi_recording_creates_merges_and_collides_with_durable_vocal_clips(tmp
             track = saved["tracks"][0]
             track["vocal_clips"] = [vocal_clip("clip_existing", 0, 3840)]
             track["notes"] = []
-            response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved)
+            response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".record-toggle")
@@ -174,7 +174,7 @@ def test_midi_recording_creates_merges_and_collides_with_durable_vocal_clips(tmp
             track = saved["tracks"][0]
             track["vocal_clips"] = [vocal_clip("clip_boundary", 0, 480)]
             track["notes"] = []
-            response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved)
+            response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".record-toggle")
@@ -197,7 +197,7 @@ def test_midi_recording_creates_merges_and_collides_with_durable_vocal_clips(tmp
             track = saved["tracks"][0]
             track["vocal_clips"] = [vocal_clip("clip_existing", 0, 3840)]
             track["notes"] = [note("existing_note", 0, 960, "clip_existing")]
-            response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved)
+            response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved, headers=loopback_auth_headers())
             assert response.status_code == 200, response.text
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".record-toggle")

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/chord_track_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -42,7 +42,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -65,7 +65,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             deadline = time.time() + 5
             saved = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved.get("chord_track", {}).get("clips"):
                     break
                 time.sleep(0.12)
@@ -81,7 +81,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             deadline = time.time() + 5
             chord = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 chord = sorted(saved["chord_track"]["clips"][0]["chords"], key=lambda item: item["start_ticks"])[0]
                 if (chord["root"], chord["quality"], chord["bass_pc"]) == (2, "minor7", 5):
                     break
@@ -93,7 +93,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             page.mouse.click(box["x"] + box["width"] - 25, box["y"] + 8)
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if saved["chord_track"]["clips"][0]["loop_count"] >= 1:
                     break
                 time.sleep(0.12)
@@ -104,7 +104,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             page.locator(".chord-lane-controls button").click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if abs(saved["chord_track"]["volume"] - 0.55) < 0.001 and saved["chord_track"]["mute"]:
                     break
                 time.sleep(0.12)
@@ -153,7 +153,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             page.locator('.mixer-chord-strip button', has_text="M").click()
             deadline = time.time() + 5
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if abs(saved["chord_track"]["volume"] - 0.35) < 0.001 and saved["chord_track"]["mute"]:
                     break
                 time.sleep(0.12)

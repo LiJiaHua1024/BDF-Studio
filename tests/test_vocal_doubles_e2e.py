@@ -10,7 +10,7 @@ import pytest
 from bdf_studio.core.models import Note, PitchPoint, Project, Track
 from bdf_studio.core.phonemes import ensure_note_phonemes
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/vocal_doubles_qa"
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -52,7 +52,7 @@ def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -80,7 +80,7 @@ def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
             deadline = time.time() + 5
             saved = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["tracks"]) == 3:
                     break
                 time.sleep(0.15)
@@ -112,18 +112,18 @@ def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
             page.wait_for_function("() => document.querySelectorAll('.track-card').length === 1", timeout=5000)
             deadline = time.time() + 5
             while time.time() < deadline:
-                if len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1:
+                if len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 1:
                     break
                 time.sleep(0.15)
-            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
+            assert len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 1
             page.keyboard.press("Control+y")
             page.wait_for_function("() => document.querySelectorAll('.track-card').length === 3", timeout=5000)
             deadline = time.time() + 5
             while time.time() < deadline:
-                if len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 3:
+                if len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 3:
                     break
                 time.sleep(0.15)
-            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 3
+            assert len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 3
             page.reload(wait_until="networkidle")
             page.wait_for_function("() => document.querySelectorAll('.track-card').length === 3", timeout=5000)
             names = page.evaluate("() => Array.from(document.querySelectorAll('.track-name')).map(input => input.value)")

@@ -11,6 +11,7 @@ import pytest
 from bdf_studio.core.models import Project, TempoPoint, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import (
+    loopback_auth_headers,
     default_browser_executable,
     undo_depth,
     wait_for_clip_error,
@@ -26,7 +27,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -73,7 +74,7 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -88,23 +89,23 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             # A single audio file on a vocal lane is a controlled no-op.
             page.evaluate(drop_files_script(), {"files": lead_files, "x": 288, "y": 40})
             wait_for_clip_error(page, "audio/accompaniment")
-            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
+            assert len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 1
 
             # Mixed audio+score payloads are now routed canonically; malformed score content is a loud atomic no-op.
             mixed_files = lead_files + [{"b64": midi_b64, "name": "melody.mid", "type": "audio/midi"}]
             page.evaluate(drop_files_script(), {"files": mixed_files, "x": 288, "y": 140})
             wait_for_clip_error(page, "MIDI file contains no vocal score notes")
-            assert len(httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"]) == 1
+            assert len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 1
 
             # Empty-canvas batch: two files become two ordered audio lanes at tick 960.
             page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 140})
             deadline = time.time() + 7
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["tracks"]) == 3:
                     break
                 time.sleep(0.15)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             ui_error = page.evaluate("() => document.querySelector('.clip-tool-error')?.textContent || document.querySelector('.audio-tool-toast')?.textContent || ''")
             assert [track["name"] for track in saved["tracks"]] == ["Existing Vocal", "Audio — lead", "Audio — pad"], f"ui={ui_error!r} console={errors!r}"
             imported = saved["tracks"][1:]
@@ -114,20 +115,20 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             wait_for_undo_ready(page, initial_undo_depth + 1)
 
             # Occupied-lane multi-file drops are explicit controlled no-ops in this bounded slice.
-            before = httpx.get(f"{base}/api/projects/{project.id}").json()
+            before = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 110})
             wait_for_clip_error(page, "empty arrangement canvas")
-            assert httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] == before["tracks"]
+            assert httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"] == before["tracks"]
 
             # A single file may merge onto the existing audio lane at its own snapped position.
             page.evaluate(drop_files_script(), {"files": lead_files, "x": 344, "y": 110})
             deadline = time.time() + 7
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 if len(saved["tracks"][1]["clips"]) == 2:
                     break
                 time.sleep(0.15)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"]) == 3
             assert [clip["start_ticks"] for clip in saved["tracks"][1]["clips"]] == [960, 1200]
             wait_for_undo_ready(page, initial_undo_depth + 2)
@@ -135,11 +136,11 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             def wait_project(predicate, timeout=5.0):
                 deadline = time.time() + timeout
                 while time.time() < deadline:
-                    current = httpx.get(f"{base}/api/projects/{project.id}").json()
+                    current = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                     if predicate(current):
                         return current
                     time.sleep(0.15)
-                return httpx.get(f"{base}/api/projects/{project.id}").json()
+                return httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
 
             page.keyboard.press("Control+z")
             saved = wait_project(lambda current: len(current["tracks"]) > 1 and len(current["tracks"][1]["clips"]) == 1)
@@ -154,7 +155,7 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             wait_project(lambda current: len(current["tracks"]) > 1 and len(current["tracks"][1]["clips"]) == 2)
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(900)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert [track["name"] for track in saved["tracks"]] == ["Existing Vocal", "Audio — lead", "Audio — pad"]
             assert len(saved["tracks"][1]["clips"]) == 2
             assert page.locator(".arrangement-view").evaluate("el => el.scrollWidth <= el.clientWidth + 1")

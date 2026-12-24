@@ -50,10 +50,10 @@ def _free_port():
 
 
 def _wait_health(base):
-    deadline = time.time() + 12
+    deadline = time.time() + 20
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=2.5).status_code == 200:
                 return
         except Exception:
             pass
@@ -114,17 +114,20 @@ def test_cli_validate_phoneme_mutation_synchronizes_open_editor_without_reload(t
     env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["BDF_STUDIO_PORT"] = str(port)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    from bdf_studio.core.platform_utils import subprocess_no_window_kwargs
+
+    server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **subprocess_no_window_kwargs())
     base = f"http://127.0.0.1:{port}"
     try:
         _wait_health(base)
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
+                page.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'en');")
                 errors = []
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
-                page.goto(base + "/?qa=validate-sync", wait_until="networkidle")
+                page.goto(base + "/?qa=validate-sync&lang=en", wait_until="networkidle")
                 page.wait_for_selector(".piano-roll-canvas", timeout=8000)
                 assert not ProjectStore(data / "projects").get(project.id).track(track.id).note(note.id).phonemes
 

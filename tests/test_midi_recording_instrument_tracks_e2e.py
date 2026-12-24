@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/midi_recording_instrument_qa"
@@ -18,7 +18,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,7 +37,7 @@ def start_server(tmp_path):
 
 
 def saved_project(base, project_id):
-    return httpx.get(f"{base}/api/projects/{project_id}").json()
+    return httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
 
 
 def wait_for_saved(base, project_id, predicate, timeout=6):
@@ -54,7 +54,7 @@ def put_single_track(base, project, track_patch):
     saved = saved_project(base, project["id"])
     track = saved["tracks"][0]
     track.update(track_patch)
-    response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved)
+    response = httpx.put(f"{base}/api/projects/{project['id']}", json=saved, headers=loopback_auth_headers())
     assert response.status_code == 200, response.text
 
 
@@ -117,10 +117,10 @@ def test_midi_recording_on_midi_and_ai_instrument_tracks(tmp_path):
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Instrument MIDI Recording QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Instrument MIDI Recording QA"}, headers=loopback_auth_headers()).json()
         put_single_track(base, project, {"type": "midi", "notes": [], "clips": [], "vocal_clips": [], "midi_clips": []})
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -228,13 +228,13 @@ def test_auto_punch_midi_recording_on_instrument_track(tmp_path):
     server, base = start_server(tmp_path)
     try:
         wait_health(base)
-        project = httpx.post(f"{base}/api/projects", json={"title": "Instrument MIDI Punch QA"}).json()
+        project = httpx.post(f"{base}/api/projects", json={"title": "Instrument MIDI Punch QA"}, headers=loopback_auth_headers()).json()
         project["metadata"] = {"playback_loop": {"start": 1920, "end": 3840, "enabled": True}}
-        response = httpx.put(f"{base}/api/projects/{project['id']}", json=project)
+        response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, headers=loopback_auth_headers())
         assert response.status_code == 200, response.text
         put_single_track(base, project, {"type": "midi", "notes": [], "clips": [], "vocal_clips": [], "midi_clips": []})
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

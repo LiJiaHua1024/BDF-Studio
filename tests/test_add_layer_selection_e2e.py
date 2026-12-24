@@ -11,7 +11,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "add_layer_selection_qa"
@@ -24,7 +24,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -61,7 +61,7 @@ def test_add_layer_to_arrangement_time_selection_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -95,7 +95,7 @@ def test_add_layer_to_arrangement_time_selection_browser(tmp_path):
             deadline = time.time() + 20
             generated = None
             while time.time() < deadline:
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 generated = next((clip for item in saved["tracks"] for clip in item.get("clips", []) if clip.get("created_by_job_id")), None)
                 if generated:
                     break
@@ -104,7 +104,7 @@ def test_add_layer_to_arrangement_time_selection_browser(tmp_path):
             assert generated["start_ticks"] == 960
             assert generated["duration_ticks"] == 960
             assert generated["label"] == "Strings layer"
-            jobs = httpx.get(f"{base}/api/jobs").json()
+            jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
             job = next(item for item in jobs if item["id"] == generated["created_by_job_id"])
             assert job["start_s"] == pytest.approx(1.0)
             assert job["end_s"] == pytest.approx(2.0)

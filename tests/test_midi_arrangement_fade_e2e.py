@@ -10,7 +10,7 @@ import pytest
 from bdf_studio.core.midi_clips import create_midi_clip, create_midi_track, replace_midi_clip_notes
 from bdf_studio.core.models import Project
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/midi_fade_qa"
@@ -20,7 +20,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -52,7 +52,7 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -72,7 +72,7 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             page.mouse.up()
             clip = {"fade_in_ticks": 0, "fade_out_ticks": 0}
             for _ in range(30):
-                saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 clip = next(item for item in saved["tracks"][0]["midi_clips"] if item["name"] == "First")
                 if (clip["fade_in_ticks"], clip["fade_out_ticks"]) == (240, 240):
                     break
@@ -81,7 +81,7 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
 
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(750)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clip = next(item for item in saved["tracks"][0]["midi_clips"] if item["name"] == "First")
             assert (clip["fade_in_ticks"], clip["fade_out_ticks"]) == (240, 240)
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0
@@ -109,7 +109,7 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             first_id = next(item["id"] for item in saved["tracks"][0]["midi_clips"] if item["name"] == "First")
             second_id = next(item["id"] for item in saved["tracks"][0]["midi_clips"] if item["name"] == "Second")
             for clip_id in (first_id, second_id):
-                response = httpx.patch(f"{base}/api/projects/{project.id}/midi-clips/{clip_id}", json={"fade_in_ticks": 480, "fade_out_ticks": 480})
+                response = httpx.patch(f"{base}/api/projects/{project.id}/midi-clips/{clip_id}", json={"fade_in_ticks": 480, "fade_out_ticks": 480}, headers=loopback_auth_headers())
                 assert response.status_code == 200, response.text
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
@@ -120,7 +120,7 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             page.mouse.move(box["x"] + 456, box["y"] + 29, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             clips = {item["name"]: item for item in saved["tracks"][0]["midi_clips"]}
             assert clips["First"]["fade_out_ticks"] == 240
             assert clips["Second"]["fade_in_ticks"] == 720

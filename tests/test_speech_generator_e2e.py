@@ -11,7 +11,7 @@ import pytest
 from bdf_studio.core.audio import read_audio
 from bdf_studio.core.models import Project
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab
+from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "speech_generator_qa"
@@ -24,7 +24,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -38,7 +38,7 @@ def x_for_tick(ticks: int) -> float:
 def wait_speech_job(base: str):
     deadline = time.time() + 12
     while time.time() < deadline:
-        jobs = httpx.get(f"{base}/api/jobs", timeout=3).json()
+        jobs = httpx.get(f"{base}/api/jobs", timeout=3, headers=loopback_auth_headers()).json()
         job = next((item for item in jobs if item.get("mode") == "speech_generate" and item.get("status") == "completed" and item.get("output_path")), None)
         if job:
             return job
@@ -69,7 +69,7 @@ def test_speech_generator_playhead_browser(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
                 errors = []
@@ -105,7 +105,7 @@ def test_speech_generator_playhead_browser(tmp_path):
                 assert job["speech_loudness"] == pytest.approx(0.75)
                 audio, sr = read_audio(Path(job["output_path"]))
                 assert len(audio) / sr > 0.5
-                saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                saved = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 clip = next(clip for track in saved["tracks"] for clip in track.get("clips", []) if clip.get("created_by_job_id") == job["id"])
                 assert clip["start_ticks"] == 960
                 assert clip["label"] == "Generated speech"
@@ -118,7 +118,7 @@ def test_speech_generator_playhead_browser(tmp_path):
                 undo.click()
                 deadline = time.time() + 5
                 while time.time() < deadline:
-                    current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                    current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                     labels = [item.get("label") for track in current["tracks"] for item in track.get("clips", [])]
                     if "Generated speech" not in labels:
                         break
@@ -130,7 +130,7 @@ def test_speech_generator_playhead_browser(tmp_path):
                 redo.click()
                 deadline = time.time() + 5
                 while time.time() < deadline:
-                    current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                    current = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                     labels = [item.get("label") for track in current["tracks"] for item in track.get("clips", [])]
                     if "Generated speech" in labels:
                         break
@@ -142,7 +142,7 @@ def test_speech_generator_playhead_browser(tmp_path):
                 page.wait_for_timeout(700)
                 open_studio_tab(page, "ai")
                 assert page.locator("text=Speech Generator").count() >= 1
-                persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3).json()
+                persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 assert any(clip.get("label") == "Generated speech" for track in persisted["tracks"] for clip in track.get("clips", []))
                 overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
                 assert overflow <= 1

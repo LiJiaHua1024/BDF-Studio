@@ -13,7 +13,7 @@ import soundfile as sf
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.voice_library import VoiceLibrary
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -22,7 +22,7 @@ def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -37,9 +37,9 @@ def wav_file(path: Path, freq=220.0):
 
 def wait_project_condition(base: str, project_id: str, predicate, timeout=4.0):
     deadline = time.time() + timeout
-    latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+    latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
     while time.time() < deadline:
-        latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+        latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
         if predicate(latest):
             return latest
         time.sleep(0.08)
@@ -53,7 +53,7 @@ def drag_voice_until_project_state(page, source, target, base: str, project_id: 
     retries when Chromium/Playwright occasionally fails to deliver the HTML5 drag sequence
     under the loaded validation host.
     """
-    latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3).json()
+    latest = httpx.get(f"{base}/api/projects/{project_id}", timeout=3, headers=loopback_auth_headers()).json()
     for _attempt in range(attempts):
         source.drag_to(target, **drag_kwargs)
         latest = wait_project_condition(base, project_id, predicate, timeout=1.4)
@@ -93,7 +93,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
     try:
         wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -172,14 +172,14 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             assert lane_clip["duration_ticks"] == 1920
 
             # Collision and typed non-vocal lanes are loud no-ops rather than hidden partial mutations.
-            before = httpx.get(f"{base}/api/projects/{project.id}").json()
+            before = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 42})
             page.wait_for_timeout(400)
             assert "overlap" in (page.locator(".audio-tool-toast").text_content() or "")
             voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 110})
             page.wait_for_timeout(400)
             assert "typed audio/MIDI lanes" in (page.locator(".audio-tool-toast").text_content() or "")
-            assert httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] == before["tracks"]
+            assert httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"] == before["tracks"]
 
             # Click-to-place uses the same truthful placement engine: armed voice + vocal-lane click
             # creates an exact non-overlapping clip and disarms after success.
@@ -196,7 +196,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             assert clicked_clip["duration_ticks"] == 1920
 
             # Invalid typed-lane click is loud and keeps placement armed; Escape cancels without mutation.
-            before = httpx.get(f"{base}/api/projects/{project.id}").json()
+            before = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             page.locator(".voice-library-card", has_text="Bella").first.click()
             canvas.click(position={"x": 620, "y": 110})
             page.wait_for_timeout(300)
@@ -205,7 +205,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
             assert page.locator(".voice-placement-hint").count() == 0
-            assert httpx.get(f"{base}/api/projects/{project.id}").json()["tracks"] == before["tracks"]
+            assert httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"] == before["tracks"]
 
             # The vocal track-panel voice affordance reopens the library; clicking empty canvas creates a track.
             page.locator(".voice-library-head button").click()
@@ -233,7 +233,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.set_viewport_size({"width": 1400, "height": 900})
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
-            saved = httpx.get(f"{base}/api/projects/{project.id}").json()
+            saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][-1]["voice_id"] == voice_b.id
             assert len(saved["tracks"][0]["vocal_clips"]) == 2
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import default_browser_executable, loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -16,7 +16,7 @@ def _wait_health(base: str, timeout: float = 10.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if httpx.get(f"{base}/api/health", timeout=0.5).status_code == 200:
+            if httpx.get(f"{base}/api/health", timeout=0.5, headers=loopback_auth_headers()).status_code == 200:
                 return
         except Exception:
             time.sleep(0.1)
@@ -64,17 +64,17 @@ def test_vibrato_marquee_delete_is_grouped_and_undoable(tmp_path):
     try:
         _wait_health(base)
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox"])
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
             page.locator(".new-project").click()
             page.wait_for_timeout(500)
-            project_id = httpx.get(f"{base}/api/projects").json()[0]["id"]
+            project_id = httpx.get(f"{base}/api/projects", headers=loopback_auth_headers()).json()[0]["id"]
 
             def project():
-                return httpx.get(f"{base}/api/projects/{project_id}").json()
+                return httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
 
             seeded = project()
             seeded["tracks"][0]["notes"] = [
@@ -83,7 +83,7 @@ def test_vibrato_marquee_delete_is_grouped_and_undoable(tmp_path):
                 _note("vc", 1200, vc.copy()),
                 _note("vd", 1800, None),
             ]
-            httpx.put(f"{base}/api/projects/{project_id}", json=seeded).raise_for_status()
+            httpx.put(f"{base}/api/projects/{project_id}", json=seeded, headers=loopback_auth_headers()).raise_for_status()
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
             box = page.locator(".piano-roll-canvas").bounding_box()
