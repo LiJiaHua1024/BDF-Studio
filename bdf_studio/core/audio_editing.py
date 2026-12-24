@@ -71,7 +71,12 @@ def coerce_warp_marker_payloads(raw_markers: Iterable[dict[str, Any] | WarpMarke
             marker = raw
         else:
             validate_payload_object_fields(raw, WarpMarker, "warp marker")
+            for sec_field in ("source_seconds", "target_seconds"):
+                if sec_field in raw and isinstance(raw[sec_field], bool):
+                    raise ValueError(f"warp marker {sec_field} must be numeric, not boolean")
             marker = WarpMarker.model_validate(raw)
+        if marker.source_seconds < 0.0:
+            raise ValueError("warp marker source_seconds must be non-negative")
         markers.append(marker)
     seen: set[str] = set()
     for marker in markers:

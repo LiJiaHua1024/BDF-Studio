@@ -86,7 +86,11 @@ def apply_automatic_crossfades(data: np.ndarray, project: Project, track: Track,
             shape = np.cos(progress * np.pi / 2.0)
         else:
             shape = np.sin(progress * np.pi / 2.0)
-        processed[first:last] *= shape[:, None].astype(np.float32)
+        gain_shape = shape.astype(np.float32)
+        if processed.ndim == 1:
+            processed[first:last] *= gain_shape
+        else:
+            processed[first:last] *= gain_shape[:, None]
         if interval.role == "outgoing" and interval.end_ticks >= clip_end and last < len(processed):
             processed[last:] = 0.0
     return processed

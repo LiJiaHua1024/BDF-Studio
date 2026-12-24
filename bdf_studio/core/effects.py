@@ -28,6 +28,8 @@ def _rbj_peaking(sample_rate: int, band: EQ3Band) -> tuple[np.ndarray, np.ndarra
     frequency = min(float(band.frequency_hz), sample_rate * 0.45)
     gain = float(band.gain_db)
     q = float(band.q)
+    if not math.isfinite(q) or q <= 0.0:
+        raise ValueError("EQ band Q must be finite and positive")
     amplitude = 10.0 ** (gain / 40.0)
     omega = 2.0 * math.pi * frequency / sample_rate
     sine = math.sin(omega)
@@ -342,6 +344,8 @@ def room_effect_tail_samples(room_size: str, room_distance: float, track_type, s
     """Maximum convolution + pre-delay tail extension contributed by vocal room placement."""
     if track_type != TrackType.VOCAL and track_type != "vocal":
         return 0
+    if not math.isfinite(float(room_distance)):
+        return 0
     distance = float(np.clip(room_distance, 0.0, 1.0))
     if 0.30 * distance <= 1e-9:
         return 0
@@ -392,14 +396,14 @@ def apply_studio_reverb(
     source = data.astype(np.float64, copy=False)
     dry_length = len(source)
     if source.shape[1] == 1:
-        mono_dry = source[:, 0] * (1.0 / math.sqrt(2.0))
-        wet_left = fftconvolve(mono_dry, impulse[:, 0], mode="full")
-        wet_right = fftconvolve(mono_dry, impulse[:, 1], mode="full")
+        mono_wet_in = source[:, 0] * (1.0 / math.sqrt(2.0))
+        wet_left = fftconvolve(mono_wet_in, impulse[:, 0], mode="full")
+        wet_right = fftconvolve(mono_wet_in, impulse[:, 1], mode="full")
         if not preserve_tail:
             wet_left = wet_left[:dry_length]
             wet_right = wet_right[:dry_length]
         wet = np.column_stack([wet_left, wet_right])
-        source = np.column_stack([mono_dry, mono_dry])
+        source = np.column_stack([source[:, 0], source[:, 0]])
     else:
         channels = [
             fftconvolve(source[:, channel], impulse[:, min(channel, impulse.shape[1] - 1)], mode="full")
@@ -470,15 +474,16 @@ def apply_room_effect(
     if data.ndim == 1:
         data = data[:, None]
     if not len(data):
-        return data.astype(np.float32, copy=False)
+        return np.zeros((0, 2), dtype=np.float32) if data.shape[1] <= 2 else data.astype(np.float32, copy=False)
+    if not math.isfinite(float(room_distance)) or not math.isfinite(float(room_x)):
+        raise ValueError("room placement parameters must be finite")
     distance = float(np.clip(room_distance, 0.0, 1.0))
     if distance <= 1e-9 and abs(float(room_x)) <= 1e-9:
         return data.astype(np.float32, copy=False)
     preset, meters = _ROOM_SIZE_PRESETS.get(str(room_size), _ROOM_SIZE_PRESETS["studio_8"])
     source = data.astype(np.float64, copy=False)
     if source.shape[1] == 1:
-        mono_scaled = source[:, 0] * (1.0 / math.sqrt(2.0))
-        source = np.column_stack([mono_scaled, mono_scaled])
+        source = np.column_stack([source[:, 0], source[:, 0]])
     else:
         source = source[:, :2]
     dry_length = len(source)

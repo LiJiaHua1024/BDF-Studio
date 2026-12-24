@@ -195,6 +195,8 @@ def downmix_to_stereo(data: np.ndarray) -> np.ndarray:
     if arr.ndim == 1:
         return arr[:, None].repeat(2, axis=1)
     channels = arr.shape[1]
+    if channels == 0:
+        raise ValueError("audio buffer must have at least one channel")
     if channels == 1:
         return arr.repeat(2, axis=1)
     if channels == 2:

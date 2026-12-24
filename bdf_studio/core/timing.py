@@ -15,10 +15,14 @@ class BeatAnchor:
 
 
 def ticks_to_ms(ticks: float, bpm: float, ppq: int) -> float:
+    if bpm <= 0 or ppq <= 0:
+        raise ValueError("bpm and ppq must be positive")
     return ticks / ppq * (60_000.0 / bpm)
 
 
 def ms_to_ticks(ms: float, bpm: float, ppq: int) -> float:
+    if bpm <= 0 or ppq <= 0:
+        raise ValueError("bpm and ppq must be positive")
     return ms * bpm / 60_000.0 * ppq
 
 
@@ -114,7 +118,9 @@ def stepped_tempo_events(project: Project, resolution_ticks: int = 120) -> list[
     return sorted(events.items())
 
 def quantize_ticks(ticks: float, ppq: int, division: int = 4) -> int:
-    step = ppq // division
+    if ppq <= 0 or division <= 0:
+        raise ValueError("ppq and division must be positive")
+    step = max(1, ppq // division)
     return int(round(ticks / step) * step)
 
 

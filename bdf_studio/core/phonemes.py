@@ -196,16 +196,34 @@ def _split_pinyin(syllable: str) -> list[str]:
 
 def mandarin_tokens(text: str) -> list[PhonemeToken]:
     tokens: list[PhonemeToken] = []
+    cjk_run: list[str] = []
+
+    def _flush_run() -> None:
+        if not cjk_run:
+            return
+        chunk = "".join(cjk_run)
+        cjk_run.clear()
+        pinyins = lazy_pinyin(chunk, style=Style.NORMAL, errors=lambda x: [])
+        if len(pinyins) != len(chunk) or any(not item for item in pinyins):
+            for ch in chunk:
+                single = lazy_pinyin(ch, style=Style.NORMAL, errors=lambda x: [])
+                if not single or not single[0]:
+                    raise PhonemeError(f"no Mandarin pronunciation found for '{ch}'")
+                for symbol in _split_pinyin(single[0]):
+                    tokens.append(PhonemeToken(symbol=symbol, is_vowel=_is_vowel(symbol)))
+            return
+        for syllable in pinyins:
+            for symbol in _split_pinyin(syllable):
+                tokens.append(PhonemeToken(symbol=symbol, is_vowel=_is_vowel(symbol)))
+
     for char in text:
         if char.isspace() or char in "，。！？、,.!?":
+            _flush_run()
             continue
         if not _is_cjk(char):
             raise PhonemeError(f"Mandarin lyrics contain unsupported character '{char}'")
-        pinyin = lazy_pinyin(char, style=Style.NORMAL, errors=lambda x: [])
-        if not pinyin or not pinyin[0]:
-            raise PhonemeError(f"no Mandarin pronunciation found for '{char}'")
-        for symbol in _split_pinyin(pinyin[0]):
-            tokens.append(PhonemeToken(symbol=symbol, is_vowel=_is_vowel(symbol)))
+        cjk_run.append(char)
+    _flush_run()
     if not tokens:
         raise PhonemeError(f"no Mandarin phonemes could be derived from '{text}'")
     return tokens
@@ -683,17 +701,26 @@ def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phone
     first_vowel = vowel_indexes[0]
     pre_tokens = tokens[:first_vowel]
     post_tokens = tokens[first_vowel:]
-    pre_ms = min(90.0, max(40.0, 45.0 + 7.5 * max(0, len(pre_tokens) - 1))) if pre_tokens else 0.0
-    step = pre_ms / max(1, len(pre_tokens))
+    raw_duration_ms = float(duration_ms)
+    degenerate_zero = (not math.isfinite(raw_duration_ms)) or raw_duration_ms <= 0.0
+    duration_ms = 1.0 if degenerate_zero else raw_duration_ms
     phonemes: list[Phoneme] = []
-    cursor = -pre_ms
-    for token in pre_tokens:
-        phonemes.append(Phoneme(symbol=token.symbol, start_ms=cursor, duration_ms=step, is_vowel=False))
-        cursor += step
-
-    duration_ms = float(duration_ms)
-    if not math.isfinite(duration_ms) or duration_ms <= 0.0:
-        duration_ms = 1.0
+    if degenerate_zero:
+        pre_span = min(0.5, 0.25 * len(pre_tokens)) if pre_tokens else 0.0
+        step = pre_span / max(1, len(pre_tokens))
+        cursor = 0.0
+        for token in pre_tokens:
+            phonemes.append(Phoneme(symbol=token.symbol, start_ms=cursor, duration_ms=step, is_vowel=False))
+            cursor += step
+        vowel_anchor = cursor
+    else:
+        pre_ms = min(90.0, max(40.0, 45.0 + 7.5 * max(0, len(pre_tokens) - 1))) if pre_tokens else 0.0
+        step = pre_ms / max(1, len(pre_tokens))
+        cursor = -pre_ms
+        for token in pre_tokens:
+            phonemes.append(Phoneme(symbol=token.symbol, start_ms=cursor, duration_ms=step, is_vowel=False))
+            cursor += step
+        vowel_anchor = 0.0
     post_consonants = [token for token in post_tokens if not token.is_vowel]
     post_vowels = [token for token in post_tokens if token.is_vowel]
     coda_each = min(70.0, max(35.0, duration_ms * 0.08))
@@ -704,7 +731,7 @@ def timed_phonemes(tokens: list[PhonemeToken], duration_ms: float) -> list[Phone
         coda_total = max_coda_total
     vowel_total = duration_ms - coda_total
     vowel_each = vowel_total / len(post_vowels)
-    cursor = 0.0
+    cursor = vowel_anchor
     for token in post_tokens:
         length = vowel_each if token.is_vowel else coda_each
         phonemes.append(Phoneme(symbol=token.symbol, start_ms=cursor, duration_ms=length, is_vowel=token.is_vowel))

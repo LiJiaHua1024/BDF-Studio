@@ -15,14 +15,21 @@ from bdf_studio import __version__
 GITHUB_RELEASES_API = "https://api.github.com/repos/LiJiaHua1024/BDF-Studio/releases/latest"
 GITHUB_RELEASES_PAGE = "https://github.com/LiJiaHua1024/BDF-Studio/releases"
 USER_AGENT = f"BDFStudio/{__version__} update-check"
-_VERSION_RE = re.compile(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?")
+_SEMVER_RE = re.compile(r"(?:^|[^0-9.])v?(\d+)\.(\d+)(?:\.(\d+))?")
+_VERSION_RE = re.compile(r"(?:^|[^0-9])v(\d+)(?:\.(\d+))?(?:\.(\d+))?|^(\d+)$")
 
 
 def parse_version(value: str) -> tuple[int, int, int] | None:
-    match = _VERSION_RE.search(str(value or ""))
-    if not match:
+    text = str(value or "").strip()
+    match = _SEMVER_RE.search(text)
+    if match:
+        return tuple(int(part or 0) for part in match.groups())  # type: ignore[return-value]
+    fallback = _VERSION_RE.search(text)
+    if not fallback:
         return None
-    return tuple(int(part or 0) for part in match.groups())  # type: ignore[return-value]
+    if fallback.group(4) is not None:
+        return (int(fallback.group(4)), 0, 0)
+    return (int(fallback.group(1) or 0), int(fallback.group(2) or 0), int(fallback.group(3) or 0))
 
 
 def version_is_newer(latest: str, current: str) -> bool:

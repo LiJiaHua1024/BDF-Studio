@@ -485,9 +485,12 @@ def apply_note_velocity(audio: np.ndarray, sample_rate: int, project: Project, t
         end = max(start, int(boundary_samples[2 * idx + 1]))
         if end > start:
             envelope[start:end] = float(10.0 ** (db / 20.0))
-    smooth_width = max(3, int(round(sample_rate * 0.004)) | 1)
-    kernel = np.ones(smooth_width, dtype=np.float32) / float(smooth_width)
-    envelope = np.convolve(envelope, kernel, mode="same").astype(np.float32)
+    smooth_width = min(len(audio), max(3, int(round(sample_rate * 0.004)) | 1))
+    if smooth_width > 1 and smooth_width % 2 == 0:
+        smooth_width -= 1
+    if smooth_width >= 3:
+        kernel = np.ones(smooth_width, dtype=np.float32) / float(smooth_width)
+        envelope = np.convolve(envelope, kernel, mode="same").astype(np.float32)
     processed = np.array(audio, dtype=np.float32, copy=True)
     processed *= envelope[:, None]
     peak = float(np.max(np.abs(processed))) if processed.size else 0.0
@@ -521,6 +524,15 @@ def apply_dynamic_envelope(audio: np.ndarray, sample_rate: int, project: Project
     return processed, True
 
 
+def _safe_sosfiltfilt(signal_mod, sos: np.ndarray, source: np.ndarray) -> np.ndarray:
+    n = len(source)
+    if n <= 1:
+        return np.array(source, dtype=np.float32, copy=True)
+    default_padlen = 3 * (2 * len(sos) + 1 - min(int((sos[:, 2] == 0).sum()), int((sos[:, 5] == 0).sum())))
+    padlen = max(0, min(default_padlen, n - 1))
+    return signal_mod.sosfiltfilt(sos, source, axis=0, padlen=padlen)
+
+
 def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, track: Track) -> tuple[np.ndarray, bool]:
     """Apply Air as time-varying high-frequency emphasis derived from the rendered vocal."""
     points = list(track.automation.air)
@@ -532,7 +544,7 @@ def apply_air_envelope(audio: np.ndarray, sample_rate: int, project: Project, tr
         audio = audio[:, None]
     source = np.asarray(audio, dtype=np.float32)
     sos = signal.butter(2, min(3000.0, sample_rate * 0.45), btype="lowpass", fs=sample_rate, output="sos")
-    low = signal.sosfiltfilt(sos, source, axis=0).astype(np.float32, copy=False)
+    low = _safe_sosfiltfilt(signal, sos, source).astype(np.float32, copy=False)
     residue = source - low
     compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)
@@ -566,7 +578,7 @@ def apply_energy_envelope(audio: np.ndarray, sample_rate: int, project: Project,
     harmonic = excited - source
     cutoff = min(5200.0, sample_rate * 0.38)
     sos = signal.butter(2, cutoff, btype="lowpass", fs=sample_rate, output="sos")
-    softened = signal.sosfiltfilt(sos, source, axis=0)
+    softened = _safe_sosfiltfilt(signal, sos, source)
     compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)
     chunk_size = 262144
@@ -600,8 +612,8 @@ def apply_tension_envelope(audio: np.ndarray, sample_rate: int, project: Project
     high_cut = min(5500.0, sample_rate * 0.42)
     low_sos = signal.butter(2, low_cut, btype="lowpass", fs=sample_rate, output="sos")
     high_sos = signal.butter(2, high_cut, btype="lowpass", fs=sample_rate, output="sos")
-    low = signal.sosfiltfilt(low_sos, source, axis=0)
-    high = signal.sosfiltfilt(high_sos, source, axis=0)
+    low = _safe_sosfiltfilt(signal, low_sos, source)
+    high = _safe_sosfiltfilt(signal, high_sos, source)
     presence = high - low
     compiled = CompiledEnvelope.from_points(points, default=_NEUTRAL, value_range=(0.0, 1.0))
     processed = np.array(source, dtype=np.float32, copy=True)

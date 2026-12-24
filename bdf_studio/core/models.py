@@ -115,7 +115,7 @@ class Note(BaseModel):
     lyric_verses: dict[str, str] = Field(default_factory=dict)
     # Optional ACE-style per-note language override; null inherits the track language.
     language: str | None = None
-    velocity: int = 90
+    velocity: int = Field(default=90, ge=0, le=127)
     phonemes: list[Phoneme] = Field(default_factory=list)
     pitch_curve: list[PitchPoint] = Field(default_factory=list)
     pitch_snap_first: bool = True
@@ -1456,7 +1456,8 @@ class Project(BaseModel):
         return out
 
     def touch(self) -> None:
-        self.updated_at = time.time()
+        now = time.time()
+        self.updated_at = now if now > self.updated_at else self.updated_at + 1e-6
 
     def add_track(self, track: Track) -> Track:
         self.tracks.append(track)

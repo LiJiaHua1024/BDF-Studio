@@ -1076,6 +1076,11 @@ def resize_vocal_clip(project: Project, track_id: str, clip_id: str, start_ticks
     for item in track.vocal_clips or []:
         copied = item.model_copy(deep=True)
         if item.id == clip_id:
+            if start != int(item.start_ticks) or (end - start) != int(item.duration_ticks):
+                copied.render_path = None
+                copied.render_fingerprint = None
+                copied.render_revision = 0
+                copied.render_preroll_seconds = 0.0
             copied.start_ticks = start
             copied.duration_ticks = end - start
             _filter_vocal_clip_automation_to_shell(copied)
@@ -1118,9 +1123,17 @@ def split_vocal_clip_at(project: Project, track_id: str, clip_id: str, split_tic
     second.id = new_id("vocalclip")
     second.start_ticks = split
     second.duration_ticks = clip_end - split
+    second.render_path = None
+    second.render_fingerprint = None
+    second.render_revision = 0
+    second.render_preroll_seconds = 0.0
     _filter_vocal_clip_automation_to_shell(second)
     first = clip.model_copy(deep=True)
     first.duration_ticks = split - clip_start
+    first.render_path = None
+    first.render_fingerprint = None
+    first.render_revision = 0
+    first.render_preroll_seconds = 0.0
     _filter_vocal_clip_automation_to_shell(first)
     for lane in CLIP_VOCAL_CONTROL_LANES:
         boundary = _automation_boundary_point(getattr(clip.automation, lane), split)

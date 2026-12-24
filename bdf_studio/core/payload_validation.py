@@ -36,6 +36,16 @@ def _validate_nested_payload_list(value: Any, model: type[BaseModel], label: str
 def validate_vocal_paste_note_payload(payload: dict[str, Any]) -> None:
     """Reject silent typos in one serialized vocal note before paste mutation."""
     validate_payload_object_fields(payload, Note, "vocal paste note")
+    for int_field in ("start_ticks", "duration_ticks", "pitch", "velocity"):
+        if int_field in payload and isinstance(payload[int_field], bool):
+            raise ValueError(f"vocal paste note {int_field} must be an integer, not boolean")
+    if "start_ticks" in payload and payload["start_ticks"] is not None:
+        try:
+            st_val = float(payload["start_ticks"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("vocal paste note start_ticks must be an integer") from exc
+        if not st_val.is_integer() or int(st_val) < 0:
+            raise ValueError("vocal paste note start_ticks must be a non-negative integer")
     _validate_nested_payload_list(payload.get("phonemes"), Phoneme, "vocal paste note phoneme")
     _validate_nested_payload_list(payload.get("pitch_curve"), PitchPoint, "vocal paste note pitch curve")
     vibrato = payload.get("vibrato")

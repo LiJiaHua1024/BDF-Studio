@@ -1122,6 +1122,8 @@ def split_note_object(project: Project, track: Track, note: Note, split_ticks: i
     vocal-range slicing so phonemes, pitch curves, vibrato, and continuation lyrics
     follow exactly the same rules.
     """
+    if isinstance(split_ticks, bool) or (isinstance(split_ticks, float) and not split_ticks.is_integer()):
+        raise ValueError("split_ticks must be an integer")
     split_ticks = int(split_ticks)
     if split_ticks <= note.start_ticks or split_ticks >= note.start_ticks + note.duration_ticks:
         raise ValueError("split position must be inside the selected note")
@@ -1627,24 +1629,32 @@ def delete_audio_clip(project: Project, track_id: str, clip_id: str) -> bool:
 def set_tempo_map(project: Project, bpm: float | None, points: list[dict[str, Any]]) -> list[TempoPoint]:
     for point in points:
         validate_payload_object_fields(point, TempoPoint, "tempo point")
+    next_bpm = project.bpm
     if bpm is not None:
-        if bpm < 1 or bpm > 360:
+        if isinstance(bpm, bool) or not math.isfinite(float(bpm)) or float(bpm) < 1 or float(bpm) > 360:
             raise ValueError("bpm must be between 1 and 360")
-        project.bpm = float(bpm)
+        next_bpm = float(bpm)
     for point in points:
         raw_bpm = float(point.get("bpm", 120.0))
-        if raw_bpm < 1 or raw_bpm > 360:
+        if isinstance(point.get("bpm"), bool) or not math.isfinite(raw_bpm) or raw_bpm < 1 or raw_bpm > 360:
             raise ValueError("tempo point bpm must be between 1 and 360")
     parsed = [TempoPoint.model_validate(point) for point in points]
+    prev_bpm = project.bpm
+    prev_map = list(project.tempo_map)
+    project.bpm = next_bpm
     deduped: dict[int, TempoPoint] = {}
     for point in parsed:
         if point.ticks > 0:
             if point.bpm < 1 or point.bpm > 360:
                 raise ValueError("tempo point bpm must be between 1 and 360")
             deduped[point.ticks] = point
-    project.tempo_map = [deduped[ticks] for ticks in sorted(deduped)]
-    # Force conversion evaluation so malformed maps cannot be saved silently.
-    project.ticks_to_seconds(project.duration_ticks())
+    try:
+        project.tempo_map = [deduped[ticks] for ticks in sorted(deduped)]
+        project.ticks_to_seconds(project.duration_ticks())
+    except Exception:
+        project.bpm = prev_bpm
+        project.tempo_map = prev_map
+        raise
     return project.tempo_map
 
 
@@ -2336,4 +2346,5 @@ def ripple_delete_time_range(project: Project, start_ticks: int, end_ticks: int)
     project.video_track = candidate.video_track
     project.time_signature = candidate.time_signature
     project.signature_map = candidate.signature_map
+    project.touch()
     return {"start_ticks": start_ticks, "end_ticks": end_ticks, "ripple_ticks": ripple, "removed": removed}
