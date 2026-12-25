@@ -14,8 +14,6 @@ function automationHasPoints(automation: unknown): boolean {
 const BLANK_STARTER_TITLES = new Set([
   'Untitled BDF Studio Project',
   '未命名 BDF Studio 工程',
-  'Untitled OpenACE Project',
-  '未命名 OpenACE 工程',
 ])
 
 function isDefaultTempoAndMeter(project: Project): boolean {
