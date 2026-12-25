@@ -69,9 +69,10 @@ export function hasActiveTextSelection(): boolean {
 }
 
 /** Return true when right-clicking a selectable text region or non-empty selection. */
-export function isCopyableContextMenuTarget(target: Element | null): boolean {
+export function isCopyableContextMenuTarget(target: Element | EventTarget | null): boolean {
   if (hasActiveTextSelection()) return true
-  return Boolean(target?.closest(COPYABLE_UI_SELECTOR))
+  if (!(target instanceof Element)) return false
+  return Boolean(target.closest(COPYABLE_UI_SELECTOR))
 }
 
 /** Copy text reliably in desktop WebViews and loopback HTTP origins. */

@@ -17,6 +17,7 @@ import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { formatRuntimeMessage, tr, useI18n } from '../i18n'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 import { readSystemClipboardTextSafe } from '../clipboard'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
@@ -111,6 +112,7 @@ interface Props {
   onSeek(ticks: number): void
   beginTransaction(): void
   endTransaction(): void
+  cancelTransaction?(): void
   updateProject(mutator: (project: Project) => void, transient?: boolean, skipSave?: boolean, undoKey?: string): void
   onFlushSave?: () => Promise<boolean>
   onSyncServerSnapshot?: (project: Project) => void
@@ -321,6 +323,38 @@ function clipboardNoteFromUnknown(value: unknown): Note | null {
   return note
 }
 
+const MAX_CLIPBOARD_TEXT_BYTES = 262_144
+const MAX_CLIPBOARD_JSON_DEPTH = 16
+const MAX_CLIPBOARD_NOTES = 2000
+
+function exceedsJsonNestingDepth(text: string, maxDepth: number): boolean {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i)
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === 92) {
+        escaped = true
+      } else if (ch === 34) {
+        inString = false
+      }
+      continue
+    }
+    if (ch === 34) {
+      inString = true
+    } else if (ch === 123 || ch === 91) {
+      depth += 1
+      if (depth > maxDepth) return true
+    } else if (ch === 125 || ch === 93) {
+      if (depth > 0) depth -= 1
+    }
+  }
+  return false
+}
+
 function pianoClipboardPayload(notes: Note[]) {
   return { application: 'bdf-studio', kind: PIANO_NOTE_SYSTEM_CLIPBOARD_KIND, version: 1, notes }
 }
@@ -328,7 +362,14 @@ function pianoClipboardPayload(notes: Note[]) {
 function validatePianoClipboardPayload(value: unknown): Note[] | null {
   if (!value || typeof value !== 'object') return null
   const payload = value as Record<string, unknown>
-  if (payload.application !== 'bdf-studio' || payload.kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND || payload.version !== 1 || !Array.isArray(payload.notes) || !payload.notes.length) return null
+  if (
+    payload.application !== 'bdf-studio'
+    || payload.kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND
+    || payload.version !== 1
+    || !Array.isArray(payload.notes)
+    || !payload.notes.length
+    || payload.notes.length > MAX_CLIPBOARD_NOTES
+  ) return null
   const notes: Note[] = []
   for (const item of payload.notes) {
     const note = clipboardNoteFromUnknown(item)
@@ -340,13 +381,27 @@ function validatePianoClipboardPayload(value: unknown): Note[] | null {
 
 function parsePianoClipboardText(text: string): { notes: Note[] | null; error: string } {
   if (!text.trim()) return { notes: null, error: '' }
+  const byteLen = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : text.length * 2
+  const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
+  if (byteLen > MAX_CLIPBOARD_TEXT_BYTES) {
+    return marked
+      ? { notes: null, error: tr('system clipboard note data exceeds safety limits; paste was not changed') }
+      : { notes: null, error: '' }
+  }
+  if (exceedsJsonNestingDepth(text, MAX_CLIPBOARD_JSON_DEPTH)) {
+    return { notes: null, error: tr('system clipboard JSON exceeds maximum nesting depth; paste was not changed') }
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
   } catch {
-    return text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) ? { notes: null, error: tr('system clipboard contains malformed BDF Studio note data; paste was not changed') } : { notes: null, error: '' }
+    return marked ? { notes: null, error: tr('system clipboard contains malformed BDF Studio note data; paste was not changed') } : { notes: null, error: '' }
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as Record<string, unknown>).kind !== PIANO_NOTE_SYSTEM_CLIPBOARD_KIND) return { notes: null, error: '' }
+  const rawNotes = (parsed as Record<string, unknown>).notes
+  if (Array.isArray(rawNotes) && rawNotes.length > MAX_CLIPBOARD_NOTES) {
+    return { notes: null, error: tr('system clipboard note data exceeds safety limits; paste was not changed') }
+  }
   const notes = validatePianoClipboardPayload(parsed)
   return notes ? { notes, error: '' } : { notes: null, error: tr('system clipboard contains invalid BDF Studio note data; paste was not changed') }
 }
@@ -371,18 +426,10 @@ async function readSystemPianoNoteClipboard(): Promise<{ notes: Note[] | null; e
   }
 }
 function lyricLanguageMismatch(lyric: string, language: string): boolean {
-  if (!lyric.trim() || lyric.trim() === '-') return false
-  const hasHan = /[\u3400-\u9fff]/u.test(lyric)
-  const hasKana = /[\u3040-\u30ff]/u.test(lyric)
-  const hasLatin = /[\p{Script=Latin}]/u.test(lyric)
+  if (!lyric.trim() || lyric.trim() === '-' || lyric.trim() === '_') return false
   const mode = language.toLowerCase()
-  if (['mixed', 'multilingual', 'zh-en', 'en-zh'].includes(mode)) return hasKana
-  if (['mixed-yue', 'yue-en', 'en-yue', 'cantonese-english'].includes(mode)) return hasKana
-  if (['en', 'en-us', 'en-gb', 'english'].includes(mode)) return hasHan || hasKana
   if (['ja', 'jp', 'japanese'].includes(mode)) return false
-  if (['yue', 'cantonese', 'zh-hk'].includes(mode)) return hasKana
-  if (['zh', 'zh-cn', 'mandarin', 'cmn'].includes(mode)) return hasKana || hasLatin
-  return false
+  return Boolean(lyricLanguageProblem(lyric, language))
 }
 
 
@@ -412,8 +459,12 @@ function lyricLanguageProblem(text: string, language: string): string {
     const kanaKanjiOrLatin = (char: string) => /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff々ー]/u.test(char) || latin(char)
     const invalid = firstInvalid(kanaKanjiOrLatin, jaPunctuation)
     if (invalid) return tr("Japanese lyrics contain unsupported character '{char}'", { char: invalid })
-  } else if (['en', 'en-us', 'en-gb', 'english'].includes(lower) && value !== '-' && value !== '_' && !/[A-Za-z]/u.test(value)) {
-    return tr("no English words found in '{value}'", { value })
+  } else if (['en', 'en-us', 'en-gb', 'english'].includes(lower)) {
+    const invalid = firstInvalid(latin)
+    if (invalid) return tr("English lyrics contain unsupported character '{char}'", { char: invalid })
+    if (value !== '-' && value !== '_' && !/[A-Za-z]/u.test(value)) {
+      return tr("no English words found in '{value}'", { value })
+    }
   }
   return ''
 }
@@ -471,6 +522,65 @@ export default function PianoRoll(props: Props) {
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; noteId?: string; splitTicks?: number } | null>(null)
   const [splitError, setSplitError] = useState<string | null>(null)
+  const splitErrorTimerRef = useRef<number | null>(null)
+  const pitchReadoutTimerRef = useRef<number | null>(null)
+  const lyricBlurTimerRef = useRef<number | null>(null)
+  const showSplitError = useCallback((message: string | null, durationMs = 3200, onlyIfMatches?: string) => {
+    if (splitErrorTimerRef.current !== null) {
+      window.clearTimeout(splitErrorTimerRef.current)
+      splitErrorTimerRef.current = null
+    }
+    setSplitError(message)
+    if (message && durationMs > 0) {
+      splitErrorTimerRef.current = window.setTimeout(() => {
+        splitErrorTimerRef.current = null
+        if (onlyIfMatches !== undefined) {
+          setSplitError(current => (current === onlyIfMatches ? null : current))
+        } else {
+          setSplitError(null)
+        }
+      }, durationMs)
+    }
+  }, [])
+  const scheduleClearPitchReadout = useCallback((durationMs = 1600) => {
+    if (pitchReadoutTimerRef.current !== null) {
+      window.clearTimeout(pitchReadoutTimerRef.current)
+      pitchReadoutTimerRef.current = null
+    }
+    pitchReadoutTimerRef.current = window.setTimeout(() => {
+      pitchReadoutTimerRef.current = null
+      setPitchReadout(null)
+    }, durationMs)
+  }, [])
+  const updatePitchReadout = useCallback((value: string | null, clearAfterMs?: number) => {
+    if (pitchReadoutTimerRef.current !== null) {
+      window.clearTimeout(pitchReadoutTimerRef.current)
+      pitchReadoutTimerRef.current = null
+    }
+    setPitchReadout(value)
+    if (value && clearAfterMs && clearAfterMs > 0) {
+      pitchReadoutTimerRef.current = window.setTimeout(() => {
+        pitchReadoutTimerRef.current = null
+        setPitchReadout(null)
+      }, clearAfterMs)
+    }
+  }, [])
+  const scheduleResetSkipLyricBlur = useCallback(() => {
+    if (lyricBlurTimerRef.current !== null) {
+      window.clearTimeout(lyricBlurTimerRef.current)
+      lyricBlurTimerRef.current = null
+    }
+    skipLyricBlurCommitRef.current = true
+    lyricBlurTimerRef.current = window.setTimeout(() => {
+      lyricBlurTimerRef.current = null
+      skipLyricBlurCommitRef.current = false
+    }, 80)
+  }, [])
+  useEffect(() => () => {
+    if (splitErrorTimerRef.current !== null) window.clearTimeout(splitErrorTimerRef.current)
+    if (pitchReadoutTimerRef.current !== null) window.clearTimeout(pitchReadoutTimerRef.current)
+    if (lyricBlurTimerRef.current !== null) window.clearTimeout(lyricBlurTimerRef.current)
+  }, [])
   const isTrackFrozen = Boolean(props.track?.frozen)
   const frozenTrackMessage = () => props.track
     ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name })
@@ -478,8 +588,7 @@ export default function PianoRoll(props: Props) {
   const notifyFrozenTrack = () => {
     const message = frozenTrackMessage()
     if (!message) return
-    setSplitError(message)
-    window.setTimeout(() => setSplitError(null), 3200)
+    showSplitError(message, 3200)
   }
   const [vibratoEditor, setVibratoEditor] = useState<{ noteId: string; x: number; y: number } | null>(null)
   const [phonemeEditor, setPhonemeEditor] = useState<{ noteId: string; x: number; y: number; value: string; error?: string; candidates?: PronunciationCandidate[]; candidatesLoading?: boolean; candidatesError?: string } | null>(null)
@@ -494,6 +603,8 @@ export default function PianoRoll(props: Props) {
 
   const activeTargetRef = useRef({ projectId: props.project.id, trackId: props.track?.id || '' })
   activeTargetRef.current = { projectId: props.project.id, trackId: props.track?.id || '' }
+  const latestProjectRef = useRef(props.project)
+  latestProjectRef.current = props.project
   const mutationSeqRef = useRef(0)
   const pasteSeqRef = useRef(0)
   const syncPhonemeSeqRef = useRef(0)
@@ -508,6 +619,8 @@ export default function PianoRoll(props: Props) {
   vibratoEditorStateRef.current = vibratoEditor
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
+  const cancelTransactionRef = useRef(props.cancelTransaction)
+  cancelTransactionRef.current = props.cancelTransaction
 
   useDismissibleLayer(actionsMenuOpen, () => setActionsMenuOpen(false), actionsWrapRef)
   useDismissibleLayer(Boolean(menu), () => setMenu(null), pianoMenuRef)
@@ -680,6 +793,9 @@ export default function PianoRoll(props: Props) {
   const selectedSet = new Set(selectedNoteIds)
 
   const [foldCanvasWidth, setFoldCanvasWidth] = useState(1200)
+  const [foldScrollTicks, setFoldScrollTicks] = useState(() => getLiveScrollTicks())
+  const scaleModeRef = useRef(scaleMode)
+  scaleModeRef.current = scaleMode
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -689,7 +805,10 @@ export default function PianoRoll(props: Props) {
     observer.observe(canvas)
     return () => observer.disconnect()
   }, [])
-  const foldVisibleStart = scaleMode === 'chord' ? getLiveScrollTicks() : 0
+  useEffect(() => {
+    if (scaleMode === 'chord') setFoldScrollTicks(getLiveScrollTicks())
+  }, [scaleMode])
+  const foldVisibleStart = scaleMode === 'chord' ? foldScrollTicks : 0
   const foldVisibleEnd = scaleMode === 'chord' ? foldVisibleStart + (Math.max(120, foldCanvasWidth - KEY_WIDTH) / props.timeline.pxPerBeat) * ppq : 0
   const foldedPitchClasses = useMemo(
     () => foldPitchClassesForMode(props.project, scaleMode, scaleRoot, scaleType, foldVisibleStart, foldVisibleEnd),
@@ -1752,6 +1871,7 @@ export default function PianoRoll(props: Props) {
       if (sourceId && sourceId !== 'piano-roll') return
       scrollTicksRef.current = nextScroll
       latestTimelineRef.current = { ...latestTimelineRef.current, scrollTicks: nextScroll }
+      if (scaleModeRef.current === 'chord') setFoldScrollTicks(nextScroll)
       scheduleScrollIdleRedraw(sourceId === 'piano-roll')
       drawRef.current()
       const el = playheadOverlayRef.current
@@ -2030,12 +2150,15 @@ export default function PianoRoll(props: Props) {
   function erasePitchAutomationAt(x: number) {
     const stroke = pitchEraseRef.current
     if (!stroke || !props.track) return
+    const trackId = props.track.id
     const bounds = vocalClipAutomationBounds(props.track, props.clipId, 'pitch_cents')
     const rawTicks = Math.max(0, Math.round(tickForX(x)))
     const ticks = bounds ? Math.max(bounds.start, Math.min(bounds.end, rawTicks)) : rawTicks
     stroke.minTick = Math.min(stroke.minTick, ticks)
     stroke.maxTick = Math.max(stroke.maxTick, ticks)
-    mutateTrack(track => {
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === trackId)
+      if (!track) return
       const existing = vocalAutomationPointsForLane(track, props.clipId, 'pitch_cents')
       const outside = existing.filter(point => point.ticks < stroke.minTick || point.ticks > stroke.maxTick)
       const next = [...outside]
@@ -2054,14 +2177,14 @@ export default function PianoRoll(props: Props) {
       writeVocalAutomationLanePoints(track, props.clipId, 'pitch_cents', next.sort((a, b) => a.ticks - b.ticks))
       for (const note of track.notes) {
         if (props.clipId && note.clip_id !== props.clipId) continue
-        const noteStartSeconds = ticksToSeconds(props.project, note.start_ticks)
+        const noteStartSeconds = ticksToSeconds(project, note.start_ticks)
         note.pitch_curve = note.pitch_curve.filter(point => {
-          const pointTicks = secondsToTicks(props.project, noteStartSeconds + point.offset_ms / 1000)
+          const pointTicks = secondsToTicks(project, noteStartSeconds + point.offset_ms / 1000)
           return pointTicks < stroke.minTick || pointTicks > stroke.maxTick
         })
       }
     }, true)
-    setPitchReadout(t('{ticks} ticks · erased user pitch', { ticks }))
+    updatePitchReadout(t('{ticks} ticks · erased user pitch', { ticks }))
   }
 
   function mutateTrack(mutator: (track: Track) => void, transient = true, skipSave = false) {
@@ -2504,8 +2627,7 @@ export default function PianoRoll(props: Props) {
   function onPointerDown(event: React.PointerEvent) {
     if (!props.track) return
     if (editing) {
-      skipLyricBlurCommitRef.current = true
-      window.setTimeout(() => { skipLyricBlurCommitRef.current = false }, 80)
+      scheduleResetSkipLyricBlur()
       commitLyric(0, true)
     }
     if (event.button === 2) {
@@ -2822,7 +2944,7 @@ export default function PianoRoll(props: Props) {
         : undefined
       const targetClipId = targetSiblingClip?.id ?? (props.clipId || undefined)
       if (targetSiblingClip) props.onSelectVocalClip?.(targetSiblingClip.id)
-      const id = `note_${crypto.randomUUID().slice(0, 12)}`
+      const id = `note_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
       newlyCreatedNoteIdRef.current = id
       const duration = step
       mutateTrack(track => {
@@ -2919,7 +3041,7 @@ export default function PianoRoll(props: Props) {
           : undefined
         const targetClipId = targetSiblingClip?.id ?? (props.clipId || undefined)
         if (targetSiblingClip) props.onSelectVocalClip?.(targetSiblingClip.id)
-        const id = `note_${crypto.randomUUID().slice(0, 12)}`
+        const id = `note_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
         const duration = Math.max(1, Math.floor(step / 2))
         newlyCreatedNoteIdRef.current = id
         mutateTrack(track => {
@@ -3047,7 +3169,7 @@ export default function PianoRoll(props: Props) {
       const host = editorNotes.find(note => note.id === melismaGesture.hostId)
       if (!host) return
       const rawDeltaTicks = Math.round(((x - melismaGesture.startX) / props.timeline.pxPerBeat) * ppq)
-      const deltaTicks = event.ctrlKey || event.metaKey || snapStep === null ? rawDeltaTicks : snapDelta(rawDeltaTicks, step)
+      const deltaTicks = event.ctrlKey || event.metaKey || snapStep === null ? rawDeltaTicks : snapDelta(rawDeltaTicks, snapStep)
       const hostEnd = host.start_ticks + host.duration_ticks
       const maxDuration = Math.max(0, hostEnd - melismaGesture.start - 1)
       const duration = Math.max(1, Math.min(maxDuration, melismaGesture.originalDuration + deltaTicks))
@@ -3064,6 +3186,7 @@ export default function PianoRoll(props: Props) {
         const note = track.notes.find(item => item.id === pianoPhonemeDrag.noteId)
         if (!note) return
         const phonemes: Note['phonemes'] = JSON.parse(JSON.stringify(pianoPhonemeDrag.originals))
+        const touched: Note['phonemes'] = []
         if (pianoPhonemeDrag.edge === 'between') {
           const left = phonemes[pianoPhonemeDrag.index]
           const right = phonemes[pianoPhonemeDrag.index + 1]
@@ -3076,7 +3199,8 @@ export default function PianoRoll(props: Props) {
           left.duration_ms = boundary - left.start_ms
           right.start_ms = boundary
           right.duration_ms = rightEnd - boundary
-          setPitchReadout(t('{left}/{right} · {ms} ms (locked)', { left: left.symbol, right: right.symbol, ms: Math.round(boundary) }))
+          touched.push(left, right)
+          updatePitchReadout(t('{left}/{right} · {ms} ms (locked)', { left: left.symbol, right: right.symbol, ms: Math.round(boundary) }))
         } else if (pianoPhonemeDrag.edge === 'start') {
           const first = phonemes[0]
           if (!first) return
@@ -3089,7 +3213,8 @@ export default function PianoRoll(props: Props) {
           const start = Math.max(effectiveLower, Math.min(effectiveUpper, pianoPhonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start
-          setPitchReadout(t('{symbol} start · {ms} ms (locked)', { symbol: first.symbol, ms: Math.round(start) }))
+          touched.push(first)
+          updatePitchReadout(t('{symbol} start · {ms} ms (locked)', { symbol: first.symbol, ms: Math.round(start) }))
         } else {
           const last = phonemes[pianoPhonemeDrag.index]
           if (!last) return
@@ -3097,9 +3222,10 @@ export default function PianoRoll(props: Props) {
           const minEnd = Math.min(maxEnd, last.start_ms + minimum)
           const end = Math.max(minEnd, Math.min(maxEnd, pianoPhonemeDrag.originalBoundary + deltaMs))
           last.duration_ms = end - last.start_ms
-          setPitchReadout(t('{symbol} end · {ms} ms (locked)', { symbol: last.symbol, ms: Math.round(end) }))
+          touched.push(last)
+          updatePitchReadout(t('{symbol} end · {ms} ms (locked)', { symbol: last.symbol, ms: Math.round(end) }))
         }
-        for (const ph of phonemes) ph.locked = true
+        for (const ph of touched) ph.locked = true
         note.phonemes = phonemes
       }, true)
       return
@@ -3134,7 +3260,7 @@ export default function PianoRoll(props: Props) {
 
     const offGrid = event.ctrlKey || event.metaKey || snapStep === null
     const rawDragDeltaTicks = Math.round(((x - drag.startX) / props.timeline.pxPerBeat) * ppq)
-    const deltaTicks = offGrid ? rawDragDeltaTicks : snapDelta(rawDragDeltaTicks, step)
+    const deltaTicks = offGrid ? rawDragDeltaTicks : snapDelta(rawDragDeltaTicks, snapStep)
     const deltaPitch = Math.round((drag.startY - y) / view.rowHeight)
     mutateTrack(track => {
       const originals = drag.originals
@@ -3253,7 +3379,7 @@ export default function PianoRoll(props: Props) {
       if (pitchEraseRef.current?.button === 2) {
         props.endTransaction()
         pitchEraseRef.current = null
-        window.setTimeout(() => setPitchReadout(null), 1600)
+        scheduleClearPitchReadout(1600)
       }
       if (!hasActivePianoDrag() && event.buttons === 0) {
         try {
@@ -3274,7 +3400,7 @@ export default function PianoRoll(props: Props) {
       pianoPhonemeDragRef.current = null
       if (canvasRef.current) canvasRef.current.style.cursor = ''
       props.endTransaction()
-      window.setTimeout(() => setPitchReadout(null), 1600)
+      scheduleClearPitchReadout(1600)
       return
     }
     if (melismaGestureRef.current) {
@@ -3285,23 +3411,23 @@ export default function PianoRoll(props: Props) {
       finalizePitchStrokeVoicing()
       props.endTransaction()
       pitchStrokeRef.current = null
-      window.setTimeout(() => setPitchReadout(null), 1600)
+      scheduleClearPitchReadout(1600)
     }
     if (fixedStrokeRef.current) {
       props.endTransaction()
       fixedStrokeRef.current = null
       fixedSourceF0Ref.current = null
-      window.setTimeout(() => setPitchReadout(null), 1600)
+      scheduleClearPitchReadout(1600)
     }
     if (pitchEraseRef.current?.button === 0) {
       props.endTransaction()
       pitchEraseRef.current = null
-      window.setTimeout(() => setPitchReadout(null), 1600)
+      scheduleClearPitchReadout(1600)
     }
     if (modulationDragRef.current) {
       props.endTransaction()
       modulationDragRef.current = null
-      window.setTimeout(() => setPitchReadout(null), 1600)
+      scheduleClearPitchReadout(1600)
     }
     if (vibratoMarqueeRef.current) {
       vibratoMarqueeRef.current = null
@@ -3310,7 +3436,7 @@ export default function PianoRoll(props: Props) {
     if (vibratoGestureRef.current) {
       props.endTransaction()
       vibratoGestureRef.current = null
-      window.setTimeout(() => setPitchReadout(null), 1600)
+      scheduleClearPitchReadout(1600)
     }
     if (anchorMarqueeRef.current) {
       anchorMarqueeRef.current = null
@@ -3333,7 +3459,7 @@ export default function PianoRoll(props: Props) {
       setSelectedPitchAnchors(nextKeys)
       props.endTransaction()
       pitchDragRef.current = null
-      window.setTimeout(() => setPitchReadout(null), 1600)
+      scheduleClearPitchReadout(1600)
     }
     const hadDrag = dragRef.current
     if (hadDrag?.mode === 'marquee') {
@@ -3421,9 +3547,9 @@ export default function PianoRoll(props: Props) {
     setMarquee(null)
     newlyCreatedNoteIdRef.current = null
     emptyGridClickRef.current = null
-    if (shouldEndTransaction) endTransactionRef.current()
+    if (shouldEndTransaction) (cancelTransactionRef.current ?? endTransactionRef.current)()
     if (canvasRef.current) canvasRef.current.style.cursor = ''
-    setPitchReadout(null)
+    updatePitchReadout(null)
   }
   cancelCanvasDragsRef.current = cancelActiveCanvasDrags
 
@@ -3493,8 +3619,7 @@ export default function PianoRoll(props: Props) {
       if (fromBlur) {
         setLyricEditError('')
         setEditing(null)
-        setSplitError(languageProblem)
-        window.setTimeout(() => setSplitError(current => current === languageProblem ? null : current), 3200)
+        showSplitError(languageProblem, 3200, languageProblem)
         return
       }
       setLyricEditError(languageProblem)
@@ -3655,7 +3780,7 @@ export default function PianoRoll(props: Props) {
       const assignedClipIds = new Set<string | null>()
       for (const source of clipboard) {
         const note = cloneNote(source)
-        note.id = `note_${crypto.randomUUID().slice(0, 12)}`
+        note.id = `note_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`
         note.start_ticks = source.start_ticks + delta
         const siblingOwner = enabledClips.find(
           c => c.id !== props.clipId && note.start_ticks >= c.start_ticks && note.start_ticks < c.start_ticks + c.duration_ticks,
@@ -3763,8 +3888,7 @@ export default function PianoRoll(props: Props) {
       if (!isStillCurrent()) return
       const raw = error instanceof Error ? error.message : String(error)
       const detail = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
-      setSplitError(detail.includes('sustained vowel') ? t('Melisma boundaries must land inside a sustained vowel') : detail)
-      window.setTimeout(() => setSplitError(null), 3600)
+      showSplitError(detail.includes('sustained vowel') ? t('Melisma boundaries must land inside a sustained vowel') : detail, 3600)
     } finally {
       if (asyncTxSeqRef.current === reqSeq) {
         asyncTxSeqRef.current = null
@@ -3783,8 +3907,7 @@ export default function PianoRoll(props: Props) {
     const note = editorNotes.find(item => item.id === noteId)
     if (!note) return
     if (splitTicks <= note.start_ticks || splitTicks >= note.start_ticks + note.duration_ticks) {
-      setSplitError(t('Split position must be inside the note'))
-      window.setTimeout(() => setSplitError(null), 2400)
+      showSplitError(t('Split position must be inside the note'), 2400)
       return
     }
     const reqProjectId = props.project.id
@@ -3823,8 +3946,7 @@ export default function PianoRoll(props: Props) {
       if (!isStillCurrent()) return
       const raw = error instanceof Error ? error.message : String(error)
       const detail = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
-      setSplitError(detail.includes('sustained vowel') ? t('Split must land inside a sustained vowel') : detail)
-      window.setTimeout(() => setSplitError(null), 3200)
+      showSplitError(detail.includes('sustained vowel') ? t('Split must land inside a sustained vowel') : detail, 3200)
     } finally {
       if (asyncTxSeqRef.current === reqSeq) {
         asyncTxSeqRef.current = null
@@ -3884,8 +4006,7 @@ export default function PianoRoll(props: Props) {
       if (!isStillCurrent()) return
       const raw = error instanceof Error ? error.message : String(error)
       const detail = raw.match(/"detail":"([^"]+)"/)?.[1] || raw.replace(/^\d+: /, '')
-      setSplitError(detail)
-      window.setTimeout(() => setSplitError(null), 3600)
+      showSplitError(detail, 3600)
     } finally {
       if (asyncTxSeqRef.current === reqSeq) {
         asyncTxSeqRef.current = null
@@ -4167,6 +4288,7 @@ export default function PianoRoll(props: Props) {
         props.onSyncServerSnapshot?.(saved)
       }
       if (!isStillCurrent()) return
+      if (props.project.id !== reqProjectId || props.track.id !== reqTrackId) return
       const result = await api.applyPronunciationOverride(props.project.id, props.track.id, noteId, candidate.syllable)
       if (!isStillCurrent()) return
       if (result.project) props.onSyncServerSnapshot?.(result.project)
@@ -4199,15 +4321,27 @@ export default function PianoRoll(props: Props) {
       const durationMs = noteDurationMs(note)
       const timed = await api.timePhonemes(symbols, durationMs)
       if (!isStillCurrent()) return
+      if (props.onFlushSave && !(await props.onFlushSave())) {
+        throw new Error(t('Failed to save pending project changes before applying phoneme override'))
+      }
+      if (!isStillCurrent()) return
+      const candidate = JSON.parse(JSON.stringify(latestProjectRef.current)) as Project
+      const candidateNote = candidate.tracks.find(item => item.id === reqTrackId)?.notes.find(item => item.id === note.id)
+      if (!candidateNote) return
+      candidateNote.phonemes = timed
+      const saved = await api.saveProject(candidate)
+      if (!isStillCurrent()) return
+      props.onSyncServerSnapshot?.(saved)
       props.updateProject(project => {
         if (project.id !== reqProjectId) return
         const target = project.tracks.find(item => item.id === reqTrackId)?.notes.find(item => item.id === note.id)
         if (target) target.phonemes = timed
-      }, false)
+      }, false, true)
       setPhonemeEditor(null)
     } catch (error) {
       if (!isStillCurrent()) return
-      setPhonemeEditor(current => current ? { ...current, error: error instanceof Error ? error.message : String(error) } : current)
+      const detail = formatRuntimeMessage(error instanceof Error ? error.message : String(error), locale)
+      setPhonemeEditor(current => current ? { ...current, error: detail } : current)
     }
   }
 
@@ -4285,8 +4419,7 @@ export default function PianoRoll(props: Props) {
       }))
       setShowPhonemeStrip(true)
       safeStorageSet('bdf_studio_show_phoneme_strip', 'on')
-      setPitchReadout(t('Synced AI phoneme boundaries ({count} notes)', { count: result.updated_notes }))
-      window.setTimeout(() => setPitchReadout(null), 2200)
+      updatePitchReadout(t('Synced AI phoneme boundaries ({count} notes)', { count: result.updated_notes }), 2200)
     } catch (error) {
       if (!isStillCurrent()) return
       setSplitError(error instanceof Error ? error.message : String(error))
@@ -4372,7 +4505,7 @@ export default function PianoRoll(props: Props) {
             .catch(() => {})
         }
       }
-      window.setTimeout(() => setPitchReadout(null), 2400)
+      scheduleClearPitchReadout(2400)
     } catch (error) {
       if (!isStillCurrent()) return
       setSplitError(error instanceof Error ? error.message : String(error))
@@ -4456,7 +4589,7 @@ export default function PianoRoll(props: Props) {
 
   function handleEditorKey(event: KeyboardEvent) {
     if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? (event.target as HTMLElement) : null
     if (!target || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('[role="dialog"]')) return
     if (event.key !== 'Escape') {
       const focusedInside = Boolean(document.activeElement && shellRef.current?.contains(document.activeElement))
@@ -4565,10 +4698,11 @@ export default function PianoRoll(props: Props) {
 
   const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
   pasteHandlerRef.current = (event: ClipboardEvent) => {
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     const text = event.clipboardData?.getData('text/plain') || ''
     const marked = text.includes(PIANO_NOTE_SYSTEM_CLIPBOARD_KIND)
+    const looksDeepJson = text.length > MAX_CLIPBOARD_JSON_DEPTH * 2 && /^\s*[[{]/.test(text) && exceedsJsonNestingDepth(text, MAX_CLIPBOARD_JSON_DEPTH)
     const hoveringOtherPastePanel = Boolean(
       document.querySelector(
         '.arrangement-view:hover, .tempo-lane:hover, .signature-lane:hover, .chord-lane:hover, .general-midi-editor:hover, .automation-panel:hover',
@@ -4577,7 +4711,7 @@ export default function PianoRoll(props: Props) {
     const pianoFocused = Boolean(shellRef.current?.contains(document.activeElement))
     if (hoveringOtherPastePanel && !pianoHoverRef.current) return
     if (!pianoHoverRef.current && !pianoFocused) return
-    if (!marked && !clipboardRef.current.length) return
+    if (!marked && !looksDeepJson && !clipboardRef.current.length) return
     event.preventDefault()
     event.stopImmediatePropagation()
     flushPersistentTransactions()
@@ -4593,29 +4727,17 @@ export default function PianoRoll(props: Props) {
   const cancelActiveCanvasDragsRef = useRef(cancelActiveCanvasDrags)
   cancelActiveCanvasDragsRef.current = cancelActiveCanvasDrags
 
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
+
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
-    let mq: MediaQueryList | null = null
-    let disposed = false
-    const watchDpr = () => {
-      if (disposed) return
-      const dpr = window.devicePixelRatio || 1
-      mq = window.matchMedia(`(resolution: ${dpr}dppx)`)
-      const onChange = () => {
-        if (disposed) return
-        drawRef.current()
-        mq?.removeEventListener?.('change', onChange)
-        watchDpr()
-      }
-      mq.addEventListener?.('change', onChange)
-    }
-    watchDpr()
+    if (typeof window === 'undefined') return
     const onWindowBlur = () => {
       cancelActiveCanvasDragsRef.current()
     }
     window.addEventListener('blur', onWindowBlur)
     return () => {
-      disposed = true
       window.removeEventListener('blur', onWindowBlur)
     }
   }, [])
@@ -4989,7 +5111,7 @@ export default function PianoRoll(props: Props) {
               }
               if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commitLyric() }
               if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setLyricEditError(''); setEditing(null) }
-              if (e.key === 'Tab') { e.preventDefault(); skipLyricBlurCommitRef.current = true; window.setTimeout(() => { skipLyricBlurCommitRef.current = false }, 80); commitLyric(e.shiftKey ? -1 : 1) }
+              if (e.key === 'Tab') { e.preventDefault(); scheduleResetSkipLyricBlur(); commitLyric(e.shiftKey ? -1 : 1) }
             }}
           />
         )}

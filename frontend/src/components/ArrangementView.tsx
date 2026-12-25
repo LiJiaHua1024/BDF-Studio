@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { api, authedFetch, renderFileUrl } from '../api'
@@ -13,6 +13,7 @@ import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { closeAudioContextRef } from '../audioContextCleanup'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 import { readSystemClipboardTextSafe } from '../clipboard'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, saveDesktopFileDialog } from '../desktopBridge'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
@@ -24,6 +25,75 @@ import { edgeAxisScrollVelocity, edgeScrollDistancePx } from '../edgeAutoScroll'
 
 const LABEL_WIDTH = 64
 const RULER_HEIGHT = 24
+
+function tryExtractPcmWavPeaks(
+  arrayBuffer: ArrayBuffer,
+  bins = 1024,
+): { peaks: Float32Array; leftPeaks: Float32Array; rightPeaks: Float32Array; channels: number; durationSeconds: number } | null {
+  if (arrayBuffer.byteLength < 44) return null
+  const view = new DataView(arrayBuffer)
+  if (view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57415645) return null
+  let offset = 12
+  let audioFormat = 0
+  let channels = 0
+  let sampleRate = 0
+  let bitsPerSample = 0
+  let dataOffset = -1
+  let dataLength = 0
+  while (offset + 8 <= arrayBuffer.byteLength) {
+    const chunkId = view.getUint32(offset, false)
+    const chunkSize = view.getUint32(offset + 4, true)
+    const body = offset + 8
+    if (chunkId === 0x666d7420 && body + 16 <= arrayBuffer.byteLength) {
+      audioFormat = view.getUint16(body, true)
+      channels = view.getUint16(body + 2, true)
+      sampleRate = view.getUint32(body + 4, true)
+      bitsPerSample = view.getUint16(body + 14, true)
+    } else if (chunkId === 0x64617461) {
+      dataOffset = body
+      dataLength = Math.min(chunkSize, arrayBuffer.byteLength - body)
+      break
+    }
+    offset = body + chunkSize + (chunkSize & 1)
+  }
+  const isPcm = audioFormat === 1 && (bitsPerSample === 16 || bitsPerSample === 24)
+  const isFloat = audioFormat === 3 && bitsPerSample === 32
+  if ((!isPcm && !isFloat) || channels < 1 || sampleRate < 1 || dataOffset < 0 || dataLength <= 0) return null
+  const bytesPerSample = bitsPerSample >> 3
+  const frameStride = bytesPerSample * channels
+  const totalFrames = Math.floor(dataLength / frameStride)
+  if (totalFrames <= 0) return null
+  const peaks = new Float32Array(bins)
+  const leftPeaks = new Float32Array(bins)
+  const rightPeaks = new Float32Array(bins)
+  const readSample = (bytePos: number): number => {
+    if (audioFormat === 3) return Math.min(1, Math.abs(view.getFloat32(bytePos, true)))
+    if (bitsPerSample === 16) return Math.abs(view.getInt16(bytePos, true)) / 32768
+    const b0 = view.getUint8(bytePos)
+    const b1 = view.getUint8(bytePos + 1)
+    const b2 = view.getInt8(bytePos + 2)
+    const signed = (b2 << 16) | (b1 << 8) | b0
+    return Math.abs(signed) / 8388608
+  }
+  for (let bin = 0; bin < bins; bin++) {
+    const start = Math.floor((bin / bins) * totalFrames)
+    const end = Math.max(start + 1, Math.floor(((bin + 1) / bins) * totalFrames))
+    const step = Math.max(1, Math.floor((end - start) / 24))
+    let peakL = 0
+    let peakR = 0
+    for (let frame = start; frame < end; frame += step) {
+      const pos = dataOffset + frame * frameStride
+      const s0 = readSample(pos)
+      const s1 = channels > 1 ? readSample(pos + bytesPerSample) : s0
+      if (s0 > peakL) peakL = s0
+      if (s1 > peakR) peakR = s1
+    }
+    leftPeaks[bin] = peakL
+    rightPeaks[bin] = peakR
+    peaks[bin] = Math.max(peakL, peakR)
+  }
+  return { peaks, leftPeaks, rightPeaks, channels, durationSeconds: totalFrames / sampleRate }
+}
 const ROW_HEIGHT = 62
 const CLIP_TOP_OFFSET = 3
 const CLIP_HEADER_HEIGHT = 19
@@ -972,7 +1042,7 @@ export default function ArrangementView(props: Props) {
     const onLoopShortcut = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       if (!matchesShortcut(event, 'arrangement.loop-from-selection')) return
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       event.preventDefault()
       event.stopPropagation()
@@ -1030,7 +1100,7 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent) => {
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if (!arrangementHoverRef.current || !matchesShortcut(event, 'arrangement.consolidate') || !selectedClips.length) return
       event.preventDefault()
@@ -1048,7 +1118,7 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onClipboardShortcut = (event: KeyboardEvent) => {
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if (!matchesShortcut(event, 'arrangement.copy') || hasActiveTextSelection()) return
       if (!arrangementHoverRef.current) return
@@ -1063,7 +1133,7 @@ export default function ArrangementView(props: Props) {
 
   const arrangementPasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
   arrangementPasteHandlerRef.current = (event: ClipboardEvent) => {
-    const targetElement = event.target as HTMLElement | null
+    const targetElement = event.target instanceof Element ? event.target : null
     if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
     if (!arrangementHoverRef.current) return
     const text = event.clipboardData?.getData('text/plain') || ''
@@ -1085,7 +1155,7 @@ export default function ArrangementView(props: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if (!matchesShortcut(event, 'arrangement.delete')) return
       if (isImeComposing(event) || targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       const activeWarpSelection = Boolean(clipEditorTarget && warpMarkerSelection && warpMarkerSelection.clipId === clipEditorTarget.clipId && warpMarkerSelection.ids.length)
@@ -1116,7 +1186,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if (matchesShortcut(event, 'arrangement.insert-warp-marker')) {
         if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
         if (!clipEditorTarget) return
@@ -1152,7 +1222,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (clipEditorTarget && warpMarkerSelection && warpMarkerSelection.clipId === clipEditorTarget.clipId && warpMarkerSelection.ids.length) return
       if (!matchesShortcut(event, 'arrangement.delete') || !rangeSelection || !arrangementHoverRef.current) return
@@ -1168,7 +1238,7 @@ export default function ArrangementView(props: Props) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if (targetElement?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (!matchesShortcut(event, 'arrangement.toggle-disabled')) return
       if (!arrangementHoverRef.current) return
@@ -1205,7 +1275,7 @@ export default function ArrangementView(props: Props) {
     const element = clipEditorRef.current
     if (!element) return
     const preventEditorWheelDefault = (event: WheelEvent) => {
-      const targetElement = event.target as HTMLElement | null
+      const targetElement = event.target instanceof Element ? event.target : null
       if ((event.ctrlKey || event.metaKey) && targetElement?.closest('.audio-clip-ruler, .audio-clip-waveform')) event.preventDefault()
     }
     element.addEventListener('wheel', preventEditorWheelDefault, { passive: false })
@@ -1230,9 +1300,12 @@ export default function ArrangementView(props: Props) {
           if (!url) throw new Error('no render URL')
           const response = await authedFetch(url)
           if (!response.ok) throw new Error(`waveform fetch failed: ${response.status}`)
-          audioContextRef.current ||= new AudioContext()
-          const buffer = await audioContextRef.current.decodeAudioData(await response.arrayBuffer())
+          const rawBytes = await response.arrayBuffer()
           const bins = 1024
+          const directWav = tryExtractPcmWavPeaks(rawBytes, bins)
+          if (directWav) return directWav
+          audioContextRef.current ||= new AudioContext()
+          const buffer = await audioContextRef.current.decodeAudioData(rawBytes)
           const peaks = new Float32Array(bins)
           const leftPeaks = new Float32Array(bins)
           const rightPeaks = new Float32Array(bins)
@@ -1952,6 +2025,10 @@ export default function ArrangementView(props: Props) {
     drawRef.current = draw
     draw()
   }, [props.project, props.selectedTrackId, props.selectedMidiClipId, props.selectedVocalClipId, props.repaintRange, props.loopRange, props.loopEnabled, waveforms, selectedClips, marquee, rangeSelection, vocalRangeDragPreview, snapGuideTicks, arrangementScrollTop, pxPerBeat, ppq, snapGrid, wrapResizeVersion, locale, t])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
@@ -4201,15 +4278,29 @@ export default function ArrangementView(props: Props) {
       await api.copyVocalRange(targetProjectId, trackId, selection.startTicks, selection.endTicks)
       if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return null
     }
+    const rollbackSnapshot = JSON.parse(JSON.stringify(projectRef.current)) as Project
     let serverProject: any = null
-    for (const trackId of vocalTrackIds) {
-      const response = await api.vocalRangeOperation(targetProjectId, trackId, operation, {
-        start_ticks: selection.startTicks,
-        end_ticks: selection.endTicks,
-        delta_ticks: deltaTicks,
-      })
-      if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return null
-      serverProject = response.project
+    let mutatedTracks = 0
+    try {
+      for (const trackId of vocalTrackIds) {
+        const response = await api.vocalRangeOperation(targetProjectId, trackId, operation, {
+          start_ticks: selection.startTicks,
+          end_ticks: selection.endTicks,
+          delta_ticks: deltaTicks,
+        })
+        mutatedTracks += 1
+        if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== epoch) return null
+        serverProject = response.project
+      }
+    } catch (error) {
+      if (mutatedTracks > 0 && projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
+        try {
+          await api.saveProject(rollbackSnapshot)
+        } catch {
+          // Preserve the original mutation error if rollback save also fails.
+        }
+      }
+      throw error
     }
     return { serverProject, vocalTrackIds }
   }
@@ -4608,12 +4699,8 @@ export default function ArrangementView(props: Props) {
     if (!items.length) return
     const editable = items.filter(item => !trackById(item.trackId)?.frozen)
     if (!editable.length) {
-      props.updateProject(project => {
-        for (const item of items) {
-          const track = project.tracks.find(trackItem => trackItem.id === item.trackId)
-          if (track) track.clips = track.clips.filter(clipItem => clipItem.id !== item.clipId)
-        }
-      }, false)
+      const owner = trackById(items[0].trackId)
+      if (owner) setClipToolError(frozenTrackMessage(owner))
       setMenu(null)
       return
     }
@@ -4692,9 +4779,16 @@ export default function ArrangementView(props: Props) {
       const end = clip.start_ticks + duration
       if (splitTicks <= clip.start_ticks + ppq / 8 || splitTicks >= end - ppq / 8) return
       const firstDuration = splitTicks - clip.start_ticks
-      const second = {
-        ...clip,
-        id: `clip_${crypto.randomUUID().slice(0, 12)}`,
+      const cloned = JSON.parse(JSON.stringify(clip)) as AudioClip
+      if (Array.isArray(cloned.warp_markers)) {
+        cloned.warp_markers = cloned.warp_markers.map(marker => ({
+          ...marker,
+          id: `warp_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        }))
+      }
+      const second: AudioClip = {
+        ...cloned,
+        id: `clip_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
         start_ticks: splitTicks,
         duration_ticks: end - splitTicks,
         offset_ticks: (clip.offset_ticks || 0) + firstDuration,
@@ -5174,8 +5268,7 @@ export default function ArrangementView(props: Props) {
       setMenu(null)
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch && bounceSeqRef.current === seq) {
-        const raw = error?.message || String(error)
-        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+        setClipToolError(arrangementErrorDetail(error))
       }
     } finally {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch && bounceSeqRef.current === seq) setClipProcessing('')
@@ -5197,8 +5290,7 @@ export default function ArrangementView(props: Props) {
       setMenu(null)
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
-        const raw = error?.message || String(error)
-        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+        setClipToolError(arrangementErrorDetail(error))
       }
     } finally {
       if (projectEpochRef.current !== epoch) return
@@ -5236,8 +5328,7 @@ export default function ArrangementView(props: Props) {
       setMenu(null)
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
-        const raw = error?.message || String(error)
-        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+        setClipToolError(arrangementErrorDetail(error))
       }
     } finally {
       if (projectEpochRef.current !== epoch) return
@@ -5271,8 +5362,7 @@ export default function ArrangementView(props: Props) {
       }, epoch)
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
-        const raw = error?.message || String(error)
-        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+        setClipToolError(arrangementErrorDetail(error))
       }
     } finally {
       if (projectEpochRef.current !== epoch) return
@@ -5301,8 +5391,7 @@ export default function ArrangementView(props: Props) {
       if (payload.enabled === false) setClipToolNotice(t('Warp disabled; original unwarped media restored and markers preserved'))
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
-        const raw = error?.message || String(error)
-        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+        setClipToolError(arrangementErrorDetail(error))
       }
     } finally {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
@@ -5741,6 +5830,9 @@ export default function ArrangementView(props: Props) {
     const bounds = clipEditorBounds(clip, editorTotalSeconds)
     const originalStart = clip.start_ticks
     const originalDuration = clip.duration_ticks || 0
+    const originalRawOffset = clip.offset_ticks || 0
+    const originalFadeIn = clip.fade_in_ticks || 0
+    const originalFadeOut = clip.fade_out_ticks || 0
     const originalOffset = clip.warp_active ? outputCropOffsetTicks(clip) : (clip.offset_ticks || 0)
     const unwarpedBaseOffset = clip.warp_active && clip.warp_source && clip.path === (clip.warp_source as { path?: string }).path ? (((clip.warp_source as { offset_ticks?: number }).offset_ticks as number | undefined) || 0) : 0
     const sourceOriginTicks = originalStart - originalOffset
@@ -5799,7 +5891,21 @@ export default function ArrangementView(props: Props) {
       },
       () => {
         if (projectIdRef.current !== targetProjectId || projectEpochRef.current !== targetEpoch) return
-        props.endTransaction()
+        if (props.cancelTransaction) {
+          props.cancelTransaction()
+        } else {
+          props.updateProject(project => {
+            const track = project.tracks.find(item => item.id === targetItem.trackId)
+            const targetClip = track?.clips.find(item => item.id === targetItem.clipId)
+            if (!targetClip) return
+            targetClip.start_ticks = originalStart
+            targetClip.offset_ticks = originalRawOffset
+            targetClip.duration_ticks = originalDuration
+            targetClip.fade_in_ticks = originalFadeIn
+            targetClip.fade_out_ticks = originalFadeOut
+          }, true, true)
+          props.endTransaction()
+        }
       },
     )
   }
@@ -5816,8 +5922,7 @@ export default function ArrangementView(props: Props) {
       setClipToolNotice(t('Queued {stem} stem extraction ({status}); output will appear as an aligned audio lane', { stem: t(clipExtractTrack.replace('_', ' ')), status: tStatus(job.status, locale) }))
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
-        const raw = error?.message || String(error)
-        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+        setClipToolError(arrangementErrorDetail(error))
       }
     } finally {
       if (projectEpochRef.current !== epoch) return
@@ -5869,8 +5974,7 @@ export default function ArrangementView(props: Props) {
       setClipToolNotice(lyricError ? t('Created {count} notes; lyrics unavailable: {error}', { count: noteCount, error: lyricError }) : t('Created {count} editable notes', { count: noteCount }))
     } catch (error: any) {
       if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) {
-        const raw = error?.message || String(error)
-        setClipToolError(raw.match(/\"detail\":\"([^\"]+)\"/)?.[1] || raw.replace(/^\d+: /, ''))
+        setClipToolError(arrangementErrorDetail(error))
       }
     } finally {
       if (projectEpochRef.current !== epoch) return
@@ -6509,11 +6613,24 @@ export default function ArrangementView(props: Props) {
   const vocalArrangementMenu = Boolean(menuTrack && menuTrack.type === 'vocal')
   const vocalClipMenu = Boolean(menu?.vocalClipId)
   const menuWidth = rangeSelection ? 232 : 204
-  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 318 : 122) : vocalClipMenu ? 342 : menu?.clipId ? 296 : vocalArrangementMenu ? 100 : 74
+  const baseMenuHeight = midiArrangementMenu ? (menu?.midiClipId ? 396 : 122) : vocalClipMenu ? 342 : menu?.clipId ? 296 : vocalArrangementMenu ? 100 : 74
   const menuHeight = baseMenuHeight + (rangeSelection ? 208 : 0)
   const menuMargin = 4
   const menuLeft = menu ? Math.max(menuMargin, Math.min(menu.x, window.innerWidth - menuWidth - menuMargin)) : 0
   const menuTop = menu ? Math.max(menuMargin, Math.min(menu.y, window.innerHeight - menuHeight - menuMargin)) : 0
+  const [clampedMenuPos, setClampedMenuPos] = useState<{ left: number; top: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!menu) {
+      setClampedMenuPos(null)
+      return
+    }
+    const el = arrangementMenuRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const nextLeft = Math.max(menuMargin, Math.min(menu.x, Math.max(menuMargin, window.innerWidth - rect.width - menuMargin)))
+    const nextTop = Math.max(menuMargin, Math.min(menu.y, Math.max(menuMargin, window.innerHeight - rect.height - menuMargin)))
+    setClampedMenuPos(prev => (prev && prev.left === nextLeft && prev.top === nextTop ? prev : { left: nextLeft, top: nextTop }))
+  }, [menu, rangeSelection, midiArrangementMenu, vocalClipMenu])
   const playheadOverlayX = xForTick(props.playheadTicks)
 
   return (
@@ -6545,7 +6662,7 @@ export default function ArrangementView(props: Props) {
         {props.voicePlacement && <div className="voice-placement-hint">{locale === 'zh-CN' ? <>点击人声轨或空白画布放置 <b>{props.voicePlacement.name}</b>；按 Esc 取消</> : <>Click a vocal lane or empty canvas to place <b>{props.voicePlacement.name}</b>; Esc cancels</>}</div>}
         <input ref={midiImportInputRef} className="midi-clip-import-input" type="file" accept=".mid,.midi,audio/midi" style={{ display: 'none' }} onChange={event => { void onMidiClipImportFile(event) }} />
       {menu && (
-        <div ref={arrangementMenuRef} className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: menuLeft, top: menuTop }} onClick={event => event.stopPropagation()}>
+        <div ref={arrangementMenuRef} className={`piano-context-menu arrangement-context-menu${midiArrangementMenu ? ' midi-arrangement-menu' : ''}${rangeSelection ? ' has-range-selection' : ''}`} style={{ left: clampedMenuPos?.left ?? menuLeft, top: clampedMenuPos?.top ?? menuTop, maxHeight: 'calc(100vh - 8px)', overflowY: 'auto' }} onClick={event => event.stopPropagation()}>
           {rangeSelection && <>
             <button className="wide-menu-action" aria-label={t('Copy selected part')} title={`${t('Copy selected part')} — ${bindingHint('arrangement.copy')}`} onClick={copySelectedRange}>{t('Copy selected part')} <span className="shortcut-hint">{bindingHint('arrangement.copy')}</span></button>
             <button className="wide-menu-action" onClick={duplicateSelectedRange}>{t('Duplicate selected part')}</button>

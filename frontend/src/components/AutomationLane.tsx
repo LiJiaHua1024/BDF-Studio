@@ -11,6 +11,7 @@ import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shor
 import { hasActiveTextSelection } from '../clipboard'
 import { readSystemClipboardTextSafe } from '../clipboard'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 
 const KEY_WIDTH = 64
 
@@ -33,7 +34,13 @@ const AUTOMATION_CLIPBOARD_KIND = 'bdf-studio-vocal-automation-clipboard'
 const VALID_AUTOMATION_LANES = new Set<LaneKey>(['pitch_cents', 'dynamic', 'air', 'falsetto', 'tension', 'energy', 'gender', 'volume', 'pan'])
 const VALID_AUTOMATION_CURVES = new Set(['linear', 'step'])
 
-type AutomationClipboard = { lane: LaneKey; spanTicks: number; points: { deltaTicks: number; value: number; curve: string; voiced?: boolean | null; absolute_pitch?: number | null }[] }
+type AutomationClipboard = {
+  lane: LaneKey
+  trackId?: string
+  clipId?: string
+  spanTicks: number
+  points: { deltaTicks: number; value: number; curve: string; voiced?: boolean | null; absolute_pitch?: number | null }[]
+}
 
 function automationLaneRange(key: LaneKey): [number, number] {
   if (key === 'pitch_cents') return [-600, 600]
@@ -67,8 +74,11 @@ function validateAutomationClipboard(raw: unknown): AutomationClipboard | null {
     points.push(cleanPoint)
   }
   points.sort((a, b) => a.deltaTicks - b.deltaTicks)
-  if (points[0].deltaTicks !== 0 || points[points.length - 1].deltaTicks !== item.spanTicks) return null
-  return { lane: item.lane, spanTicks: item.spanTicks, points }
+  if (points[0].deltaTicks < 0 || points[points.length - 1].deltaTicks > item.spanTicks) return null
+  const result: AutomationClipboard = { lane: item.lane, spanTicks: item.spanTicks, points }
+  if (typeof item.trackId === 'string' && item.trackId) result.trackId = item.trackId
+  if (typeof item.clipId === 'string' && item.clipId) result.clipId = item.clipId
+  return result
 }
 
 function parseAutomationClipboardText(text: string): { clipboard: AutomationClipboard | null; error: string } {
@@ -180,6 +190,8 @@ function AutomationLane(props: Props) {
   const cancelGlobalPointerTx = useCallback(() => {
     globalPointerCleanupRef.current?.()
     globalPointerCleanupRef.current = null
+    setGlobalOffsetPct(0)
+    prevGlobalPctRef.current = 0
     if (globalPointerTxRef.current) {
       globalPointerTxRef.current = false
       ;(cancelTransactionRef.current ?? endTransactionRef.current)()
@@ -693,7 +705,10 @@ function AutomationLane(props: Props) {
           ctx.fillText(t('Normal'), KEY_WIDTH + 6, Math.min(height - 5, Math.max(24, neutral - 4)))
         }
         if (!points.length) {
-          ctx.fillStyle = '#525866'; ctx.font = '11px Inter, system-ui, sans-serif'; ctx.fillText(t('AUTO'), KEY_WIDTH + 18, neutral - 14)
+          ctx.fillStyle = '#525866'
+          ctx.font = '11px Inter, system-ui, sans-serif'
+          const autoY = Math.max(22, Math.min(height - 8, neutral - 4))
+          ctx.fillText(t('AUTO'), KEY_WIDTH + 56, autoY)
         }
         const yForValue = (value: number) => yForLaneValue(value, height)
         const ordered = [...points].sort((a, b) => a.ticks - b.ticks)
@@ -773,6 +788,32 @@ function AutomationLane(props: Props) {
     drawRef.current = draw
     draw()
   }, [props.project, props.track, props.timeline.pxPerBeat, snapGrid, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection, wrapResizeVersion, locale, t])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
+
+  const phonemeReadoutTimerRef = useRef<number | null>(null)
+  const updatePhonemeReadout = useCallback((text: string) => {
+    if (phonemeReadoutTimerRef.current !== null) {
+      window.clearTimeout(phonemeReadoutTimerRef.current)
+      phonemeReadoutTimerRef.current = null
+    }
+    setPhonemeReadout(text)
+  }, [])
+  const scheduleClearPhonemeReadout = useCallback((ms = 1600) => {
+    if (phonemeReadoutTimerRef.current !== null) {
+      window.clearTimeout(phonemeReadoutTimerRef.current)
+      phonemeReadoutTimerRef.current = null
+    }
+    phonemeReadoutTimerRef.current = window.setTimeout(() => {
+      phonemeReadoutTimerRef.current = null
+      setPhonemeReadout('')
+    }, ms)
+  }, [])
+  useEffect(() => () => {
+    if (phonemeReadoutTimerRef.current !== null) window.clearTimeout(phonemeReadoutTimerRef.current)
+  }, [])
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
@@ -935,6 +976,7 @@ function AutomationLane(props: Props) {
         const note = project.tracks.find(t => t.id === props.track?.id)?.notes.find(item => item.id === phonemeDrag.noteId)
         if (!note) return
         const phonemes: Phoneme[] = JSON.parse(JSON.stringify(phonemeDrag.originals))
+        const touched: Phoneme[] = []
         if (phonemeDrag.edge === 'between') {
           const left = phonemes[phonemeDrag.index]
           const right = phonemes[phonemeDrag.index + 1]
@@ -946,7 +988,8 @@ function AutomationLane(props: Props) {
           left.duration_ms = boundary - left.start_ms
           right.start_ms = boundary
           right.duration_ms = rightEnd - boundary
-          setPhonemeReadout(`${left.symbol}/${right.symbol} · ${Math.round(boundary)} ms`)
+          touched.push(left, right)
+          updatePhonemeReadout(`${left.symbol}/${right.symbol} · ${Math.round(boundary)} ms`)
         } else if (phonemeDrag.edge === 'start') {
           const first = phonemes[0]
           if (!first) return
@@ -958,7 +1001,8 @@ function AutomationLane(props: Props) {
           const start = Math.max(effectiveLower, Math.min(effectiveUpper, phonemeDrag.originalBoundary + deltaMs))
           first.start_ms = start
           first.duration_ms = fixedEnd - start
-          setPhonemeReadout(t('{symbol} onset · {ms} ms', { symbol: first.symbol, ms: Math.round(start) }))
+          touched.push(first)
+          updatePhonemeReadout(t('{symbol} onset · {ms} ms', { symbol: first.symbol, ms: Math.round(start) }))
         } else {
           const last = phonemes[phonemeDrag.index]
           if (!last) return
@@ -966,9 +1010,10 @@ function AutomationLane(props: Props) {
           const minEnd = Math.min(maxEnd, last.start_ms + minimum)
           const end = Math.max(minEnd, Math.min(maxEnd, phonemeDrag.originalBoundary + deltaMs))
           last.duration_ms = end - last.start_ms
-          setPhonemeReadout(t('{symbol} end · {ms} ms', { symbol: last.symbol, ms: Math.round(end) }))
+          touched.push(last)
+          updatePhonemeReadout(t('{symbol} end · {ms} ms', { symbol: last.symbol, ms: Math.round(end) }))
         }
-        for (const p of phonemes) p.locked = true
+        for (const p of touched) p.locked = true
         note.phonemes = phonemes
       }, true)
       return
@@ -1016,8 +1061,18 @@ function AutomationLane(props: Props) {
         if (occupied.has(nextTicks)) {
           const upper = bounds ? bounds.end : Number.MAX_SAFE_INTEGER
           const lower = bounds ? bounds.start : 0
-          if (nextTicks + 1 <= upper && !occupied.has(nextTicks + 1)) nextTicks += 1
-          else if (nextTicks - 1 >= lower && !occupied.has(nextTicks - 1)) nextTicks -= 1
+          let resolved: number | null = null
+          for (let offset = 1; offset <= 4096; offset++) {
+            if (nextTicks + offset <= upper && !occupied.has(nextTicks + offset)) {
+              resolved = nextTicks + offset
+              break
+            }
+            if (nextTicks - offset >= lower && !occupied.has(nextTicks - offset)) {
+              resolved = nextTicks - offset
+              break
+            }
+          }
+          nextTicks = resolved !== null ? resolved : pointDrag.basePoint.ticks
         }
         const hasAbsAnchor = lane === 'pitch_cents' && pointDrag.basePoint.absolute_pitch != null
         const movedPoint: EnvelopePoint = hasAbsAnchor
@@ -1078,7 +1133,7 @@ function AutomationLane(props: Props) {
       phonemeDragRef.current = null
       canvasPointerTxRef.current = false
       props.endTransaction()
-      window.setTimeout(() => setPhonemeReadout(''), 1600)
+      scheduleClearPhonemeReadout(1600)
     }
     if (breathDragRef.current) {
       breathDragRef.current = null
@@ -1185,28 +1240,8 @@ function AutomationLane(props: Props) {
     if (!props.track || !selection || selection.end <= selection.start) return
     const source = [...pointsFor(props.track, lane)].sort((a, b) => a.ticks - b.ticks)
     const copied = new Map<number, { value: number; curve: string; voiced?: boolean; absolute_pitch?: number }>()
-    const boundaryPoint = (tick: number) => {
-      const exact = source.find(point => point.ticks === tick)
-      if (exact) {
-        return {
-          value: exact.value,
-          curve: exact.curve || 'linear',
-          voiced: exact.voiced == null ? undefined : exact.voiced,
-          absolute_pitch: exact.absolute_pitch == null ? undefined : exact.absolute_pitch,
-        }
-      }
-      const preceding = [...source].reverse().find(point => point.ticks < tick)
-      return {
-        value: automationValueAt(source, tick),
-        curve: preceding?.curve || 'linear',
-        voiced: automationVoicedAt(source, tick),
-        absolute_pitch: lane === 'pitch_cents' ? automationAbsolutePitchAt(source, tick) : undefined,
-      }
-    }
-    copied.set(0, boundaryPoint(selection.start))
-    copied.set(selection.end - selection.start, boundaryPoint(selection.end))
     for (const point of source) {
-      if (point.ticks > selection.start && point.ticks < selection.end) {
+      if (point.ticks >= selection.start && point.ticks <= selection.end) {
         copied.set(point.ticks - selection.start, {
           value: point.value,
           curve: point.curve || 'linear',
@@ -1215,8 +1250,27 @@ function AutomationLane(props: Props) {
         })
       }
     }
+    if (!copied.size && source.length) {
+      const boundaryPoint = (tick: number) => {
+        const preceding = [...source].reverse().find(point => point.ticks < tick)
+        return {
+          value: automationValueAt(source, tick),
+          curve: preceding?.curve || 'linear',
+          voiced: automationVoicedAt(source, tick),
+          absolute_pitch: lane === 'pitch_cents' ? automationAbsolutePitchAt(source, tick) : undefined,
+        }
+      }
+      copied.set(0, boundaryPoint(selection.start))
+      copied.set(selection.end - selection.start, boundaryPoint(selection.end))
+    }
+    if (!copied.size) {
+      setAutomationClipboardError(t('no automation points in selection'))
+      return
+    }
     automationClipboardRef.current = {
       lane,
+      trackId: props.track.id,
+      clipId: props.clipId,
       spanTicks: selection.end - selection.start,
       points: Array.from(copied.entries()).sort((a, b) => a[0] - b[0]).map(([deltaTicks, point]) => ({
         deltaTicks,
@@ -1236,6 +1290,12 @@ function AutomationLane(props: Props) {
     if (laneLockedByFreeze) return frozenLaneMessage()
     if (!clipboard) return t('copy automation first')
     if (clipboard.lane !== lane) return t('copied automation belongs to {lane}; switch lanes before pasting', { lane: locale === 'en' ? clipboard.lane : t(clipboard.lane) })
+    if (clipboard.trackId && clipboard.trackId !== props.track.id) {
+      return t('copied automation belongs to a different vocal track; switch back before pasting')
+    }
+    if (clipboard.clipId && props.clipId && clipboard.clipId !== props.clipId) {
+      return t('copied automation belongs to a different vocal clip; select that clip before pasting')
+    }
     return null
   }
 
@@ -1338,14 +1398,28 @@ function AutomationLane(props: Props) {
     props.updateProject(project => {
       const track = project.tracks.find(t => t.id === props.track!.id)
       if (!track) return
-      track.breaths = []
+      const existing = [...(track.breaths || [])]
       let previousEnd = 0
       for (const note of [...track.notes].sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)) {
         if (note.start_ticks - previousEnd >= ppq) {
-          track.breaths.push({ id: `br_${crypto.randomUUID().slice(0, 8)}`, start_ticks: previousEnd + Math.floor((note.start_ticks - previousEnd) / 2), duration_ticks: ppq / 4, intensity: 1, timbre: 'natural' })
+          const gapHasBreath = existing.some(breath => {
+            const bStart = breath.start_ticks
+            const bEnd = bStart + Math.max(1, breath.duration_ticks)
+            return bEnd > previousEnd && bStart < note.start_ticks
+          })
+          if (!gapHasBreath) {
+            existing.push({
+              id: `br_${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`,
+              start_ticks: previousEnd + Math.floor((note.start_ticks - previousEnd) / 2),
+              duration_ticks: ppq / 4,
+              intensity: 1,
+              timbre: 'natural',
+            })
+          }
         }
         previousEnd = Math.max(previousEnd, note.start_ticks + note.duration_ticks)
       }
+      track.breaths = existing.sort((a, b) => a.start_ticks - b.start_ticks)
     }, true)
     props.endTransaction()
   }
@@ -1373,7 +1447,7 @@ function AutomationLane(props: Props) {
       cancelActiveCanvasDrag(true)
       return
     }
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     if (event.key === 'Escape' && selection) {
       event.preventDefault()
@@ -1403,7 +1477,7 @@ function AutomationLane(props: Props) {
 
   const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
   pasteHandlerRef.current = (event: ClipboardEvent) => {
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     if (!automationHoverRef.current || tab === 'breath') return
     const text = event.clipboardData?.getData('text/plain') || ''
@@ -1520,6 +1594,7 @@ function AutomationLane(props: Props) {
               formatValue={v => `${v >= 0 ? '+' : ''}${Math.round(v)}%`}
               onChange={applyGlobalOffset}
               onCommit={finishGlobalPointerTx}
+              onCancel={cancelGlobalPointerTx}
             />
           </div>
         )}

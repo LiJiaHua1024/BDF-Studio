@@ -10,6 +10,7 @@ import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollSt
 import { chordLabel, chordTrack, makeDefaultChordClip, CHORD_QUALITY_INTERVALS, CHORD_ROOT_NAMES } from '../chords'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 
 const HEIGHT = 46
 const LABEL_WIDTH = 64
@@ -266,6 +267,10 @@ export default function ChordLane(props: Props) {
       }
     })
   }, [])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
 
   function pointer(event: React.PointerEvent | React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
@@ -625,7 +630,7 @@ export default function ChordLane(props: Props) {
   const chordKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
   chordKeyHandlerRef.current = (event: KeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (
       target?.closest('input,textarea,select,button,[role="button"],[role="listbox"],[role="option"],[contenteditable]:not([contenteditable="false"]),[role="dialog"],.chord-editor-panel,.chord-lane-controls,.chord-context-menu')
       || !selected

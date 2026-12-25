@@ -16,6 +16,7 @@ export interface DawKnobProps {
   className?: string
   onChange(value: number): void
   onCommit?(value: number): void
+  onCancel?(startValue: number): void
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -92,12 +93,20 @@ export function DawKnob(props: DawKnobProps) {
     props.onCommit?.(drag.latest)
   }
 
+  function cancelActiveDrag(startVal: number, latest: number) {
+    if (props.onCancel) {
+      props.onCancel(startVal)
+      return
+    }
+    if (latest !== startVal) props.onChange(startVal)
+  }
+
   function onPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch {}
-    if (drag.latest !== drag.startVal) props.onChange(drag.startVal)
+    cancelActiveDrag(drag.startVal, drag.latest)
   }
 
   function onDoubleClick() {
@@ -121,7 +130,7 @@ export function DawKnob(props: DawKnobProps) {
       const drag = dragRef.current
       if (!drag) return
       dragRef.current = null
-      if (drag.latest !== drag.startVal) props.onChange(drag.startVal)
+      cancelActiveDrag(drag.startVal, drag.latest)
     }
     window.addEventListener('blur', onWindowBlur)
     return () => window.removeEventListener('blur', onWindowBlur)

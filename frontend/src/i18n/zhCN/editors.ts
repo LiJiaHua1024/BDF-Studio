@@ -439,4 +439,12 @@ export const EDITORS_ZH_CN: Record<string, string> = {
   'Dominant 9 (9)': '属九和弦 (9)',
   'Major 9 (maj9)': '大九和弦 (maj9)',
   'Minor 9 (m9)': '小九和弦 (m9)',
+  'system clipboard note data exceeds safety limits; paste was not changed': '系统剪贴板中的音符数据超出安全上限，粘贴未执行',
+  'system clipboard JSON exceeds maximum nesting depth; paste was not changed': '系统剪贴板中的 JSON 嵌套层级过深，粘贴未执行',
+  "English lyrics contain unsupported character '{char}'": "英文歌词包含不支持的字符“{char}”",
+  'Failed to save pending project changes before applying phoneme override': '应用音素覆盖前保存待提交工程改动失败',
+  'no automation points in selection': '选区内没有自动化包络点',
+  'copied automation belongs to a different vocal track; switch back before pasting': '复制的自动化曲线属于另一条人声轨，请切回原轨道后再粘贴',
+  'copied automation belongs to a different vocal clip; select that clip before pasting': '复制的自动化曲线属于另一个人声片段，请选中对应片段后再粘贴',
+  'Incoming audio file exceeds the browser import size limit (256 MB); use desktop mode to import directly from disk.': '待导入音频文件超出浏览器导入体积上限（256 MB），请在桌面模式下从磁盘直接导入。',
 }

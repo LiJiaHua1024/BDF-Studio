@@ -76,6 +76,7 @@ function HandoffPanel(props: Props) {
   const actionSeqRef = useRef(0)
   const settingsSeqRef = useRef(0)
   const statusSeqRef = useRef(0)
+  const suppressDirectoryBlurRef = useRef(false)
   const mountedRef = useRef(true)
   useEffect(() => () => { mountedRef.current = false }, [])
   useEffect(() => {
@@ -299,7 +300,15 @@ function HandoffPanel(props: Props) {
       } else {
         const response = await authedFetch(api.handoffFileUrl(item.path))
         if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
+        const maxWebImportBytes = 256 * 1024 * 1024
+        const contentLength = Number(response.headers.get('content-length') || 0)
+        if (Number.isFinite(contentLength) && contentLength > maxWebImportBytes) {
+          throw new Error(t('Incoming audio file exceeds the browser import size limit (256 MB); use desktop mode to import directly from disk.'))
+        }
         const blob = await response.blob()
+        if (blob.size > maxWebImportBytes) {
+          throw new Error(t('Incoming audio file exceeds the browser import size limit (256 MB); use desktop mode to import directly from disk.'))
+        }
         if (activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
         const file = new File([blob], item.file_name, { type: audioMimeForName(item.file_name) })
         await importAudioClip(targetProjectId, file, props.playheadTicks)
@@ -404,6 +413,7 @@ function HandoffPanel(props: Props) {
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Enter') {
               event.preventDefault()
+              suppressDirectoryBlurRef.current = true
               if (directoryDraft.trim() !== (settings?.directory || '')) {
                 void applyDirectory(directoryDraft, { lockControls: false })
               }
@@ -411,11 +421,16 @@ function HandoffPanel(props: Props) {
             } else if (event.key === 'Escape') {
               event.preventDefault()
               event.stopPropagation()
+              suppressDirectoryBlurRef.current = true
               setDirectoryDraft(settings?.directory || '')
               event.currentTarget.blur()
             }
           }}
           onBlur={() => {
+            if (suppressDirectoryBlurRef.current) {
+              suppressDirectoryBlurRef.current = false
+              return
+            }
             const trimmed = directoryDraft.trim()
             if (trimmed !== (settings?.directory || '')) {
               void applyDirectory(trimmed, { lockControls: false })

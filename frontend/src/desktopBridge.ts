@@ -332,8 +332,21 @@ async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: Desk
       : kind === 'folder'
         ? 'desktop_open_folder_dialog'
         : 'desktop_save_file_dialog'
-  const tauriRes = await invokeTauriCommand<DesktopFileDialogResult>(tauriCmd, { payload })
-  if (tauriRes) return tauriRes
+  const tauriInvoke = readTauriInvoke()
+  if (tauriInvoke) {
+    try {
+      const tauriRes = await tauriInvoke<DesktopFileDialogResult>(tauriCmd, { payload })
+      if (tauriRes) return tauriRes
+    } catch (err) {
+      console.error('[BDF Studio Tauri IPC]', tauriCmd, err)
+      return {
+        ok: false,
+        canceled: false,
+        paths: [],
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
   if (!isDesktopWebView()) return null
   try {
     return kind === 'open'
@@ -341,8 +354,13 @@ async function desktopFileDialog(kind: 'open' | 'folder' | 'save', payload: Desk
       : kind === 'folder'
         ? await api.openDesktopFolderDialog(payload, desktopSessionToken())
         : await api.saveDesktopFileDialog(payload, desktopSessionToken())
-  } catch {
-    return null
+  } catch (err) {
+    return {
+      ok: false,
+      canceled: false,
+      paths: [],
+      error: err instanceof Error ? err.message : String(err),
+    }
   }
 }
 

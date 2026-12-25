@@ -15,6 +15,7 @@ import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, s
 import { hasActiveTextSelection } from '../clipboard'
 import { useShortcutVersion } from '../shortcutHooks'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 import { readSystemClipboardTextSafe } from '../clipboard'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
@@ -571,6 +572,10 @@ export default function GeneralMidiEditor(props: Props) {
     return absolute - clip.start_ticks
   }
   const [foldCanvasWidth, setFoldCanvasWidth] = useState(1200)
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
+
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -1122,6 +1127,10 @@ export default function GeneralMidiEditor(props: Props) {
     }) || null
   }
 
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
+
   useEffect(() => {
     const canvas = canvasRef.current
     const parent = canvas?.parentElement
@@ -1424,6 +1433,10 @@ export default function GeneralMidiEditor(props: Props) {
     drawRef.current = draw
     draw()
   }, [props.project, props.timeline.pxPerBeat, props.timeline.gridDivision, props.timeline.gridMode, clip, notes, selectedNoteIds, selectedControlIds, controlMarquee, noteMarquee, topPitch, controlLanes, scaleMode, scaleBackgroundEnabled, scaleRoot, scaleType, scaleFoldEnabled, scaleFoldActive, foldedPitchClasses, foldCanvasWidth, activeControlLaneId, activeLaneIndex, laneKey, otherController, tool, wrapResizeVersion, locale, t])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -2068,7 +2081,7 @@ export default function GeneralMidiEditor(props: Props) {
 
   const gmPasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
   gmPasteHandlerRef.current = (event: ClipboardEvent) => {
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     if (!editorHoverRef.current) return
     const text = event.clipboardData?.getData('text/plain') || ''
@@ -2089,7 +2102,7 @@ export default function GeneralMidiEditor(props: Props) {
   const gmKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
   gmKeyHandlerRef.current = (event: KeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
     const hoveringOtherPanel = Boolean(
@@ -2161,6 +2174,10 @@ export default function GeneralMidiEditor(props: Props) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -2297,7 +2314,7 @@ export default function GeneralMidiEditor(props: Props) {
   const gmClipKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
   gmClipKeyHandlerRef.current = (event: KeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || !clip) return
     const focusedInside = Boolean(document.activeElement && rootRef.current?.contains(document.activeElement))
     const hoveringOtherPanel = Boolean(
@@ -2333,6 +2350,7 @@ export default function GeneralMidiEditor(props: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const suppressOtherCcBlurRef = useRef(false)
   const playheadOverlayX = absoluteX(props.playheadTicks)
 
   return (
@@ -2394,6 +2412,10 @@ export default function GeneralMidiEditor(props: Props) {
           }
           setClipboardError('')
         }} onBlur={() => {
+          if (suppressOtherCcBlurRef.current) {
+            suppressOtherCcBlurRef.current = false
+            return
+          }
           const trimmed = otherCcInput.trim()
           if (!trimmed) {
             setClipboardError('')
@@ -2411,7 +2433,7 @@ export default function GeneralMidiEditor(props: Props) {
           setOtherCcInput(String(parsed))
         }} onKeyDown={event => {
           if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
-          if (!isImeComposing(event) && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setClipboardError(''); setOtherCcInput(String(otherController)); event.currentTarget.blur() }
+          if (!isImeComposing(event) && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); suppressOtherCcBlurRef.current = true; setClipboardError(''); setOtherCcInput(String(otherController)); event.currentTarget.blur() }
         }} />}
         {clip && props.track.type === 'ai_instrument' && (
           <DawSelect

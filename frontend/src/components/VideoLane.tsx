@@ -9,6 +9,7 @@ import { videoTrack } from '../video'
 import { api } from '../api'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
 import { isImeComposing } from '../shortcuts'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 import { DawDisclosure, DawSlider, DraftNumberInput } from './daw'
 import VideoPictureControls from './VideoPictureControls'
 
@@ -174,6 +175,10 @@ export default function VideoLane(props: Props) {
     draw()
   }, [props.project, pxPerBeat, clip, ppq, wrapResizeVersion, locale, t])
 
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
+
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
       if (sourceId === 'piano-roll') return
@@ -308,6 +313,8 @@ export default function VideoLane(props: Props) {
       projectEpochRef.current += 1
     }
   }, [props.project.id])
+
+  const suppressGainBlurRef = useRef(false)
 
   useEffect(() => {
     setActionError('')
@@ -545,21 +552,24 @@ export default function VideoLane(props: Props) {
               setGainDraft(raw)
               const trimmed = raw.trim()
               if (!trimmed || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed.endsWith('.')) return
-              const value = Number(trimmed)
-              if (Number.isFinite(value)) patchClip({ gain_db: Math.max(-60, Math.min(12, value)) })
+              // Defer committing gain_db until blur/Enter so slow typing creates a single Undo step.
             }}
             onBlur={() => {
               gainFocusedRef.current = false
+              if (suppressGainBlurRef.current) {
+                suppressGainBlurRef.current = false
+                return
+              }
               const trimmed = gainDraft.trim()
               if (!trimmed) {
-                patchClip({ gain_db: 0 })
+                if ((clip.gain_db || 0) !== 0) patchClip({ gain_db: 0 })
                 setGainDraft('0')
                 return
               }
               const parsed = Number(trimmed)
               if (Number.isFinite(parsed)) {
                 const clamped = Math.max(-60, Math.min(12, parsed))
-                patchClip({ gain_db: clamped })
+                if (clamped !== (clip.gain_db || 0)) patchClip({ gain_db: clamped })
                 setGainDraft(String(clamped))
               } else {
                 setGainDraft(String(clip.gain_db || 0))
@@ -567,6 +577,13 @@ export default function VideoLane(props: Props) {
             }}
             onKeyDown={event => {
               if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+              if (!isImeComposing(event) && event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                suppressGainBlurRef.current = true
+                setGainDraft(String(clip.gain_db || 0))
+                event.currentTarget.blur()
+              }
             }}
           /></label>
           <label>{t('in')}<DraftNumberInput

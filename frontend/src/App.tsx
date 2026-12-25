@@ -1488,7 +1488,7 @@ export default function App() {
         return
       }
       if (studioDrawerTab) {
-        const target = event.target as HTMLElement | null
+        const target = event.target instanceof HTMLElement ? event.target : null
         if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[role="dialog"]'))) return
         event.preventDefault()
         event.stopPropagation()
@@ -1502,7 +1502,7 @@ export default function App() {
   useEffect(() => {
     if (!studioDrawerTab || drawerPinned || studioDrawerTab === 'ai') return
     const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as HTMLElement | null
+      const target = event.target instanceof Element ? event.target : null
       if (!target) return
       if (target.closest('.studio-drawer-overlay, .track-list, .transport-bar, .bdf-studio-dock-layer, .bdf-select-menu, .bdf-modal, .bdf-modal-backdrop, .bdf-render-alert, .bdf-setup-nudge')) {
         return
@@ -7070,6 +7070,7 @@ export default function App() {
                       onSeek={seekTransport}
                       beginTransaction={beginTransaction}
                       endTransaction={endTransaction}
+                      cancelTransaction={cancelTransaction}
                       updateProject={updateProject}
                       onFlushSave={flushPendingSave}
                       onSyncServerSnapshot={recordServerSnapshot}

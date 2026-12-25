@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { tr, useI18n } from '../i18n'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 import type { LoudnessReading } from '../types'
 
 interface Props {
@@ -144,6 +145,10 @@ export default function LoudnessMeter(props: Props) {
       if (timer) window.clearInterval(timer)
     }
   }, [locale, props.active])
+
+  useDevicePixelRatioChange(() => {
+    paintRef.current()
+  })
 
   const reading = props.getReading()
   const unit = reading.exact48k ? 'LUFS' : 'LUFS≈'

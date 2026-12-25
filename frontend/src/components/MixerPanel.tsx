@@ -10,6 +10,7 @@ import { tr, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure, DawKnob, DawSelect, DawSlider, DraftNumberInput } from './daw'
 import { isImeComposing } from '../shortcuts'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { MASTER_OUTPUT_TARGET, activeSends, routingOutputTarget, routingPatchCreatesCycle } from '../routing'
 
@@ -233,7 +234,9 @@ function EqGraph(props: {
 }) {
   const { t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const dragBand = useRef<{ band: EqBandKey; dx: number; dy: number; startX: number; startY: number; moved: boolean } | null>(null)
+  const dragBand = useRef<{ band: EqBandKey; pointerId: number; dx: number; dy: number; startX: number; startY: number; startFreq: number; startGain: number; moved: boolean } | null>(null)
+  const dragBandOrigin = useRef<{ band: EqBandKey; pointerId: number; startFreq: number; startGain: number; moved: boolean } | null>(null)
+  const drawRef = useRef<() => void>(() => {})
   const propsRef = useRef(props)
   propsRef.current = props
   const defaults: Record<EqBandKey, { frequency_hz: number; gain_db: number; q: number }> = {
@@ -333,9 +336,43 @@ function EqGraph(props: {
         raf = requestAnimationFrame(draw)
       }
     }
+    drawRef.current = draw
     draw()
     return () => cancelAnimationFrame(raf)
   }, [props.active, props.effect.eq3, props.focusedBand])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
+
+  const cancelEqDrag = (restoreValues: boolean, fallbackPointerId?: number) => {
+    const drag = dragBand.current || dragBandOrigin.current
+    dragBand.current = null
+    dragBandOrigin.current = null
+    const pointerId = drag?.pointerId ?? fallbackPointerId
+    const canvas = canvasRef.current
+    if (pointerId !== undefined) {
+      try {
+        if (canvas?.hasPointerCapture?.(pointerId)) {
+          canvas.releasePointerCapture(pointerId)
+        }
+      } catch {
+        // Ignore already-released pointer captures.
+      }
+    }
+    if (drag && restoreValues && drag.moved) {
+      propsRef.current.onPatchValues(drag.band, {
+        frequency_hz: drag.startFreq,
+        gain_db: drag.startGain,
+      })
+    }
+  }
+
+  useEffect(() => {
+    const onBlur = () => cancelEqDrag(true)
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -380,7 +417,24 @@ function EqGraph(props: {
         const eq = props.effect.eq3!
         const handleX = xForFreq(eq[band].frequency_hz, rect.width)
         const handleY = yForGain(eq[band].gain_db, rect.height)
-        dragBand.current = { band, dx: (event.clientX - rect.left) - handleX, dy: (event.clientY - rect.top) - handleY, startX: event.clientX, startY: event.clientY, moved: false }
+        dragBand.current = {
+          band,
+          pointerId: event.pointerId,
+          dx: (event.clientX - rect.left) - handleX,
+          dy: (event.clientY - rect.top) - handleY,
+          startX: event.clientX,
+          startY: event.clientY,
+          startFreq: eq[band].frequency_hz,
+          startGain: eq[band].gain_db,
+          moved: false,
+        }
+        dragBandOrigin.current = {
+          band,
+          pointerId: event.pointerId,
+          startFreq: eq[band].frequency_hz,
+          startGain: eq[band].gain_db,
+          moved: false,
+        }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={event => {
@@ -388,11 +442,13 @@ function EqGraph(props: {
         if (!drag || !(event.buttons & 1)) return
         if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) <= 1.5) return
         drag.moved = true
+        if (dragBandOrigin.current) dragBandOrigin.current.moved = true
         patchFromPointer(event)
       }}
       onPointerUp={event => {
         if (event.button !== 0) return
         dragBand.current = null
+        dragBandOrigin.current = null
         try {
           if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
             event.currentTarget.releasePointerCapture(event.pointerId)
@@ -403,15 +459,9 @@ function EqGraph(props: {
       }}
       onPointerCancel={event => {
         dragBand.current = null
-        try {
-          if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId)
-          }
-        } catch {
-          // Ignore already-released pointer captures on cancel.
-        }
+        cancelEqDrag(true, event.pointerId)
       }}
-      onLostPointerCapture={() => { dragBand.current = null }}
+      onLostPointerCapture={() => cancelEqDrag(true)}
       onDoubleClick={event => {
         const rect = event.currentTarget.getBoundingClientRect()
         const band = hitBand(event.clientX - rect.left, event.clientY - rect.top, rect.width, rect.height)
@@ -431,6 +481,7 @@ function LimiterMonitor(props: {
 }) {
   const { locale, t } = useI18n()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const drawRef = useRef<() => void>(() => {})
   const propsRef = useRef(props)
   propsRef.current = props
 
@@ -493,9 +544,14 @@ function LimiterMonitor(props: {
         raf = requestAnimationFrame(draw)
       }
     }
+    drawRef.current = draw
     draw()
     return () => cancelAnimationFrame(raf)
   }, [locale, props.active, props.effect.master_limiter?.ceiling_db])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
 
   return <canvas ref={canvasRef} className="limiter-monitor" aria-label={t('limiter output and gain reduction monitor')} />
 }
@@ -511,8 +567,33 @@ function CompressorMonitor(props: {
   const reductionFill = useRef<HTMLDivElement | null>(null)
   const inputText = useRef<HTMLElement | null>(null)
   const reductionText = useRef<HTMLElement | null>(null)
+  const laneRef = useRef<HTMLDivElement | null>(null)
+  const dragRef = useRef<{ pointerId: number; startThreshold: number } | null>(null)
+  const onThresholdRef = useRef(props.onThreshold)
+  onThresholdRef.current = props.onThreshold
   const getMeterRef = useRef(props.getMeter)
   getMeterRef.current = props.getMeter
+
+  const cancelThresholdDrag = () => {
+    const drag = dragRef.current
+    if (!drag) return
+    dragRef.current = null
+    const lane = laneRef.current
+    try {
+      if (lane?.hasPointerCapture?.(drag.pointerId)) {
+        lane.releasePointerCapture(drag.pointerId)
+      }
+    } catch {
+      // Ignore already-released pointer captures.
+    }
+    onThresholdRef.current(drag.startThreshold)
+  }
+
+  useEffect(() => {
+    const onBlur = () => cancelThresholdDrag()
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
 
   useEffect(() => {
     let raf = 0
@@ -548,18 +629,21 @@ function CompressorMonitor(props: {
         <em ref={inputText}>-∞</em>
       </div>
       <div
+        ref={laneRef}
         className="comp-meter-lane input"
         title={t('Drag vertically to set compressor threshold')}
         onPointerDown={event => {
           if (event.button !== 0) return
+          dragRef.current = { pointerId: event.pointerId, startThreshold: threshold }
           event.currentTarget.setPointerCapture(event.pointerId)
           updateFromPointer(event)
         }}
         onPointerMove={event => {
-          if (event.buttons & 1) updateFromPointer(event)
+          if (dragRef.current && (event.buttons & 1)) updateFromPointer(event)
         }}
         onPointerUp={event => {
           if (event.button !== 0) return
+          dragRef.current = null
           try {
             if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId)
@@ -568,16 +652,8 @@ function CompressorMonitor(props: {
             // Ignore already-released pointer captures.
           }
         }}
-        onPointerCancel={event => {
-          try {
-            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId)
-            }
-          } catch {
-            // Ignore already-released pointer captures on cancel.
-          }
-        }}
-        onLostPointerCapture={() => {}}
+        onPointerCancel={() => cancelThresholdDrag()}
+        onLostPointerCapture={() => cancelThresholdDrag()}
       >
         <div ref={inputFill} className="comp-meter-fill input" />
         <div className="comp-threshold-line" style={{ bottom: `${thresholdRatio * 100}%` }}>
@@ -623,6 +699,20 @@ function FxLibraryModal(props: {
   const [pluginError, setPluginError] = useState('')
   const [pluginInsertingId, setPluginInsertingId] = useState('')
   useDismissibleLayer(true, props.onClose, modalRef)
+  useEffect(() => {
+    setConfirmDeleteId(null)
+  }, [tab, vendor, category, query])
+  useEffect(() => {
+    if (confirmDeleteId === null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setConfirmDeleteId(null)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [confirmDeleteId])
   useEffect(() => {
     let cancelled = false
     api.pluginCapabilities().then(capabilities => {
@@ -747,10 +837,19 @@ function FxLibraryModal(props: {
                 {chain.source === 'user' && renamingId !== chain.id && (
                   <div className="fx-chain-actions">
                     <button aria-label={t('Rename {name}', { name: chain.name })} onClick={() => { setRenamingId(chain.id); setRenameValue(chain.name); setConfirmDeleteId(null) }}>{t('Rename')}</button>
-                    <button aria-label={t('Delete {name}', { name: chain.name })} className={confirmDeleteId === chain.id ? 'danger confirm' : 'danger'} onClick={() => {
-                      if (confirmDeleteId === chain.id) props.onDeleteChain(chain)
-                      else setConfirmDeleteId(chain.id)
-                    }}>{confirmDeleteId === chain.id ? t('Confirm') : t('Delete')}</button>
+                    <button
+                      aria-label={t('Delete {name}', { name: chain.name })}
+                      className={confirmDeleteId === chain.id ? 'danger confirm' : 'danger'}
+                      onBlur={() => setConfirmDeleteId(current => (current === chain.id ? null : current))}
+                      onClick={() => {
+                        if (confirmDeleteId === chain.id) {
+                          setConfirmDeleteId(null)
+                          props.onDeleteChain(chain)
+                        } else {
+                          setConfirmDeleteId(chain.id)
+                        }
+                      }}
+                    >{confirmDeleteId === chain.id ? t('Confirm') : t('Delete')}</button>
                   </div>
                 )}
               </article>
@@ -960,6 +1059,13 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   const chipMenuRef = useRef<HTMLDivElement | null>(null)
   const saveChainDialogRef = useRef<HTMLElement | null>(null)
   useDismissibleLayer(Boolean(chipMenu), () => setChipMenu(null), chipMenuRef)
+  useEffect(() => {
+    if (!chipMenu) return
+    const menu = chipMenuRef.current
+    if (!menu) return
+    const firstEnabled = menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
+    ;(firstEnabled || menu).focus({ preventScroll: true })
+  }, [chipMenu])
   useDismissibleLayer(Boolean(saveChainDraft), () => { if (!saveChainDraft?.saving) setSaveChainDraft(null) }, saveChainDialogRef)
   const projectIdRef = useRef(props.project.id)
   projectIdRef.current = props.project.id
@@ -1217,8 +1323,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
   }
   const basicEffectsActive = Boolean(
     (eqEffect && eqEffect.active && !eqEffect.bypassed) ||
-    (verbEffect && verbEffect.active && !verbEffect.bypassed) ||
-    (!eqEffect && !verbEffect),
+    (verbEffect && verbEffect.active && !verbEffect.bypassed),
   )
 
   return (
@@ -1696,7 +1801,7 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           items[nextIndex].focus()
         }
         return (
-          <div ref={chipMenuRef} className="fx-chip-menu" style={{ left: Math.max(8, Math.min(chipMenu.x, Math.max(8, window.innerWidth - 176))), top: Math.max(8, Math.min(chipMenu.y, Math.max(8, window.innerHeight - 230))) }} role="menu" onKeyDown={onMenuKeyDown} onClick={event => event.stopPropagation()}>
+          <div ref={chipMenuRef} tabIndex={-1} className="fx-chip-menu" style={{ left: Math.max(8, Math.min(chipMenu.x, Math.max(8, window.innerWidth - 176))), top: Math.max(8, Math.min(chipMenu.y, Math.max(8, window.innerHeight - 230))) }} role="menu" onKeyDown={onMenuKeyDown} onClick={event => event.stopPropagation()}>
             <button type="button" role="menuitem" disabled={!hasSelection} onClick={() => { copySelection(); setChipMenu(null) }}>{t('Copy')}</button>
             <button type="button" role="menuitem" disabled={!hasClipboard} onClick={() => { pasteClipboard(); setChipMenu(null) }}>{t('Paste')}</button>
             <button type="button" role="menuitem" disabled={!hasSelection} onClick={() => { deleteSelection(); setChipMenu(null) }}>{t('Delete')}</button>

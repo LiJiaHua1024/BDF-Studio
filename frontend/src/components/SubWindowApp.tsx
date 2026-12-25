@@ -379,7 +379,7 @@ export default function SubWindowApp(props: Props) {
       if (isImeComposing(event)) return
       if (shouldSuppressDesktopShortcut(event)) event.preventDefault()
       if (isTauriDesktop() && (event.ctrlKey || event.metaKey) && !event.altKey) {
-        const target = event.target as HTMLElement | null
+        const target = event.target instanceof Element ? event.target : null
         if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .shortcut-capture')) return
         const isZoomIn = event.key === '+' || event.key === '=' || event.code === 'Equal' || event.code === 'NumpadAdd'
         const isZoomOut = event.key === '-' || event.key === '_' || event.code === 'Minus' || event.code === 'NumpadSubtract'
@@ -930,7 +930,7 @@ export default function SubWindowApp(props: Props) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-      const target = event.target as HTMLElement | null
+      const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
       if (matchesShortcut(event, 'edit.redo')) {
         event.preventDefault()

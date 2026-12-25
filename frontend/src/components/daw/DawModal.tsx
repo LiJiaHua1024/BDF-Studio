@@ -76,8 +76,20 @@ export function DawModal(props: DawModalProps) {
   const { t } = useI18n()
   const modalRef = useRef<HTMLElement | null>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
   const modalIdRef = useRef<symbol | null>(null)
   if (!modalIdRef.current) modalIdRef.current = Symbol('DawModal')
+
+  // Capture triggering element BEFORE React commits child autoFocus inputs into the DOM.
+  if (props.open && !wasOpenRef.current && typeof document !== 'undefined') {
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== document.body && active !== document.documentElement) {
+      previousFocusRef.current = active
+    } else {
+      previousFocusRef.current = active
+    }
+  }
+  wasOpenRef.current = props.open
 
   useDismissibleLayer(props.open, props.onClose, modalRef, {
     ignoreSelectors: ['.bdf-select-menu'],
@@ -88,8 +100,13 @@ export function DawModal(props: DawModalProps) {
     if (!props.open) return
     const modalId = modalIdRef.current!
     activeModalStack.push(modalId)
-    previousFocusRef.current = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
     const modal = modalRef.current
+    if (!previousFocusRef.current || (modal && modal.contains(previousFocusRef.current))) {
+      const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+      if (active && (!modal || !modal.contains(active))) {
+        previousFocusRef.current = active
+      }
+    }
     const body = modal?.querySelector<HTMLElement>('.bdf-modal-body') ?? null
     if (body) body.scrollTop = 0
     if (modal) focusInitialDialogElement(modal)
@@ -104,14 +121,14 @@ export function DawModal(props: DawModalProps) {
       if (isImeComposing(event)) return
       const currentModal = modalRef.current
       if (!currentModal) return
-      const targetEl = event.target as HTMLElement | null
+      const targetEl = event.target instanceof Element ? event.target : null
       if (event.key === 'Tab') {
-        if (targetEl?.closest?.('.bdf-select-menu')) return
+        if (targetEl?.closest('.bdf-select-menu')) return
         handleDialogTabKey(event, currentModal)
         event.stopPropagation()
         return
       }
-      if (event.key !== 'Escape' && !targetEl?.closest?.('.bdf-select-menu')) {
+      if (event.key !== 'Escape' && !targetEl?.closest('.bdf-select-menu')) {
         event.stopPropagation()
       }
     }
@@ -120,10 +137,10 @@ export function DawModal(props: DawModalProps) {
       if (!isTopModal()) return
       const currentModal = modalRef.current
       if (!currentModal) return
-      const target = event.target as HTMLElement | null
+      const target = event.target instanceof Element ? event.target : null
       if (!target) return
       if (currentModal.contains(target)) return
-      if (target.closest?.('.bdf-select-menu')) return
+      if (target.closest('.bdf-select-menu')) return
       focusInitialDialogElement(currentModal)
     }
 

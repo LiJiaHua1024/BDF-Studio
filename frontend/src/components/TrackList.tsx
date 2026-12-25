@@ -11,7 +11,7 @@ import { frozenTrackIsFresh } from '../freeze'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { SCALE_ROOT_NAMES, SCALE_TYPES, normalizeStoredScaleRoot, validScaleType } from '../scales'
 import { safeStorageGet } from '../safeStorage'
-import { DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
+import { ContextMenu, DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
 
 interface Props {
   project: Project
@@ -406,7 +406,7 @@ function TrackList(props: Props) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (isImeComposing(event) || isShortcutCaptureEvent(event)) return
-      const target = event.target as HTMLElement | null
+      const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
       const keyName = event.key.toLowerCase()
@@ -1056,25 +1056,29 @@ function TrackList(props: Props) {
         const multiSelected = menuSelection.length > 1
         const singleTrackOnlyTitle = t('Select a single track to edit this property')
         return (
-        <div
-          ref={trackMenuRef}
+        <ContextMenu
+          menuRef={trackMenuRef}
+          x={menuLeft}
+          y={menuTop}
           className="track-context-menu"
-          style={{ left: menuLeft, top: menuTop, width: menuWidth, maxHeight: 'calc(100vh - 12px)', overflowY: 'auto' }}
+          style={{ width: menuWidth, maxHeight: 'calc(100vh - 12px)', overflowY: 'auto' }}
+          onClose={() => setMenu(null)}
           onPointerDown={event => event.stopPropagation()}
           onContextMenu={event => event.preventDefault()}
         >
           {multiSelected && <div className="track-selection-count">{t('{count} tracks selected', { count: menuSelection.length })}</div>}
-          <button disabled={multiSelected} title={multiSelected ? singleTrackOnlyTitle : undefined} onClick={() => focusTrackName(menuTrack.id)}>{t('Rename track')}</button>
-          <button onClick={() => copyTracks(menuSelection)}>{menuSelection.length > 1 ? t('Copy {count} tracks', { count: menuSelection.length }) : t('Copy track')}</button>
-          <button onClick={() => cutTracks(menuSelection)}>{menuSelection.length > 1 ? t('Cut {count} tracks', { count: menuSelection.length }) : t('Cut track')}</button>
-          <button disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>{t('Paste tracks below')}</button>
-          <button onClick={() => duplicateTracks(menuSelection)}>{menuSelection.length > 1 ? t('Duplicate {count} tracks', { count: menuSelection.length }) : t('Duplicate track')}</button>
-          <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateVocalDoubles} title={menuTrack.type !== 'vocal' ? t('Vocal doubles require a vocal track') : !menuTrack.notes.length ? t('Vocal doubles require notes') : t('Create editable humanized vocal-double tracks')} onClick={() => openDoublesPanel(menuTrack.id)}>{t('Create vocal doubles')}</button>
-          <button disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateHarmony} title={menuTrack.type !== 'vocal' ? t('Harmony generation requires a vocal track') : !menuTrack.notes.length ? t('Harmony generation requires notes') : t('Create one editable chord/scale-aware harmony vocal track')} onClick={() => openHarmonyPanel(menuTrack.id)}>{t('Create harmony…')}</button>
-          <button disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>{t('Move up')}</button>
-          <button disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>{t('Move down')}</button>
+          <button role="menuitem" disabled={multiSelected} title={multiSelected ? singleTrackOnlyTitle : undefined} onClick={() => focusTrackName(menuTrack.id)}>{t('Rename track')}</button>
+          <button role="menuitem" onClick={() => copyTracks(menuSelection)}>{menuSelection.length > 1 ? t('Copy {count} tracks', { count: menuSelection.length }) : t('Copy track')}</button>
+          <button role="menuitem" onClick={() => cutTracks(menuSelection)}>{menuSelection.length > 1 ? t('Cut {count} tracks', { count: menuSelection.length }) : t('Cut track')}</button>
+          <button role="menuitem" disabled={!trackClipboardRef.current.length} onClick={() => pasteTracksBelow(menuTrack.id)}>{t('Paste tracks below')}</button>
+          <button role="menuitem" onClick={() => duplicateTracks(menuSelection)}>{menuSelection.length > 1 ? t('Duplicate {count} tracks', { count: menuSelection.length }) : t('Duplicate track')}</button>
+          <button role="menuitem" disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateVocalDoubles} title={menuTrack.type !== 'vocal' ? t('Vocal doubles require a vocal track') : !menuTrack.notes.length ? t('Vocal doubles require notes') : t('Create editable humanized vocal-double tracks')} onClick={() => openDoublesPanel(menuTrack.id)}>{t('Create vocal doubles')}</button>
+          <button role="menuitem" disabled={menuSelection.length !== 1 || menuTrack.type !== 'vocal' || !menuTrack.notes.length || !props.onCreateHarmony} title={menuTrack.type !== 'vocal' ? t('Harmony generation requires a vocal track') : !menuTrack.notes.length ? t('Harmony generation requires notes') : t('Create one editable chord/scale-aware harmony vocal track')} onClick={() => openHarmonyPanel(menuTrack.id)}>{t('Create harmony…')}</button>
+          <button role="menuitem" disabled={menuSelection.length !== 1 || menuIndex <= 0} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, -1)}>{t('Move up')}</button>
+          <button role="menuitem" disabled={menuSelection.length !== 1 || menuIndex < 0 || menuIndex >= props.project.tracks.length - 1} title={menuSelection.length !== 1 ? t('Move one track at a time') : undefined} onClick={() => moveTrack(menuTrack.id, 1)}>{t('Move down')}</button>
           {(menuTrack.type === 'vocal' || menuTrack.type === 'midi' || menuTrack.type === 'ai_instrument') && (
             <button
+              role="menuitem"
               disabled={menuSelection.length !== 1 || !props.onFreezeTrack}
               title={menuTrack.frozen ? t('Render the preserved source again and replace the frozen cache') : t('Bake source audio and effects into a lightweight locked cache')}
               onClick={() => void runFreezeAction(menuTrack.id)}
@@ -1083,7 +1087,7 @@ function TrackList(props: Props) {
             </button>
           )}
           {menuTrack.frozen && (
-            <button disabled={menuSelection.length !== 1 || !props.onUnfreezeTrack} onClick={() => void runFreezeAction(menuTrack.id, true)}>{t('Unfreeze track')}</button>
+            <button role="menuitem" disabled={menuSelection.length !== 1 || !props.onUnfreezeTrack} onClick={() => void runFreezeAction(menuTrack.id, true)}>{t('Unfreeze track')}</button>
           )}
           {menuTrack.frozen && (
             <div className={`track-freeze-state ${frozenTrackIsFresh(props.project, menuTrack) ? '' : 'stale'}`}>
@@ -1091,11 +1095,12 @@ function TrackList(props: Props) {
             </div>
           )}
           <button
+            role="menuitem"
             disabled={menuSelection.length !== 1 || Boolean(menuTrack.frozen) || !props.onBounceInPlace}
             title={menuTrack.frozen ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: menuTrack.name }) : t('Render the whole track source to a standard editable PCM audio clip on this lane')}
             onClick={() => void runBounceAction(menuTrack.id, 'replace')}
           >{t('Bounce track in place')}</button>
-          <button disabled={menuSelection.length !== 1 || !props.onBounceInPlace} title={t('Render the whole track source to a standard PCM clip on a new audio track with the same live mix chain')} onClick={() => void runBounceAction(menuTrack.id, 'new_track')}>{t('Bounce track to new audio track')}</button>
+          <button role="menuitem" disabled={menuSelection.length !== 1 || !props.onBounceInPlace} title={t('Render the whole track source to a standard PCM clip on a new audio track with the same live mix chain')} onClick={() => void runBounceAction(menuTrack.id, 'new_track')}>{t('Bounce track to new audio track')}</button>
           <div className="track-menu-mixing" onClick={event => event.stopPropagation()}>
             <label title={multiSelected ? singleTrackOnlyTitle : undefined}>
               <span>{t('Volume')}</span>
@@ -1138,8 +1143,8 @@ function TrackList(props: Props) {
               />
             ))}
           </div>
-          <button className="danger" onClick={() => deleteTracks(menuSelection)}>{menuSelection.length > 1 ? t('Delete {count} tracks', { count: menuSelection.length }) : t('Delete track')}</button>
-        </div>
+          <button role="menuitem" className="danger" onClick={() => deleteTracks(menuSelection)}>{menuSelection.length > 1 ? t('Delete {count} tracks', { count: menuSelection.length }) : t('Delete track')}</button>
+        </ContextMenu>
         )
       })()}
       {doublesTrackId && (

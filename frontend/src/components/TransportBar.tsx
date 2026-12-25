@@ -953,7 +953,7 @@ export default function TransportBar(props: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null
+      const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]') || isShortcutCaptureEvent(event)) return
       if ((matchesShortcut(event, 'transport.play-pause') || matchesShortcut(event, 'transport.continue-play')) && anyRecording) {
         event.preventDefault()
@@ -1248,7 +1248,7 @@ export default function TransportBar(props: Props) {
       data-tauri-drag-region={dragRegionAttr}
       onMouseDown={framelessDesktopChrome ? event => {
         if (event.button !== 0) return
-        const target = event.target as HTMLElement | null
+        const target = event.target instanceof Element ? event.target : null
         if (isTauriDesktop() && target?.hasAttribute('data-tauri-drag-region')) return
         if (target?.closest('button, input, select, textarea, a, [role="button"], [role="combobox"], [role="dialog"], [role="menu"], .daw-select-wrap, .transport-meter-wrap, .desktop-window-brand, .desktop-window-drag-fill, .desktop-window-controls')) return
         if (event.detail === 2) {

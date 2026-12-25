@@ -6,6 +6,7 @@ import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollSt
 import type { Project, TimelineState } from '../types'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 import { hasActiveTextSelection } from '../clipboard'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 
 const HEIGHT = 42
 const LABEL_WIDTH = 64
@@ -193,6 +194,10 @@ export default function SignatureLane(props: Props) {
     draw()
   }, [props.project, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq, wrapResizeVersion, locale, t])
 
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
+
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
       if (sourceId === 'piano-roll') return
@@ -324,9 +329,9 @@ export default function SignatureLane(props: Props) {
         ),
       )
       if ((hoveringOtherPanel || hoveringArrangementBodyRef.current) && !focusedInsideLane) return
-      const target = event.target as HTMLElement | null
+      const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]')) return
-      const fixedPasteChord = matchesShortcut(event, 'arrangement.paste') || ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v')
+      const fixedPasteChord = matchesShortcut(event, 'arrangement.paste')
       if (fixedPasteChord && clipboardRef.current) {
         const bar = Math.max(1, barForTick(props.project, props.playheadTicks))
         const clip = clipboardRef.current
@@ -533,7 +538,8 @@ export default function SignatureLane(props: Props) {
               if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(null); setEditError('') }
             }}
             onBlur={event => {
-              if (!(event.relatedTarget as HTMLElement | null)?.closest('.signature-editor')) commitEditing()
+              const related = event.relatedTarget instanceof Element ? event.relatedTarget : null
+              if (!related?.closest('.signature-editor')) commitEditing()
             }}
           />
           <span>/</span>
@@ -549,7 +555,8 @@ export default function SignatureLane(props: Props) {
               if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(null); setEditError('') }
             }}
             onBlur={event => {
-              if (!(event.relatedTarget as HTMLElement | null)?.closest('.signature-editor')) commitEditing()
+              const related = event.relatedTarget instanceof Element ? event.relatedTarget : null
+              if (!related?.closest('.signature-editor')) commitEditing()
             }}
           />
           {editError && <em>{editError}</em>}

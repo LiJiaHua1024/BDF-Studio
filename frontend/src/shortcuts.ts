@@ -287,7 +287,7 @@ export function matchesShortcut(event: KeyboardEvent, id: string): boolean {
 }
 
 export function isShortcutCaptureEvent(event: KeyboardEvent): boolean {
-  const target = event.target as HTMLElement | null
+  const target = event.target instanceof Element ? event.target : null
   return Boolean(target?.closest('.shortcut-capture'))
 }
 

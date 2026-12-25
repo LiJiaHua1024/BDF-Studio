@@ -146,7 +146,7 @@ export default function ShortcutHelp(props: Props) {
       event.stopPropagation()
       return
     }
-    if ((event.target as HTMLElement | null)?.closest('button')) {
+    if (event.target instanceof Element && event.target.closest('button')) {
       event.stopPropagation()
       return
     }

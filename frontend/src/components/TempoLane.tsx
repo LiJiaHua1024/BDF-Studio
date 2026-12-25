@@ -6,6 +6,7 @@ import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollSt
 import type { Project, TimelineState } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 import { DawSelect, PitchCurveIcon } from './daw'
 import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shortcuts'
 import { hasActiveTextSelection } from '../clipboard'
@@ -413,6 +414,10 @@ export default function TempoLane(props: Props) {
     drawRef.current = draw
     draw()
   }, [props.project, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive, wrapResizeVersion, locale, t])
+
+  useDevicePixelRatioChange(() => {
+    drawRef.current()
+  })
 
   useEffect(() => {
     return subscribeTimelineScroll((nextScroll, sourceId) => {
@@ -852,11 +857,11 @@ export default function TempoLane(props: Props) {
   const tempoKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
   tempoKeyHandlerRef.current = (event: KeyboardEvent) => {
     if (event.defaultPrevented || isImeComposing(event) || isShortcutCaptureEvent(event)) return
-    const target = event.target as HTMLElement | null
+    const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     const inTempoLane = tempoHoverRef.current || Boolean(target?.closest('.tempo-lane, .tempo-editor, .tempo-context-menu'))
     if (!inTempoLane) return
-    const fixedPasteChord = matchesShortcut(event, 'arrangement.paste') || ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v')
+    const fixedPasteChord = matchesShortcut(event, 'arrangement.paste')
     if (matchesShortcut(event, 'arrangement.copy') && !hasActiveTextSelection() && positiveSelectedPoints.length) {
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -905,6 +910,9 @@ export default function TempoLane(props: Props) {
   const laneWidth = canvasRef.current?.parentElement?.clientWidth || 800
   const editorOnLeft = selectedPoint ? xForTick(selectedPoint.ticks) > laneWidth / 2 : false
   const menuPoint = menu ? (menu.tick === 0 ? { ticks: 0, bpm: props.project.bpm, curve: 'step' as CurveKind, curve_mid_bpm: null } : sortedPositivePoints(props.project).find(point => point.ticks === menu.tick) || null) : null
+
+  const suppressMenuBpmBlurRef = useRef(false)
+  const suppressSelectedBpmBlurRef = useRef(false)
 
   useEffect(() => {
     if (!selectedBpmFocusedRef.current) {
@@ -963,19 +971,13 @@ export default function TempoLane(props: Props) {
               onChange={event => {
                 const raw = event.target.value
                 setMenuBpmDraft(raw)
-                const trimmed = raw.trim()
-                if (!trimmed || trimmed.endsWith('.')) return
-                const parsed = Number(trimmed)
-                if (Number.isFinite(parsed) && parsed >= MIN_BPM && parsed <= MAX_BPM) {
-                  const value = clampBpm(parsed)
-                  props.updateProject(project => {
-                    if (menuPoint.ticks === 0) project.bpm = value
-                    else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
-                  }, false, undefined, `tempo-menu-bpm-${menuPoint.ticks}`)
-                }
               }}
               onBlur={() => {
                 menuBpmFocusedRef.current = false
+                if (suppressMenuBpmBlurRef.current) {
+                  suppressMenuBpmBlurRef.current = false
+                  return
+                }
                 const trimmed = menuBpmDraft.trim()
                 const parsed = Number(trimmed)
                 if (!trimmed || !Number.isFinite(parsed)) {
@@ -983,14 +985,23 @@ export default function TempoLane(props: Props) {
                   return
                 }
                 const value = clampBpm(parsed)
-                props.updateProject(project => {
-                  if (menuPoint.ticks === 0) project.bpm = value
-                  else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
-                }, false, undefined, `tempo-menu-bpm-${menuPoint.ticks}`)
+                if (value !== menuPoint.bpm) {
+                  props.updateProject(project => {
+                    if (menuPoint.ticks === 0) project.bpm = value
+                    else upsertPoint(project, menuPoint.ticks, menuPoint.ticks, value, menuPoint.curve, menuPoint.curve_mid_bpm ?? null)
+                  }, false, undefined, `tempo-menu-bpm-${menuPoint.ticks}`)
+                }
                 setMenuBpmDraft(String(value))
               }}
               onKeyDown={event => {
                 if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+                if (!isImeComposing(event) && event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  suppressMenuBpmBlurRef.current = true
+                  setMenuBpmDraft(String(menuPoint.bpm))
+                  event.currentTarget.blur()
+                }
               }}
             /></label>
             {menuPoint.ticks > 0 && <button className="danger" onClick={deleteSelectedPoints}>{positiveSelectedPoints.length > 1 ? t('Delete {count}', { count: positiveSelectedPoints.length }) : t('Delete')}</button>}
@@ -1019,15 +1030,13 @@ export default function TempoLane(props: Props) {
             onChange={event => {
               const raw = event.target.value
               setSelectedBpmDraft(raw)
-              const trimmed = raw.trim()
-              if (!trimmed || trimmed.endsWith('.')) return
-              const parsed = Number(trimmed)
-              if (Number.isFinite(parsed) && parsed >= MIN_BPM && parsed <= MAX_BPM) {
-                editSelected(selectedPoint.ticks, clampBpm(parsed))
-              }
             }}
             onBlur={() => {
               selectedBpmFocusedRef.current = false
+              if (suppressSelectedBpmBlurRef.current) {
+                suppressSelectedBpmBlurRef.current = false
+                return
+              }
               const trimmed = selectedBpmDraft.trim()
               const parsed = Number(trimmed)
               if (!trimmed || !Number.isFinite(parsed)) {
@@ -1035,11 +1044,20 @@ export default function TempoLane(props: Props) {
                 return
               }
               const value = clampBpm(parsed)
-              editSelected(selectedPoint.ticks, value)
+              if (value !== selectedPoint.bpm) {
+                editSelected(selectedPoint.ticks, value)
+              }
               setSelectedBpmDraft(String(value))
             }}
             onKeyDown={event => {
               if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
+              if (!isImeComposing(event) && event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                suppressSelectedBpmBlurRef.current = true
+                setSelectedBpmDraft(String(selectedPoint.bpm))
+                event.currentTarget.blur()
+              }
             }}
           /></label>
           {selectedPoint.ticks > 0 && (
