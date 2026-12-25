@@ -7295,7 +7295,7 @@ export default function App() {
           onFlushSave={flushPendingSave}
         />
       </div>
-      <div className={`bdf-top-toast-stack ${studioDrawerTab !== null ? 'drawer-open' : ''}`}>
+      <div id="bdf-top-toast-stack" className={`bdf-top-toast-stack ${studioDrawerTab !== null ? 'drawer-open' : ''}`}>
         {renderAlert && (
           <div className="bdf-render-alert" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />

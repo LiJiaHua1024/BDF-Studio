@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Eraser, Lock, MoreHorizontal, MousePointer2, Paintbrush, Pencil, Scissors, SlidersVertical, X } from 'lucide-react'
 import { api } from '../api'
 import type { DiffSingerPredictedF0, Note, Project, PronunciationCandidate, TimelineState, Track, VoiceProfile } from '../types'
@@ -596,6 +597,8 @@ export default function PianoRoll(props: Props) {
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const [actionsPopoverPos, setActionsPopoverPos] = useState<{ top: number; left: number } | null>(null)
   const actionsWrapRef = useRef<HTMLDivElement | null>(null)
+  const actionsPopoverRef = useRef<HTMLDivElement | null>(null)
+  const userScrolledPitchRef = useRef(false)
   const pianoMenuRef = useRef<HTMLDivElement | null>(null)
   const vibratoEditorRef = useRef<HTMLDivElement | null>(null)
   const phonemeEditorRef = useRef<HTMLDivElement | null>(null)
@@ -622,7 +625,7 @@ export default function PianoRoll(props: Props) {
   const cancelTransactionRef = useRef(props.cancelTransaction)
   cancelTransactionRef.current = props.cancelTransaction
 
-  useDismissibleLayer(actionsMenuOpen, () => setActionsMenuOpen(false), actionsWrapRef)
+  useDismissibleLayer(actionsMenuOpen, () => setActionsMenuOpen(false), [actionsWrapRef, actionsPopoverRef])
   useDismissibleLayer(Boolean(menu), () => setMenu(null), pianoMenuRef)
   useDismissibleLayer(Boolean(vibratoEditor), () => closeVibratoEditor(), vibratoEditorRef)
   useDismissibleLayer(Boolean(phonemeEditor), () => setPhonemeEditor(null), phonemeEditorRef)
@@ -735,24 +738,38 @@ export default function PianoRoll(props: Props) {
   }, [props.track, props.clipId])
 
   useEffect(() => {
+    userScrolledPitchRef.current = false
+  }, [props.project.id, props.track?.id, props.clipId])
+
+  useEffect(() => {
     const track = props.track
-    if (!track || framedTrackRef.current === track.id) return
-    framedTrackRef.current = track.id
-    if (!track.notes.length) return
+    if (!track) return
+    const trackChanged = framedTrackRef.current !== track.id
+    if (trackChanged) framedTrackRef.current = track.id
+    if (!trackChanged && userScrolledPitchRef.current) return
+    const sourceNotes = editorNotes.length ? editorNotes : track.notes
+    const comfort = track.type === 'vocal' ? pitchComfortBand(props.voiceProfile) : null
+    const pitches = sourceNotes.length
+      ? sourceNotes.map(note => note.pitch)
+      : comfort
+        ? [comfort.lowMidi, comfort.highMidi]
+        : [60, 67]
+    const minPitch = Math.min(...pitches)
+    const maxPitch = Math.max(...pitches)
+    const sorted = [...pitches].sort((a, b) => a - b)
+    const medianPitch = sorted[Math.floor(sorted.length / 2)]
     setView(current => {
-      const pitches = track.notes.map(note => note.pitch)
-      const minPitch = Math.min(...pitches)
-      const maxPitch = Math.max(...pitches)
       const rows = visiblePitchRowsFor(current.rowHeight)
       const bottomPitch = current.topPitch - rows + 1
       if (minPitch >= bottomPitch && maxPitch <= current.topPitch) return current
       const span = maxPitch - minPitch + 1
-      const centeredTop = Math.round((minPitch + maxPitch) / 2 + (rows - 1) / 2)
-      const margin = Math.max(2, Math.floor((rows - span) / 2))
-      const topPitch = Math.max(minTopPitchFor(current.rowHeight), Math.min(MAX_PITCH, span < rows ? maxPitch + margin : centeredTop))
-      return { ...current, topPitch }
+      const centeredTop = Math.round(medianPitch + (rows - 1) / 2)
+      const margin = Math.max(1, Math.floor((rows - span) / 2))
+      const desiredTop = span < rows ? maxPitch + margin : centeredTop
+      const topPitch = Math.max(minTopPitchFor(current.rowHeight), Math.min(MAX_PITCH, desiredTop))
+      return topPitch === current.topPitch ? current : { ...current, topPitch }
     })
-  }, [props.track?.id])
+  }, [props.track?.id, props.clipId, wrapResizeVersion])
 
   const pitchStrokeRef = useRef<{ points: { ticks: number; value: number; curve: string; voiced?: boolean; absolute_pitch?: number | null; drawn_pitch?: number }[]; minTick: number; maxTick: number; spans: { minTick: number; maxTick: number }[]; spanOpen: boolean } | null>(null)
   const pitchEraseRef = useRef<{ minTick: number; maxTick: number; button: 0 | 2 } | null>(null)
@@ -4134,7 +4151,8 @@ export default function PianoRoll(props: Props) {
           return { ...v, topPitch: folded[next] }
         })
       } else {
-        setView(v => ({ ...v, topPitch: Math.max(minTopPitchFor(v.rowHeight), Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
+        userScrolledPitchRef.current = true
+      setView(v => ({ ...v, topPitch: Math.max(minTopPitchFor(v.rowHeight), Math.min(MAX_PITCH, v.topPitch + (event.deltaY > 0 ? -2 : 2))) }))
       }
     } else {
       const modeScale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1
@@ -4928,10 +4946,14 @@ export default function PianoRoll(props: Props) {
                   const next = !open
                   if (next && actionsWrapRef.current) {
                     const rect = actionsWrapRef.current.getBoundingClientRect()
+                    const rawZoom = Number.parseFloat(document.documentElement.style.zoom || '1')
+                    const cssZoom = Number.isFinite(rawZoom) && rawZoom > 0.1 ? rawZoom : 1
+                    const viewW = window.innerWidth / cssZoom
+                    const viewH = window.innerHeight / cssZoom
                     const popW = 244
                     const popH = 260
-                    const left = Math.max(8, Math.min(window.innerWidth - popW - 8, rect.right - popW))
-                    const top = rect.bottom + 6 + popH <= window.innerHeight
+                    const left = Math.max(8, Math.min(viewW - popW - 8, rect.right - popW))
+                    const top = rect.bottom + 6 + popH <= viewH
                       ? rect.bottom + 6
                       : Math.max(8, rect.top - popH - 6)
                     setActionsPopoverPos({ top, left })
@@ -4942,8 +4964,9 @@ export default function PianoRoll(props: Props) {
             >
               <MoreHorizontal size={13} aria-hidden="true" />
             </button>
-            {actionsMenuOpen && (
+            {actionsMenuOpen && typeof document !== 'undefined' && createPortal(
               <div
+                ref={actionsPopoverRef}
                 className="v2-editor-actions-popover"
                 role="menu"
                 style={actionsPopoverPos ? { position: 'fixed', top: actionsPopoverPos.top, left: actionsPopoverPos.left, right: 'auto' } : undefined}
@@ -4972,7 +4995,8 @@ export default function PianoRoll(props: Props) {
                     />
                   )}
                 </div>
-              </div>
+              </div>,
+              document.body,
             )}
           </div>
           {props.headerSuffix}

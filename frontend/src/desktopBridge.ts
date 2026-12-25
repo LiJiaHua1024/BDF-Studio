@@ -300,6 +300,30 @@ export async function setDesktopZoom(zoom: number): Promise<number | null> {
   return invokeTauriCommand<number>('desktop_set_zoom', { zoom })
 }
 
+let cssZoomResizeCleanup: (() => void) | null = null
+
+function syncCssZoomViewportTiers(scale: number): void {
+  if (typeof document === 'undefined' || !document.documentElement) return
+  const root = document.documentElement
+  const active = Math.abs(scale - 1) >= 1e-3
+  if (!active) {
+    root.removeAttribute?.('data-css-zoom')
+    root.removeAttribute?.('data-zoom-w')
+    root.removeAttribute?.('data-zoom-h')
+    return
+  }
+  root.setAttribute?.('data-css-zoom', 'active')
+  if (typeof window === 'undefined' || !Number.isFinite(window.innerWidth) || !Number.isFinite(window.innerHeight)) return
+  const effW = window.innerWidth / scale
+  const effH = window.innerHeight / scale
+  const wTiers = [1260, 1180, 1120, 980, 780].filter(bp => effW <= bp).map(String)
+  const hTiers = [840, 760, 640, 520].filter(bp => effH <= bp).map(String)
+  if (wTiers.length) root.setAttribute?.('data-zoom-w', wTiers.join(' '))
+  else root.removeAttribute?.('data-zoom-w')
+  if (hTiers.length) root.setAttribute?.('data-zoom-h', hTiers.join(' '))
+  else root.removeAttribute?.('data-zoom-h')
+}
+
 export function applyCssZoomFallback(scale: number): void {
   if (typeof document === 'undefined' || !document.documentElement) return
   const active = Math.abs(scale - 1) >= 1e-3
@@ -308,6 +332,14 @@ export function applyCssZoomFallback(scale: number): void {
     document.documentElement.style.setProperty?.('--bdf-css-zoom', String(scale))
   } else {
     document.documentElement.style.removeProperty?.('--bdf-css-zoom')
+  }
+  cssZoomResizeCleanup?.()
+  cssZoomResizeCleanup = null
+  syncCssZoomViewportTiers(scale)
+  if (active && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const onResize = () => syncCssZoomViewportTiers(scale)
+    window.addEventListener('resize', onResize)
+    cssZoomResizeCleanup = () => window.removeEventListener('resize', onResize)
   }
 }
 

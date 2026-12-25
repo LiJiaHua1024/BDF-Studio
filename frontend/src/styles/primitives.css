@@ -212,18 +212,19 @@
   border-color: var(--bdf-accent-hover);
 }
 
+.bdf-checkbox > input.bdf-checkbox-native,
 .bdf-checkbox-native {
-  -webkit-appearance: none !important;
-  appearance: none !important;
-  position: absolute !important;
-  inset: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
-  opacity: 0 !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: 0 !important;
-  background: transparent !important;
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: pointer;
   z-index: 1;
 }
@@ -370,7 +371,7 @@
 .bdf-knob-label {
   font-size: 10px;
   color: var(--bdf-text-muted);
-  line-height: 1.1;
+  line-height: 1.15;
   text-align: center;
 }
 
@@ -378,7 +379,7 @@
   font-size: 10px;
   color: var(--bdf-text-secondary);
   font-variant-numeric: tabular-nums;
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 /* === SegmentedControl === */

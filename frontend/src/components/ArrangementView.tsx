@@ -6634,7 +6634,7 @@ export default function ArrangementView(props: Props) {
   const playheadOverlayX = xForTick(props.playheadTicks)
 
   return (
-    <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ height: arrangementViewportHeight }} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
+    <div ref={arrangementRef} className={`arrangement-view${props.voicePlacement ? ' voice-placement-armed' : ''}`} style={{ '--arrangement-viewport-h': `${arrangementViewportHeight}px` } as React.CSSProperties} onPointerEnter={() => { arrangementHoverRef.current = true }} onPointerLeave={() => { arrangementHoverRef.current = false }} onClick={() => setMenu(null)} onScroll={event => setArrangementScrollTop((event.target as HTMLDivElement).scrollTop)}>
       <div className="arrangement-content" style={{ height: arrangementContentHeight }} onDragEnter={onMediaDragOver} onDragOver={onMediaDragOver} onDrop={event => { void onMediaDrop(event) }} onDragLeave={onMediaDragLeave}>
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu} />
         {vocalRenderOverlays.map(overlay => {

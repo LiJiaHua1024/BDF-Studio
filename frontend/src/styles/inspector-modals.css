@@ -376,16 +376,18 @@
   margin-top: 2px;
 }
 
+.video-export-editor .video-export-button,
 .video-export-button {
-  background: var(--bdf-accent) !important;
-  border-color: var(--bdf-accent-hover) !important;
-  color: #ffffff !important;
+  background: var(--bdf-accent);
+  border-color: var(--bdf-accent-hover);
+  color: #ffffff;
   height: 30px;
   font-weight: 700;
 }
 
+.video-export-editor .video-export-button:hover,
 .video-export-button:hover {
-  background: var(--bdf-accent-hover) !important;
+  background: var(--bdf-accent-hover);
 }
 
 .karaoke-style-editor {
@@ -655,18 +657,20 @@
   color: var(--bdf-text-primary);
 }
 
+.video-composer .video-composer-generate,
 .video-composer-generate {
   height: 28px;
   padding: 0 12px;
   border-radius: var(--bdf-radius-md);
-  border: 1px solid var(--bdf-accent-hover) !important;
-  background: var(--bdf-accent) !important;
-  color: #ffffff !important;
+  border: 1px solid var(--bdf-accent-hover);
+  background: var(--bdf-accent);
+  color: #ffffff;
   font-weight: 600;
 }
 
+.video-composer .video-composer-generate:hover:not(:disabled),
 .video-composer-generate:hover:not(:disabled) {
-  background: var(--bdf-accent-hover) !important;
+  background: var(--bdf-accent-hover);
 }
 
 .job-reveal-button,
