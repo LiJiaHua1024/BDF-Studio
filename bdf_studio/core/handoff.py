@@ -20,6 +20,8 @@ import soundfile as sf
 from bdf_studio.core.audio import read_audio
 from bdf_studio.core.crossfade import apply_automatic_crossfades
 from bdf_studio.core.desktop_files import copy_file_atomic
+from bdf_studio.core.desktop_logging import redact_log_text
+from bdf_studio.core.runtime_diagnostics import _redact_string_paths
 from bdf_studio.core.models import (
     AudioClip,
     Project,
@@ -466,7 +468,8 @@ class HandoffService:
         return event
 
     def record_error(self, operation: str, error: Exception | str) -> dict[str, Any]:
-        return self._record_event("handoff_error", {"operation": operation, "error": str(error)})
+        sanitized = redact_log_text(_redact_string_paths(str(error)))
+        return self._record_event("handoff_error", {"operation": operation, "error": sanitized})
 
     def _remember_mirror_locked(self, key: str, signature: tuple[int, int]) -> None:
         if key not in self._mirrored and len(self._mirrored) >= 1024:
@@ -588,12 +591,13 @@ class HandoffService:
             # A deleted/invalid hotfolder must be truthful without turning the
             # daemon watcher into an SSE error flood. Status continues to expose
             # directory_error; repeated scan failures are rate-limited here.
+            sanitized_err = redact_log_text(_redact_string_paths(str(exc)))
             duplicate_recent = False
             with self._lock:
                 for event in reversed(self._recent_events):
                     if event.get("type") != "handoff_error" or event.get("payload", {}).get("operation") != "scan":
                         continue
-                    duplicate_recent = event.get("payload", {}).get("error") == str(exc) and time.time() - float(event.get("time") or 0) < 30
+                    duplicate_recent = event.get("payload", {}).get("error") == sanitized_err and time.time() - float(event.get("time") or 0) < 30
                     break
             if not duplicate_recent:
                 self.record_error("scan", exc)
@@ -693,7 +697,7 @@ class HandoffService:
             return None
         source = Path(job.output_path)
         if not source.is_file():
-            self.record_error("mirror_render", f"completed render output is missing: {source}")
+            self.record_error("mirror_render", f"completed render output is missing: {source.name}")
             return None
         try:
             root = self.configured_directory()
@@ -741,7 +745,7 @@ class HandoffService:
             return None
         source_path = Path(source)
         if not source_path.is_file():
-            self.record_error("mirror_export", f"completed export output is missing: {source_path}")
+            self.record_error("mirror_export", f"completed export output is missing: {source_path.name}")
             return None
         try:
             root = self.configured_directory()

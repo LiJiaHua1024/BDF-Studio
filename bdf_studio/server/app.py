@@ -308,6 +308,7 @@ from bdf_studio.exporters.master import (
     export_compressed_master,
     export_lyrics_video,
     export_master_wav,
+    export_media_root_fence,
     export_stems_zip,
     karaoke_lyric_phrases,
     render_lyrics_cover_frame,
@@ -2129,9 +2130,11 @@ async def install_system_soundfont(request: SoundFontInstallRequest) -> dict[str
     try:
         return await asyncio.to_thread(_run)
     except RuntimeError as exc:
-        raise HTTPException(409, str(exc)) from exc
+        sanitized = redact_log_text(_redact_string_paths(str(exc)))
+        raise HTTPException(409, sanitized) from exc
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        sanitized = redact_log_text(_redact_string_paths(str(exc)))
+        raise HTTPException(422, sanitized) from exc
     except Exception as exc:
         sanitized = redact_log_text(_redact_string_paths(str(exc)))
         raise HTTPException(422, f"SoundFont installation failed: {sanitized}") from exc
@@ -2864,7 +2867,13 @@ def desktop_export_project(payload: DesktopExportRequest, request: Request) -> d
 def _handoff_http_error(exc: Exception):
     if isinstance(exc, HTTPException):
         return exc
-    return HTTPException(422, str(exc))
+    return HTTPException(422, redact_log_text(_redact_string_paths(str(exc))))
+
+
+def _sanitize_handoff_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    if not is_remote_mode():
+        return payload
+    return _redact_value(payload)
 
 
 @app.get("/api/handoff/status")
@@ -2921,7 +2930,7 @@ def create_handoff_package(payload: HandoffProjectRequest) -> dict[str, Any]:
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
         _require_handoff_root_allowed(root)
-        return export_handoff_package(get_project(payload.project_id), root)
+        return _sanitize_handoff_payload(export_handoff_package(get_project(payload.project_id), root))
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
 
@@ -2933,7 +2942,7 @@ def create_handoff_stems(payload: HandoffProjectRequest) -> dict[str, Any]:
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
         _require_handoff_root_allowed(root)
-        return prepare_stems_handoff(get_project(payload.project_id), root)
+        return _sanitize_handoff_payload(prepare_stems_handoff(get_project(payload.project_id), root))
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
 
@@ -2945,7 +2954,7 @@ def create_handoff_rendered_vocal(payload: HandoffRenderedVocalRequest) -> dict[
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
         _require_handoff_root_allowed(root)
-        return prepare_rendered_vocal_track(get_project(payload.project_id), payload.track_id, root)
+        return _sanitize_handoff_payload(prepare_rendered_vocal_track(get_project(payload.project_id), payload.track_id, root))
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
 
@@ -2957,7 +2966,7 @@ def create_handoff_clip(payload: HandoffClipRequest) -> dict[str, Any]:
         if root is None:
             raise ValueError("configure and enable a handoff directory first")
         _require_handoff_root_allowed(root)
-        return prepare_clip_handoff(get_project(payload.project_id), payload.track_id, payload.kind, payload.clip_id, root)
+        return _sanitize_handoff_payload(prepare_clip_handoff(get_project(payload.project_id), payload.track_id, payload.kind, payload.clip_id, root))
     except Exception as exc:
         raise _handoff_http_error(exc) from exc
 
@@ -3524,15 +3533,31 @@ def _enforce_remote_project_security(project: Project, existing: Project | None 
 
 
 def _merge_stale_external_edits(current: Project, incoming: Project) -> Project:
-    """Preserve non-conflicting external CLI/MCP additions when a stale whole-project PUT arrives."""
+    """Preserve non-conflicting external CLI/MCP edits when a stale whole-project PUT arrives."""
     incoming_tracks = {track.id: track for track in incoming.tracks}
     for current_track in current.tracks:
         incoming_track = incoming_tracks.get(current_track.id)
         if incoming_track is None:
             continue
-        existing_note_ids = {note.id for note in incoming_track.notes}
+        incoming_notes_by_id = {note.id: note for note in incoming_track.notes}
+        existing_note_ids = set(incoming_notes_by_id.keys())
         for cur_note in current_track.notes:
-            if cur_note.id in existing_note_ids:
+            inc_note = incoming_notes_by_id.get(cur_note.id)
+            if inc_note is not None:
+                # Preserve external CLI/MCP lyric/phoneme/pronunciation updates on unmoved notes.
+                if (
+                    inc_note.start_ticks == cur_note.start_ticks
+                    and inc_note.duration_ticks == cur_note.duration_ticks
+                    and inc_note.pitch == cur_note.pitch
+                ):
+                    if cur_note.lyric != inc_note.lyric:
+                        inc_note.lyric = cur_note.lyric
+                    if cur_note.lyric_verses != inc_note.lyric_verses:
+                        inc_note.lyric_verses = dict(cur_note.lyric_verses)
+                    if cur_note.phonemes != inc_note.phonemes:
+                        inc_note.phonemes = [p.model_copy(deep=True) for p in cur_note.phonemes]
+                    if cur_note.language != inc_note.language:
+                        inc_note.language = cur_note.language
                 continue
             if incoming_track.type == TrackType.VOCAL:
                 overlaps = any(
@@ -3544,6 +3569,13 @@ def _merge_stale_external_edits(current: Project, incoming: Project) -> Project:
             incoming_track.notes.append(cur_note.model_copy(deep=True))
             existing_note_ids.add(cur_note.id)
         incoming_track.notes.sort(key=lambda n: (n.start_ticks, n.pitch, n.id))
+
+        existing_breath_ids = {breath.id for breath in incoming_track.breaths}
+        for cur_breath in current_track.breaths:
+            if cur_breath.id not in existing_breath_ids:
+                incoming_track.breaths.append(cur_breath.model_copy(deep=True))
+                existing_breath_ids.add(cur_breath.id)
+        incoming_track.breaths.sort(key=lambda b: (b.start_ticks, b.id))
 
         existing_vc_ids = {vc.id for vc in incoming_track.vocal_clips}
         for cur_vc in current_track.vocal_clips:
@@ -3571,6 +3603,44 @@ def _merge_stale_external_edits(current: Project, incoming: Project) -> Project:
             if cur_mc.id not in existing_mc_ids:
                 incoming_track.midi_clips.append(cur_mc.model_copy(deep=True))
                 existing_mc_ids.add(cur_mc.id)
+
+    # Preserve externally added/updated chord_track clips
+    if current.chord_track and current.chord_track.clips:
+        inc_chord_clips = incoming.chord_track.clips
+        inc_chord_by_id = {clip.id: clip for clip in inc_chord_clips}
+        for cur_cclip in current.chord_track.clips:
+            existing_cc = inc_chord_by_id.get(cur_cclip.id)
+            if existing_cc is not None:
+                if cur_cclip.chords != existing_cc.chords:
+                    existing_cc.chords = [ch.model_copy(deep=True) for ch in cur_cclip.chords]
+                continue
+            overlaps = any(
+                cur_cclip.start_ticks < other.start_ticks + other.duration_ticks
+                and cur_cclip.start_ticks + cur_cclip.duration_ticks > other.start_ticks
+                for other in inc_chord_clips
+            )
+            if not overlaps:
+                inc_chord_clips.append(cur_cclip.model_copy(deep=True))
+                inc_chord_by_id[cur_cclip.id] = inc_chord_clips[-1]
+        inc_chord_clips.sort(key=lambda c: (c.start_ticks, c.id))
+        if current.chord_track.visible and inc_chord_clips:
+            incoming.chord_track.visible = True
+
+    # Preserve externally added tempo_map points and signature_map entries
+    if current.tempo_map:
+        inc_tempo_ticks = {int(pt.ticks) for pt in incoming.tempo_map}
+        for cur_pt in current.tempo_map:
+            if int(cur_pt.ticks) not in inc_tempo_ticks:
+                incoming.tempo_map.append(cur_pt.model_copy(deep=True))
+                inc_tempo_ticks.add(int(cur_pt.ticks))
+        incoming.tempo_map.sort(key=lambda pt: pt.ticks)
+    if current.signature_map:
+        inc_sig_bars = {int(pt.bar) for pt in incoming.signature_map}
+        for cur_sig in current.signature_map:
+            if int(cur_sig.bar) not in inc_sig_bars:
+                incoming.signature_map.append(cur_sig.model_copy(deep=True))
+                inc_sig_bars.add(int(cur_sig.bar))
+        incoming.signature_map.sort(key=lambda pt: pt.bar)
 
     existing_bus_ids = {bus.id for bus in incoming.buses}
     for cur_bus in current.buses:
@@ -7424,60 +7494,66 @@ def _write_project_export(
     if parsed_track_ids and fmt not in {"mid", "ufdata"}:
         raise HTTPException(422, "track_ids is currently supported only for MIDI/UFDATA score-range export")
     export_dir.mkdir(parents=True, exist_ok=True)
+    allowed_export_roots = (
+        (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT)
+        if is_remote_mode()
+        else (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT, store.root.parent)
+    )
     try:
-        if fmt == "wav":
-            path = export_dir / f"{safe_title}.wav"
-            export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
-            if sf.info(str(path)).frames == 0:
-                path.unlink(missing_ok=True)
-                raise ValueError("project contains no audible or rendered audio frames to export")
-        elif fmt == "stems":
-            path = export_dir / f"{safe_title}_stems.zip"
-            export_stems_zip(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
-        elif fmt in {"mp3", "flac", "ogg"}:
-            path = export_dir / f"{safe_title}.{fmt}"
-            export_compressed_master(project, path, fmt, start_ticks=start_ticks, end_ticks=end_ticks)
-        elif fmt == "mp4":
-            # CLI/MCP karaoke export always renders the current master. REST must follow
-            # the same contract: reusing a same-title cached WAV here silently burns stale
-            # audio into videos after the project is edited.
-            with tempfile.TemporaryDirectory(prefix="bdf_studio_mp4_master_") as temporary:
-                wav = Path(temporary) / "master.wav"
-                export_master_wav(project, wav)
-                path = export_dir / f"{safe_title}.mp4"
-                export_lyrics_video(project, wav, path)
-        elif fmt == "video":
-            settings = VideoExportSettings(
-                file_type=file_type,
-                video_codec=video_codec,
-                audio_codec=audio_codec,
-                width=width,
-                height=height,
-                frame_rate=frame_rate,
-                video_bitrate=video_bitrate,
-                audio_bitrate=audio_bitrate,
-                use_source_codecs=use_source_codecs,
-            )
-            suffix = settings.file_type
-            path = export_dir / f"{safe_title}_video.{suffix}"
-            export_project_video(project, path, range_mode=range_mode, settings=settings, start_ticks=start_ticks, end_ticks=end_ticks)
-        elif fmt in mapping:
-            func, path = mapping[fmt]
-            export_project_value = project
-            if start_ticks is not None and fmt in {"mid", "ufdata"}:
-                selected_track_ids = parsed_track_ids if parsed_track_ids else None
-                if selected_track_ids is not None:
-                    known_ids = {track.id for track in project.tracks}
-                    unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
-                    if unknown:
-                        raise HTTPException(422, f"unknown score export track ids: {', '.join(unknown)}")
-                export_project_value = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
-            if fmt == "ufdata":
-                func(export_project_value, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+        with export_media_root_fence(allowed_export_roots):
+            if fmt == "wav":
+                path = export_dir / f"{safe_title}.wav"
+                export_master_wav(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
+                if sf.info(str(path)).frames == 0:
+                    path.unlink(missing_ok=True)
+                    raise ValueError("project contains no audible or rendered audio frames to export")
+            elif fmt == "stems":
+                path = export_dir / f"{safe_title}_stems.zip"
+                export_stems_zip(project, path, start_ticks=start_ticks, end_ticks=end_ticks)
+            elif fmt in {"mp3", "flac", "ogg"}:
+                path = export_dir / f"{safe_title}.{fmt}"
+                export_compressed_master(project, path, fmt, start_ticks=start_ticks, end_ticks=end_ticks)
+            elif fmt == "mp4":
+                # CLI/MCP karaoke export always renders the current master. REST must follow
+                # the same contract: reusing a same-title cached WAV here silently burns stale
+                # audio into videos after the project is edited.
+                with tempfile.TemporaryDirectory(prefix="bdf_studio_mp4_master_") as temporary:
+                    wav = Path(temporary) / "master.wav"
+                    export_master_wav(project, wav)
+                    path = export_dir / f"{safe_title}.mp4"
+                    export_lyrics_video(project, wav, path)
+            elif fmt == "video":
+                settings = VideoExportSettings(
+                    file_type=file_type,
+                    video_codec=video_codec,
+                    audio_codec=audio_codec,
+                    width=width,
+                    height=height,
+                    frame_rate=frame_rate,
+                    video_bitrate=video_bitrate,
+                    audio_bitrate=audio_bitrate,
+                    use_source_codecs=use_source_codecs,
+                )
+                suffix = settings.file_type
+                path = export_dir / f"{safe_title}_video.{suffix}"
+                export_project_video(project, path, range_mode=range_mode, settings=settings, start_ticks=start_ticks, end_ticks=end_ticks)
+            elif fmt in mapping:
+                func, path = mapping[fmt]
+                export_project_value = project
+                if start_ticks is not None and fmt in {"mid", "ufdata"}:
+                    selected_track_ids = parsed_track_ids if parsed_track_ids else None
+                    if selected_track_ids is not None:
+                        known_ids = {track.id for track in project.tracks}
+                        unknown = [track_id for track_id in selected_track_ids if track_id not in known_ids]
+                        if unknown:
+                            raise HTTPException(422, f"unknown score export track ids: {', '.join(unknown)}")
+                    export_project_value = slice_project_score_range(project, start_ticks, end_ticks, track_ids=selected_track_ids)
+                if fmt == "ufdata":
+                    func(export_project_value, path, include_lyrics=include_lyrics, include_phonemes=include_phonemes, merge_tracks=merge_tracks)
+                else:
+                    func(export_project_value, path)
             else:
-                func(export_project_value, path)
-        else:
-            raise HTTPException(400, f"unsupported export format: {fmt}")
+                raise HTTPException(400, f"unsupported export format: {fmt}")
     except HTTPException:
         raise
     except (ValueError, RuntimeError) as exc:
@@ -7686,8 +7762,14 @@ def lyrics_cover_frame(project_id: str, request: LyricsCoverPreviewRequest):
                 start_tick = 0
                 end_tick = preview_project.seconds_to_ticks(0.9)
             actual_start = preview_project.ticks_to_seconds(start_tick)
-            export_master_wav(preview_project, wav, start_ticks=start_tick, end_ticks=end_tick)
-            render_lyrics_cover_frame(preview_project, wav, png, master_start_seconds=actual_start)
+            preview_roots = (
+                (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT)
+                if is_remote_mode()
+                else (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT, store.root.parent)
+            )
+            with export_media_root_fence(preview_roots):
+                export_master_wav(preview_project, wav, start_ticks=start_tick, end_ticks=end_tick)
+                render_lyrics_cover_frame(preview_project, wav, png, master_start_seconds=actual_start)
             payload = png.read_bytes()
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
