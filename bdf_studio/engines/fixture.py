@@ -156,7 +156,7 @@ class FixtureMusicEngine:
         require_fixture_enabled()
         if cancellation is not None and cancellation.cancelled:
             raise JobCancelled("render job cancelled")
-        sr = 24000
+        sr = 48000
         n = int(max(1.0, duration) * sr)
         t = np.arange(n) / sr
         beat_hz = bpm / 60.0
@@ -171,7 +171,7 @@ class FixtureMusicEngine:
         require_fixture_enabled()
         if cancellation is not None and cancellation.cancelled:
             raise JobCancelled("render job cancelled")
-        sr = 24000
+        sr = 48000
         n = int(max(0.25, duration) * sr)
         t = np.arange(n) / sr
         beat_hz = bpm / 60.0
@@ -197,6 +197,8 @@ class FixtureMusicEngine:
 
     def text_to_music(self, output_path: Path, caption: str, duration: float, bpm: float, lyrics: str = "[Instrumental]", cancellation=None, progress=None) -> Path:
         require_fixture_enabled()
+        if cancellation is not None and cancellation.cancelled:
+            raise JobCancelled("render job cancelled")
         delay = float(env_get("BDF_STUDIO_CI_FIXTURE_DELAY_SECONDS", "0") or 0)
         if delay > 0:
             deadline = time.time() + delay
@@ -204,7 +206,7 @@ class FixtureMusicEngine:
                 if cancellation is not None and cancellation.cancelled:
                     raise JobCancelled("render job cancelled")
                 time.sleep(min(0.05, deadline - time.time()))
-        sr = 24000
+        sr = 48000
         n = int(max(1.0, duration) * sr)
         t = np.arange(n) / sr
         beat_hz = bpm / 60.0

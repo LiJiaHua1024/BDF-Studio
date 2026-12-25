@@ -8,11 +8,16 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 from bdf_studio.core.models import Project
 from bdf_studio.core.platform_utils import atomic_replace, subprocess_no_window_kwargs
 from bdf_studio.core.video import validate_video_track
-from bdf_studio.exporters.master import export_master_wav
+from bdf_studio.exporters.master import (
+    _ALLOWED_EXPORT_MEDIA_ROOTS,
+    _resolve as _resolve_master_media_path,
+    export_master_wav,
+)
 
 VIDEO_EXPORT_CONTAINERS = {"mp4", "mov", "webm"}
 VIDEO_EXPORT_VIDEO_CODECS = {"h264", "hevc", "vp8", "vp9"}
@@ -47,9 +52,8 @@ class VideoExportSettings:
     use_source_codecs: bool = False
 
 
-def _resolve(path_value: str) -> Path:
-    path = Path(path_value)
-    return path if path.is_absolute() else Path.cwd() / path
+def _resolve(path_value: str, *, allowed_roots: Sequence[Path] | None = None) -> Path:
+    return _resolve_master_media_path(path_value, allowed_roots=allowed_roots)
 
 
 def probe_video_export_source(path: Path) -> dict:

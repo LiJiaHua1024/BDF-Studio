@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from bdf_studio.core.editing import (
+    AUTOMATION_KEYS,
     crop_audio_clip_temporal_metadata,
     split_note_object,
     validate_project,
@@ -2099,9 +2100,14 @@ def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str
         if not copied:
             continue
         source_lane_points: dict[str, list[EnvelopePoint]] = {}
-        for lane in CLIP_VOCAL_CONTROL_LANES:
+        for lane in AUTOMATION_KEYS:
             collected: list[EnvelopePoint] = []
-            for source_owner in [*(clip.automation for clip in (track.vocal_clips or []) if not clip.disabled), track.automation]:
+            owners = (
+                [*(clip.automation for clip in (track.vocal_clips or []) if not clip.disabled), track.automation]
+                if lane in CLIP_VOCAL_CONTROL_LANES
+                else [track.automation, *(clip.automation for clip in (track.vocal_clips or []) if not clip.disabled)]
+            )
+            for source_owner in owners:
                 pts = list(getattr(source_owner, lane))
                 if not pts:
                     continue
@@ -2143,11 +2149,14 @@ def duplicate_arrangement_time_range(project: Project, media_track_ids: list[str
                 for pt in pts:
                     shifted = pt.model_copy(deep=True)
                     shifted.ticks = int(shifted.ticks) + range_delta
-                    containing = [
-                        clip for clip in pasted_clips
-                        if int(clip.start_ticks) <= int(shifted.ticks) <= int(clip.start_ticks) + int(clip.duration_ticks)
-                    ]
-                    owner = containing[-1].automation if containing else track.automation
+                    if lane in CLIP_VOCAL_CONTROL_LANES:
+                        containing = [
+                            clip for clip in pasted_clips
+                            if int(clip.start_ticks) <= int(shifted.ticks) <= int(clip.start_ticks) + int(clip.duration_ticks)
+                        ]
+                        owner = containing[-1].automation if containing else track.automation
+                    else:
+                        owner = track.automation
                     setattr(owner, lane, _upsert_automation_point(list(getattr(owner, lane)), shifted))
         if source_breaths:
             for breath in source_breaths:
@@ -2191,8 +2200,17 @@ def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: 
     midi_changed = 0
     vocal_changed = 0
     target_disabled = bool(disabled)
+    frozen_intersecting: list[str] = []
     for track in working.tracks:
         if track.frozen is not None:
+            has_frozen_hit = (
+                any(int(clip.start_ticks) < end and int(clip.start_ticks) + audio_clip_duration(working, clip) > start for clip in track.clips)
+                or any(int(clip.start_ticks) < end and int(clip.start_ticks) + int(clip.duration_ticks) > start for clip in (track.midi_clips or []))
+                or any(int(vclip.start_ticks) < end and int(vclip.start_ticks) + int(vclip.duration_ticks) > start for vclip in (track.vocal_clips or []))
+                or (int(track.frozen.duration_ticks) > 0 and 0 < end and int(track.frozen.duration_ticks) > start)
+            )
+            if has_frozen_hit:
+                frozen_intersecting.append(track.name)
             continue
         next_audio = []
         for clip in track.clips:
@@ -2236,6 +2254,8 @@ def set_clip_time_range_disabled(project: Project, start_ticks: int, end_ticks: 
                         piece.disabled = target_disabled
                         vocal_changed += 1
                 track.vocal_clips = pieces
+    if audio_changed == 0 and midi_changed == 0 and vocal_changed == 0 and frozen_intersecting:
+        raise FrozenTrackLockError(f'track "{frozen_intersecting[0]}" is frozen; unfreeze it before editing clips')
     validate_project(working)
     working.touch()
     working_tracks = {track.id: track for track in working.tracks}

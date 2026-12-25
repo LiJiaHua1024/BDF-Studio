@@ -8,7 +8,10 @@ import tempfile
 import unicodedata
 import uuid
 import zipfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+from typing import Iterator, Sequence
 
 import numpy as np
 import soundfile as sf
@@ -59,9 +62,47 @@ from bdf_studio.core.vocal_rendering import (
 )
 
 
-def _resolve(path_value: str) -> Path:
-    path = Path(path_value)
-    return path if path.is_absolute() else Path.cwd() / path
+_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]{1,15}:")
+_ALLOWED_EXPORT_MEDIA_ROOTS: ContextVar[tuple[Path, ...] | None] = ContextVar(
+    "bdf_studio_export_allowed_media_roots",
+    default=None,
+)
+
+
+def _normalize_allowed_roots(roots: Sequence[Path] | None) -> tuple[Path, ...] | None:
+    if roots is None:
+        return None
+    resolved: list[Path] = []
+    for root in roots:
+        try:
+            resolved.append(Path(root).expanduser().resolve())
+        except OSError:
+            continue
+    return tuple(resolved)
+
+
+@contextmanager
+def export_media_root_fence(roots: Sequence[Path]) -> Iterator[None]:
+    token = _ALLOWED_EXPORT_MEDIA_ROOTS.set(_normalize_allowed_roots(roots))
+    try:
+        yield
+    finally:
+        _ALLOWED_EXPORT_MEDIA_ROOTS.reset(token)
+
+
+def _resolve(path_value: str, *, allowed_roots: Sequence[Path] | None = None) -> Path:
+    raw = str(path_value or "").strip()
+    if not raw or "\x00" in raw:
+        raise ValueError("media path is empty or contains invalid null characters")
+    if _URI_SCHEME_RE.match(raw) and not (len(raw) >= 3 and raw[0].isalpha() and raw[1] == ":" and raw[2] in ("\\", "/")):
+        raise ValueError(f"unsupported URI scheme in media path: {raw.split(':', 1)[0]}")
+    path = Path(raw)
+    resolved = (path if path.is_absolute() else Path.cwd() / path).resolve()
+    roots = _normalize_allowed_roots(allowed_roots) if allowed_roots is not None else _ALLOWED_EXPORT_MEDIA_ROOTS.get()
+    if roots is not None:
+        if not any(resolved == root or resolved.is_relative_to(root) for root in roots):
+            raise ValueError("media path is outside allowed workspace data directories")
+    return resolved
 
 
 
@@ -319,7 +360,7 @@ def _track_has_audible_source(project: Project, track) -> bool:
         return False
     if frozen_track_is_fresh(project, track):
         state = track.frozen
-        if state is not None and resolve_media_path(state.audio_path).exists():
+        if state is not None and _resolve(state.audio_path).exists():
             return True
     if getattr(track, "type", None) is not None and track.type.value == "midi":
         if any(not clip.disabled and bool(clip.notes) for clip in track.midi_clips or []):
@@ -742,7 +783,7 @@ def _frozen_cache_buffer(project: Project, track, sample_rate: int, apply_track_
     state = track.frozen
     if state is None:
         return None
-    path = resolve_media_path(state.audio_path)
+    path = _resolve(state.audio_path)
     if not path.exists():
         return None
     try:
@@ -1675,7 +1716,7 @@ def _write_vinyl_png(path: Path, size: int, accent: str, primary: str) -> None:
 
 def _write_annulus_mask_png(path: Path, size: int) -> None:
     center = (size - 1) / 2.0
-    inner = size * 0.415
+    inner = size * 0.365
     outer = size * 0.49
     feather = max(1.5, size * 0.008)
 
@@ -1696,7 +1737,7 @@ def _write_annulus_mask_png(path: Path, size: int) -> None:
 def _write_annulus_guide_png(path: Path, size: int, hex_color: str) -> None:
     red, green, blue = _rgb(hex_color)
     center = (size - 1) / 2.0
-    inner = size * 0.422
+    inner = size * 0.370
     outer = size * 0.488
     feather = max(1.5, size * 0.006)
 
@@ -1734,13 +1775,16 @@ def _write_aurora_ribbon_png(path: Path, width: int, height: int, hex_color: str
     red, green, blue = _rgb(hex_color)
 
     def pixel(x: int, y: int) -> bytes:
+        if y == 0 or y == height - 1:
+            return bytes((red, green, blue, 0))
         u = x / max(1, width - 1)
         v = y / max(1, height - 1)
         wave_center = 0.5 + 0.16 * math.sin(u * math.tau + 0.6) + 0.08 * math.cos(u * math.tau * 2.0)
         dist = (v - wave_center) / 0.22
         v_falloff = math.exp(-0.5 * dist * dist)
+        edge_fade = max(0.0, math.sin(v * math.pi)) ** 1.5
         h_shimmer = 0.65 + 0.35 * (0.5 + 0.5 * math.sin(u * math.pi))
-        alpha = int(round(max(0.0, min(255.0, peak_alpha * v_falloff * h_shimmer))))
+        alpha = int(round(max(0.0, min(255.0, peak_alpha * v_falloff * edge_fade * h_shimmer))))
         return bytes((red, green, blue, alpha))
 
     _write_png_rgba(path, width, height, pixel)

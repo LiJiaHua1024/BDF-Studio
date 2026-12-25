@@ -123,10 +123,15 @@ def _is_loopback_host_env() -> bool:
         return False
 
 
+_WIN_PATH_STOP_WORDS = (
+    r"failed|error|warning|not|is|was|were|at|in|on|for|with|from|to|by|and|or|"
+    r"missing|denied|invalid|returned|exited|exists|found|cannot|could|did"
+)
 _EMBEDDED_WIN_SPACED_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?:Users|Program Files(?: \(x86\))?|Documents and Settings)[\\/]"
-    r"(?:[A-Z][A-Za-z0-9._-]*(?:\s+[A-Z][A-Za-z0-9._-]*)*)"
-    r"(?:[\\/][^\s;),\"'<>|*?\r\n\t]+)*"
+    r"(?:[^\s\\/;,\"'<>|*?\r\n\t]+(?:\s+(?!(?:" + _WIN_PATH_STOP_WORDS + r")\b)[^\s\\/;,\"'<>|*?\r\n\t]+)*)"
+    r"(?:[\\/][^\s;),\"'<>|*?\r\n\t]+)*",
+    re.IGNORECASE,
 )
 _EMBEDDED_WIN_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_])[A-Za-z]:(?![\\/]{2})[\\/](?:[^\\/;\r\n\"'<>|*?\t]+[\\/])*[^\s;),\"'<>|*?\r\n\t]+"
