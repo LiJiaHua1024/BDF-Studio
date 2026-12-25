@@ -81,11 +81,154 @@ fn redact_token_value_in_place(input: &str, marker: &str) -> String {
     out
 }
 
+fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => true,
+        "about" => matches!(url.as_str(), "about:blank" | "about:srcdoc"),
+        "http" => matches!(
+            url.host_str(),
+            Some("127.0.0.1" | "localhost" | "[::1]" | "tauri.localhost")
+        ),
+        "https" => matches!(url.host_str(), Some("tauri.localhost")),
+        _ => false,
+    }
+}
+
+fn is_path_delimiter(b: u8) -> bool {
+    matches!(
+        b,
+        b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}' | b'<' | b'>'
+    )
+}
+
+fn is_path_stop_word(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "failed"
+            | "error"
+            | "warning"
+            | "not"
+            | "is"
+            | "was"
+            | "were"
+            | "at"
+            | "in"
+            | "on"
+            | "for"
+            | "with"
+            | "from"
+            | "to"
+            | "by"
+            | "and"
+            | "or"
+            | "missing"
+            | "denied"
+            | "invalid"
+            | "returned"
+            | "exited"
+    )
+}
+
+fn consume_path_span(input: &str, start: usize, quoted: Option<u8>, allow_spaced_tail: bool) -> usize {
+    let bytes = input.as_bytes();
+    let mut j = start;
+    if let Some(q) = quoted {
+        while j < bytes.len() && bytes[j] != q && bytes[j] != b'\r' && bytes[j] != b'\n' {
+            j += 1;
+        }
+        return j;
+    }
+    while j < bytes.len() && !is_path_delimiter(bytes[j]) {
+        if bytes[j] == b'\t' {
+            break;
+        }
+        if bytes[j] == b' ' {
+            // Peek ahead across spaces to see if another path separator belongs to this same path
+            let mut k = j + 1;
+            let mut saw_sep = false;
+            let mut next_word_end = k;
+            while next_word_end < bytes.len()
+                && bytes[next_word_end] != b' '
+                && bytes[next_word_end] != b'\t'
+                && !is_path_delimiter(bytes[next_word_end])
+            {
+                next_word_end += 1;
+            }
+            while k < bytes.len() && !is_path_delimiter(bytes[k]) && bytes[k] != b'\t' {
+                if bytes[k] == b'\\' || bytes[k] == b'/' {
+                    saw_sep = true;
+                    break;
+                }
+                if bytes[k] == b':' && k + 1 < bytes.len() && (bytes[k + 1] == b'\\' || bytes[k + 1] == b'/') {
+                    break;
+                }
+                k += 1;
+            }
+            if saw_sep {
+                j += 1;
+                continue;
+            }
+            // Also check if the space-separated final segment is a filename with extension or user-dir second token
+            if next_word_end > j + 1 {
+                let next_word = &input[j + 1..next_word_end];
+                let looks_like_file = next_word
+                    .rsplit_once('.')
+                    .map(|(stem, ext)| {
+                        !stem.is_empty()
+                            && !ext.is_empty()
+                            && ext.len() <= 8
+                            && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                    .unwrap_or(false);
+                if looks_like_file
+                    || (allow_spaced_tail
+                        && !is_path_stop_word(next_word)
+                        && !next_word.contains('=')
+                        && !next_word.contains(':'))
+                {
+                    j = next_word_end;
+                    continue;
+                }
+            }
+            break;
+        }
+        j += 1;
+    }
+    j
+}
+
 fn redact_absolute_paths(input: &str) -> String {
+    const UNIX_ROOT_PREFIXES: &[&str] = &[
+        "/Users/",
+        "/home/",
+        "/opt/",
+        "/var/",
+        "/tmp/",
+        "/etc/",
+        "/usr/",
+        "/root/",
+        "/mnt/",
+        "/srv/",
+        "/Volumes/",
+        "/Library/",
+        "/Applications/",
+        "/private/",
+        "/System/",
+        "/proc/",
+        "/run/",
+        "/nix/",
+    ];
+
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
+        let prev = if i > 0 { Some(bytes[i - 1]) } else { None };
+        let quoted = match prev {
+            Some(b'"') => Some(b'"'),
+            Some(b'\'') => Some(b'\''),
+            _ => None,
+        };
         // Match Windows drive path: [A-Za-z]:\ or [A-Za-z]:/ (not preceded by URL scheme chars)
         if i + 2 < bytes.len()
             && bytes[i].is_ascii_alphabetic()
@@ -93,31 +236,25 @@ fn redact_absolute_paths(input: &str) -> String {
             && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
             && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
         {
-            let mut j = i + 3;
-            while j < bytes.len()
-                && !matches!(bytes[j], b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}')
-            {
-                if bytes[j] == b' ' {
-                    // Stop at whitespace unless followed by another path segment? Keep simple and safe: stop at whitespace.
-                    break;
-                }
-                j += 1;
-            }
+            let rest_lower = input[i..].to_ascii_lowercase();
+            let is_user_dir = rest_lower[2..].starts_with("\\users\\")
+                || rest_lower[2..].starts_with("/users/");
+            let j = consume_path_span(input, i + 3, quoted, is_user_dir);
             out.push_str("<redacted-path>");
             i = j;
             continue;
         }
-        // Match Unix home paths (/Users/... or /home/...)
+        // Match Unix absolute filesystem paths (never match inside URLs like https://host/opt/...)
         let rest = &input[i..];
-        if (rest.starts_with("/Users/") || rest.starts_with("/home/"))
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+        let valid_unix_boundary = match prev {
+            None => true,
+            Some(b) => !b.is_ascii_alphanumeric() && b != b'/' && b != b'.' && b != b'-' && b != b'_',
+        };
+        if valid_unix_boundary
+            && UNIX_ROOT_PREFIXES.iter().any(|prefix| rest.starts_with(prefix))
         {
-            let mut j = i + 1;
-            while j < bytes.len()
-                && !matches!(bytes[j], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}')
-            {
-                j += 1;
-            }
+            let is_user_dir = rest.starts_with("/Users/") || rest.starts_with("/home/");
+            let j = consume_path_span(input, i + 1, quoted, is_user_dir);
             out.push_str("<redacted-path>");
             i = j;
             continue;
@@ -125,6 +262,118 @@ fn redact_absolute_paths(input: &str) -> String {
         let ch = rest.chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
+    }
+    out
+}
+
+fn is_python_exception_line(trimmed: &str) -> Option<&str> {
+    let colon = trimmed.find(':')?;
+    let head = &trimmed[..colon];
+    if head.is_empty() || head.len() > 96 {
+        return None;
+    }
+    let valid_ident = head
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+    if !valid_ident {
+        return None;
+    }
+    let class_name = head.rsplit('.').next()?;
+    let starts_upper = class_name
+        .bytes()
+        .next()
+        .map(|b| b.is_ascii_uppercase())
+        .unwrap_or(false);
+    if starts_upper && (class_name.ends_with("Error") || class_name.ends_with("Exception")) {
+        Some(head)
+    } else {
+        None
+    }
+}
+
+fn redact_lyric_fields(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        let lower = rest.to_ascii_lowercase();
+        let mut best: Option<(usize, usize)> = None;
+        for pat in [
+            "\"lyrics\"",
+            "\"lyric\"",
+            "'lyrics'",
+            "'lyric'",
+            "lyrics",
+            "lyric",
+            "歌词",
+        ] {
+            let search_haystack = if pat.is_ascii() { lower.as_str() } else { rest };
+            if let Some(pos) = search_haystack.find(pat) {
+                let end = pos + pat.len();
+                let before_ok = if pat.is_ascii() && !pat.starts_with('"') && !pat.starts_with('\'') {
+                    pos == 0 || !rest.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                } else {
+                    true
+                };
+                if !before_ok {
+                    continue;
+                }
+                let after = &rest[end..];
+                let ws = after.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+                let after_ws = &after[ws..];
+                let sep_len = if after_ws.starts_with('=') || after_ws.starts_with(':') {
+                    1
+                } else if after_ws.starts_with('：') {
+                    '：'.len_utf8()
+                } else {
+                    0
+                };
+                if sep_len > 0 {
+                    let candidate = (pos, end + ws + sep_len);
+                    if best.map_or(true, |b| candidate.0 < b.0) {
+                        best = Some(candidate);
+                    }
+                }
+            }
+        }
+        let Some((_pos, sep_end)) = best else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..sep_end]);
+        let after_sep = &rest[sep_end..];
+        let ws2 = after_sep.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+        out.push_str(&after_sep[..ws2]);
+        let val = &after_sep[ws2..];
+        if val.starts_with('"') || val.starts_with('\'') {
+            let q = val.as_bytes()[0];
+            out.push(q as char);
+            out.push_str("[REDACTED_LYRICS]");
+            let mut k = 1usize;
+            let vb = val.as_bytes();
+            while k < vb.len() {
+                if vb[k] == b'\\' && k + 1 < vb.len() {
+                    k += 2;
+                    continue;
+                }
+                if vb[k] == q {
+                    out.push(q as char);
+                    k += 1;
+                    break;
+                }
+                k += 1;
+            }
+            rest = &val[k..];
+        } else {
+            let mut k = 0usize;
+            for (idx, ch) in val.char_indices() {
+                if matches!(ch, ',' | ';' | '}' | ']' | ')' | '\r' | '\n') {
+                    break;
+                }
+                k = idx + ch.len_utf8();
+            }
+            out.push_str("[REDACTED_LYRICS]");
+            rest = &val[k..];
+        }
     }
     out
 }
@@ -141,16 +390,33 @@ fn redact_log_line(raw: &str) -> String {
     if check.starts_with("File \"") && check.contains("\", line ") {
         return "[redacted stack frame]".to_string();
     }
+    if let Some(exc_name) = is_python_exception_line(check) {
+        return format!("{exc_name}: [redacted exception]");
+    }
     let mut s = trimmed.to_string();
     for marker in [
         "X-BDF-Studio-Desktop-Token:",
         "X-BDF-Studio-Token:",
         "Authorization: Bearer ",
         "Bearer ",
+        "access_token=",
+        "access_token:",
+        "desktop_token=",
+        "desktop_token:",
+        "api_key=",
+        "api_key:",
+        "apikey=",
+        "apikey:",
         "token=",
+        "token:",
+        "secret=",
+        "secret:",
+        "password=",
+        "password:",
     ] {
         s = redact_token_value_in_place(&s, marker);
     }
+    s = redact_lyric_fields(&s);
     redact_absolute_paths(&s)
 }
 
@@ -1629,7 +1895,8 @@ async fn desktop_open_subwindow(
         .center()
         .decorations(false)
         .shadow(true)
-        .zoom_hotkeys_enabled(true);
+        .zoom_hotkeys_enabled(true)
+        .on_navigation(|nav_url| is_allowed_navigation_url(nav_url));
     #[cfg(target_os = "windows")]
     let builder = apply_optional_cdp_options(builder);
     builder.build().map_err(|e| e.to_string())?;
@@ -1896,7 +2163,8 @@ pub fn run() {
                 .first()
                 .cloned()
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing main window config"))?;
-            let main_builder = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?;
+            let main_builder = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
+                .on_navigation(|nav_url| is_allowed_navigation_url(nav_url));
             #[cfg(target_os = "windows")]
             let main_builder = apply_optional_cdp_options(main_builder);
             main_builder.build()?;
@@ -2665,12 +2933,16 @@ mod tests {
     #[test]
     fn redact_log_line_scrubs_tokens_tracebacks_and_paths() {
         let redacted = super::redact_log_line(
-            "Leak ?token=SECRET123 Bearer BEARER456 X-BDF-Studio-Token: HDR789 at C:\\Users\\Alice\\file.pt",
+            "Leak ?token=SECRET123 Bearer BEARER456 X-BDF-Studio-Token: HDR789 token: BARE999 at C:\\Users\\John Doe\\音频\\secret.pt and /opt/cuda/lib64",
         );
         assert!(!redacted.contains("SECRET123"));
         assert!(!redacted.contains("BEARER456"));
         assert!(!redacted.contains("HDR789"));
-        assert!(!redacted.contains("Alice"));
+        assert!(!redacted.contains("BARE999"));
+        assert!(!redacted.contains("John"));
+        assert!(!redacted.contains("Doe"));
+        assert!(!redacted.contains("secret.pt"));
+        assert!(!redacted.contains("/opt/cuda"));
         assert_eq!(
             super::redact_log_line("Traceback (most recent call last):"),
             "[redacted traceback]"
@@ -2679,6 +2951,46 @@ mod tests {
             super::redact_log_line("  File \"C:\\Users\\Alice\\app.py\", line 42, in run"),
             "[redacted stack frame]"
         );
+        let exc_line = super::redact_log_line("RuntimeError: bad secret C:\\Users\\Alice\\x.pt");
+        assert_eq!(exc_line, "RuntimeError: [redacted exception]");
+        let lyric_line = super::redact_log_line("payload {\"lyric\": \"秘密歌词\", \"pitch\": 60} lyrics: hidden words");
+        assert!(!lyric_line.contains("秘密歌词"));
+        assert!(!lyric_line.contains("hidden words"));
+        let mirror_line = super::redact_log_line("Mirror ready: https://hf-mirror.com/opt/models");
+        assert!(mirror_line.contains("https://hf-mirror.com/opt/models"));
+    }
+
+    #[test]
+    fn navigation_guard_allows_loopback_and_blocks_external_origins() {
+        for allowed in [
+            "http://127.0.0.1:54321/?desktop=1",
+            "http://localhost:8000/",
+            "http://[::1]:8000/",
+            "http://tauri.localhost/index.html",
+            "https://tauri.localhost/index.html",
+            "tauri://localhost/index.html",
+            "about:blank",
+        ] {
+            let url = tauri::Url::parse(allowed).expect("valid allowed url");
+            assert!(
+                super::is_allowed_navigation_url(&url),
+                "expected allowed url: {allowed}"
+            );
+        }
+        for blocked in [
+            "https://evil.example.com/",
+            "http://example.com/",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "https://127.0.0.1:8000/",
+        ] {
+            let url = tauri::Url::parse(blocked).expect("valid blocked url");
+            assert!(
+                !super::is_allowed_navigation_url(&url),
+                "expected blocked url: {blocked}"
+            );
+        }
     }
 
     #[test]

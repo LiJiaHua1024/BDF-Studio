@@ -198,6 +198,95 @@
       word-break: break-all;
       user-select: text;
     }
+    button:focus-visible,
+    .logs-toggle:focus-visible,
+    .splash-close-btn:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+    .splash-close-btn:active {
+      background: rgba(200, 16, 32, 0.96);
+      color: #ffffff;
+    }
+    button:hover {
+      background: #273a57;
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+    button.primary:hover {
+      filter: brightness(1.06);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .progress-fill[data-indeterminate="true"] {
+      opacity: 0.92;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .progress-fill {
+        transition: none;
+      }
+      .logs-chevron {
+        transition: none;
+      }
+    }
+    @media (prefers-contrast: more) {
+      :root {
+        --border: rgba(0, 200, 255, 0.65);
+        --text-muted: #c8def5;
+      }
+      .splash-card {
+        border-width: 2px;
+      }
+      button {
+        border-color: rgba(255, 255, 255, 0.45);
+      }
+    }
+    @media (forced-colors: active) {
+      .splash-dragbar {
+        border-bottom: 1px solid CanvasText;
+      }
+      .splash-card {
+        border: 1px solid CanvasText;
+        box-shadow: none;
+      }
+      .progress-track {
+        border: 1px solid CanvasText;
+      }
+      .progress-fill {
+        background: Highlight;
+        forced-color-adjust: none;
+      }
+      .error-box {
+        border: 1px solid CanvasText;
+      }
+      button,
+      .splash-close-btn,
+      .logs-toggle {
+        border: 1px solid ButtonText;
+      }
+      pre {
+        border: 1px solid CanvasText;
+      }
+    }
+    @media (max-width: 560px) {
+      .splash-card {
+        padding: 20px 18px 18px;
+      }
+      .brand-row {
+        gap: 12px;
+      }
+      .brand-row svg {
+        width: 44px;
+        height: 44px;
+      }
+      h1 {
+        font-size: 18px;
+      }
+      .actions-row {
+        flex-wrap: wrap;
+      }
+    }
   </style>
 </head>
 <body>
@@ -260,95 +349,6 @@
     </div>
   </main>
 
-  <script>
-    const statusEl = document.getElementById('status-text');
-    const progressEl = document.getElementById('progress-fill');
-    const errorEl = document.getElementById('error-box');
-    const actionsEl = document.getElementById('actions-row');
-    const logsEl = document.getElementById('tech-logs');
-    const retryBtn = document.getElementById('retry-btn');
-    const logsDirBtn = document.getElementById('logs-dir-btn');
-    const splashDragbar = document.getElementById('splash-dragbar');
-    const splashCloseBtn = document.getElementById('splash-close-btn');
-
-    function invoke(cmd, args) {
-      const api = window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__.core : window.__TAURI_INTERNALS__;
-      return api ? api.invoke(cmd, args || {}) : Promise.reject(new Error('Tauri IPC unavailable'));
-    }
-
-    if (splashDragbar) {
-      splashDragbar.addEventListener('mousedown', (event) => {
-        if (event.button !== 0 || event.target.closest('button')) return;
-        invoke('desktop_start_dragging').catch(() => {});
-      });
-    }
-    if (splashCloseBtn) {
-      splashCloseBtn.addEventListener('click', () => {
-        invoke('desktop_close').catch(() => window.close());
-      });
-    }
-    const logsDisclosure = document.getElementById('logs-disclosure');
-    const logsToggle = document.getElementById('logs-toggle');
-    if (logsDisclosure && logsToggle && logsEl) {
-      logsToggle.addEventListener('click', () => {
-        const next = logsDisclosure.getAttribute('data-open') !== 'true';
-        logsDisclosure.setAttribute('data-open', next ? 'true' : 'false');
-        logsToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
-        logsEl.hidden = !next;
-      });
-    }
-    window.addEventListener('contextmenu', (event) => {
-      if (event.target && event.target.closest && event.target.closest('pre')) return;
-      event.preventDefault();
-    });
-
-    function sanitizeSplashError(raw) {
-      const text = String(raw || '')
-        .replace(/Traceback \(most recent call last\):[\s\S]*/i, 'Local engine encountered a startup error. Open logs for details.')
-        .replace(/(token=|Bearer\s+|X-BDF-Studio-(?:Desktop-)?Token:\s*)[^\s&"',;)]+/gi, '$1[REDACTED]')
-        .replace(/\s+/g, ' ')
-        .trim();
-      return text.length > 320 ? text.slice(0, 317) + '...' : text;
-    }
-
-    async function pollState() {
-      try {
-        const status = await invoke('get_backend_status');
-        if (status) {
-          statusEl.textContent = status.message || statusEl.textContent;
-          const pct = Math.max(8, Math.min(100, Math.round((status.progress || 0.25) * 100)));
-          progressEl.style.width = pct + '%';
-          if (status.error) {
-            errorEl.textContent = sanitizeSplashError(status.error);
-            errorEl.classList.add('visible');
-            actionsEl.classList.add('visible');
-          } else {
-            errorEl.classList.remove('visible');
-            actionsEl.classList.remove('visible');
-          }
-        }
-        const logs = await invoke('get_startup_logs');
-        if (Array.isArray(logs) && logs.length) {
-          logsEl.textContent = logs.join('\n');
-          logsEl.scrollTop = logsEl.scrollHeight;
-        }
-      } catch (_err) {
-        // Keep polling gently during startup.
-      }
-    }
-
-    retryBtn.addEventListener('click', () => {
-      errorEl.classList.remove('visible');
-      actionsEl.classList.remove('visible');
-      invoke('retry_backend_start').catch(() => {});
-    });
-
-    logsDirBtn.addEventListener('click', () => {
-      invoke('open_startup_log_dir').catch(() => {});
-    });
-
-    pollState();
-    window.setInterval(pollState, 350);
-  </script>
+  <script src="splash.js"></script>
 </body>
 </html>
