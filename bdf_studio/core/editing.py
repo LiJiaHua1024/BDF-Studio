@@ -1632,18 +1632,15 @@ def set_automation_lane(project: Project, track_id: str, lane: str, points: list
         # mutating disabled clips. Redistribute points by active clip containment
         # so a later replacement cannot leave stale active clip points behind.
         active_clips = [clip for clip in (track.vocal_clips or []) if not clip.disabled]
-        all_clip_starts = {int(clip.start_ticks) for clip in (track.vocal_clips or [])}
         setattr(track.automation, lane, [])
         for clip in active_clips:
             setattr(clip.automation, lane, [])
         for point in parsed:
             pt_tick = int(point.ticks)
-            containing = []
-            for clip in active_clips:
-                c_start = int(clip.start_ticks)
-                c_end = c_start + int(clip.duration_ticks)
-                if c_start <= pt_tick < c_end or (pt_tick == c_end and c_end not in all_clip_starts):
-                    containing.append(clip)
+            containing = [
+                clip for clip in active_clips
+                if int(clip.start_ticks) <= pt_tick < int(clip.start_ticks) + int(clip.duration_ticks)
+            ]
             target = containing[-1].automation if containing else track.automation
             getattr(target, lane).append(point.model_copy(deep=True))
         for owner in [track.automation, *[clip.automation for clip in active_clips]]:

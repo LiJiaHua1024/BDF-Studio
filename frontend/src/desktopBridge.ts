@@ -35,12 +35,10 @@ export function parseSubWindowParams(search: string): ParsedSubWindowParams {
   const kind = VALID_SUBWINDOW_KINDS.has(rawKind) ? (rawKind as SubWindowKind) : null
   const rawProject = (params.get('project') || '').trim()
   const projectId = rawProject && !rawProject.includes('..') && SAFE_PROJECT_ID_RE.test(rawProject) ? rawProject : null
-  const wantsDesktop = params.get('desktop') === '1'
-  const isDesktop = typeof window === 'undefined' ? wantsDesktop : (wantsDesktop && isTauriDesktop())
   return {
     kind,
     projectId,
-    isDesktop,
+    isDesktop: params.get('desktop') === '1',
   }
 }
 
