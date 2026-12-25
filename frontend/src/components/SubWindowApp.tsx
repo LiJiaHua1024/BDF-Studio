@@ -107,7 +107,7 @@ function mergeIdCollections<T extends { id: string }>(
   const remoteById = new Map(remoteList.map(item => [item.id, item]))
   const orderedIds: string[] = []
   const seen = new Set<string>()
-  for (const list of [localList, remoteList, baseList]) {
+  for (const list of [remoteList, localList]) {
     for (const item of list) {
       if (!seen.has(item.id)) {
         seen.add(item.id)
@@ -798,8 +798,11 @@ export default function SubWindowApp(props: Props) {
                 setProjectRef(payloadToSave)
               }
             }
-          } catch {
-            // Transient fetch failure should not block saving local state cleanly below.
+          } catch (fetchErr: any) {
+            if (saveVersionRef.current === versionAtSchedule) {
+              setError(fetchErr?.message || String(fetchErr))
+            }
+            return
           }
           pendingSseProjectRef.current = null
           const saved = await api.saveProject(payloadToSave)

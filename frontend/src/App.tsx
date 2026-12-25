@@ -882,6 +882,11 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
     master_effects: project.master_effects || [],
     room_size: project.room_size || 'studio_8',
     chord_track: project.chord_track || null,
+    chord_solo_silenced: Boolean(
+      project.chord_track?.clips?.length
+      && !project.chord_track.mute
+      && (project.tracks.some(track => track.solo) || project.video_track?.solo),
+    ),
     video_track: project.video_track
       ? {
         mute: Boolean(project.video_track.mute),
@@ -905,9 +910,6 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
       : null,
     buses: (project.buses || []).map(bus => ({
       id: bus.id,
-      mute: bus.mute,
-      volume: bus.volume,
-      pan: bus.pan,
       effects: bus.effects || [],
       output_target: bus.output_target || 'master',
       sends: bus.sends || [],
@@ -917,10 +919,6 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
       frozen: track.frozen ? { audio_clip_id: track.frozen.audio_clip_id, audio_path: track.frozen.audio_path, source_hash: track.frozen.source_hash } : null,
       room_x: track.room_x || 0,
       room_distance: track.room_distance || 0,
-      mute: track.mute,
-      solo: track.solo,
-      volume: track.volume,
-      pan: track.pan,
       output_target: track.output_target || 'master',
       sends: track.sends || [],
       effects: track.effects || [],
@@ -973,11 +971,27 @@ function playbackAudioSnapshot(project: Project, addLayerAudition: AddLayerAudit
   })
 }
 
+interface LiveTrackMixNodes {
+  gate: GainNode
+  volume: GainNode
+  panner: StereoPannerNode
+  hasVolumeAuto: boolean
+  hasPanAuto: boolean
+}
+
+interface LiveBusMixNodes {
+  mute: GainNode
+  volume: GainNode
+  panner: StereoPannerNode
+}
+
 interface PlaybackGraph {
   project: Project
   sources: (AudioBufferSourceNode | OscillatorNode)[]
   transitionGains: GainNode[]
   analysers: Record<string, AnalyserNode>
+  liveTrackNodes: Record<string, LiveTrackMixNodes>
+  liveBusNodes: Record<string, LiveBusMixNodes>
   routingDelayNodes: DelayNode[]
   maxRoutingDelaySeconds: number
   masterAnalyser?: AnalyserNode
@@ -1006,6 +1020,8 @@ interface PlaybackState {
   startToken?: object
   generation: number
   analysers: Record<string, AnalyserNode>
+  liveTrackNodes?: Record<string, LiveTrackMixNodes>
+  liveBusNodes?: Record<string, LiveBusMixNodes>
   routingDelayNodes: DelayNode[]
   maxRoutingDelaySeconds: number
   masterAnalyser?: AnalyserNode
@@ -2848,11 +2864,30 @@ export default function App() {
     const base = transactionBase.current
     const current = projectRef.current
     clearTransactionState()
-    if (base && current && base.id === current.id) {
-      setProject(base)
-      projectRef.current = base
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
     }
-  }, [])
+    if (base && current && base.id === current.id) {
+      const serverDiverged = inFlightSaveRef.current
+        || (
+          serverBaseProjectRef.current?.id === base.id
+          && undoTransactionSignature(serverBaseProjectRef.current) !== undoTransactionSignature(base)
+        )
+      const restored = serverDiverged
+        ? {
+            ...clone(base),
+            updated_at: Math.max(Number(base.updated_at || 0), serverUpdatedAtRef.current + 0.001, Date.now() / 1000),
+          }
+        : base
+      setProject(restored)
+      projectRef.current = restored
+      if (serverDiverged) {
+        localDirtySeqRef.current += 1
+        scheduleSave(restored)
+      }
+    }
+  }, [scheduleSave])
   endTransactionRef.current = endTransaction
 
   const reconcileMidiSelection = useCallback((target: Project) => {
@@ -4185,19 +4220,20 @@ export default function App() {
           const at = item.startContextTime + ticksToSeconds(item.project, clickTick) - transportStartSeconds
           if (item.endContextTime !== undefined && at >= item.endContextTime - 0.0005) break
           if (at > horizon) break
-          if (at < ctx.currentTime + 0.01 || item.scheduled.has(clickTick)) continue
+          if (at < ctx.currentTime - 0.002 || item.scheduled.has(clickTick)) continue
+          const clickAt = Math.max(ctx.currentTime + 0.001, at)
           item.scheduled.add(clickTick)
           const osc = ctx.createOscillator()
           const gain = ctx.createGain()
           const downbeat = Math.abs(clickTick - clickBarStart) < 0.5
           osc.frequency.value = downbeat ? 1760 : 1175
-          gain.gain.setValueAtTime(0.0001, at)
-          gain.gain.exponentialRampToValueAtTime(downbeat ? 0.22 : 0.14, at + 0.003)
-          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.055)
+          gain.gain.setValueAtTime(0.0001, clickAt)
+          gain.gain.exponentialRampToValueAtTime(downbeat ? 0.22 : 0.14, clickAt + 0.003)
+          gain.gain.exponentialRampToValueAtTime(0.0001, clickAt + 0.055)
           osc.connect(gain).connect(ctx.destination)
-          metronomeNodes.current.push({ sessionId: item.id, osc, gain, at, end: at + 0.075 })
-          osc.start(at)
-          osc.stop(at + 0.065)
+          metronomeNodes.current.push({ sessionId: item.id, osc, gain, at: clickAt, end: clickAt + 0.075 })
+          osc.start(clickAt)
+          osc.stop(clickAt + 0.065)
         }
         for (const tickValue of Array.from(item.scheduled)) {
           const at = item.startContextTime + ticksToSeconds(item.project, tickValue) - transportStartSeconds
@@ -4263,7 +4299,8 @@ export default function App() {
   const commitPendingLoopGraph = useCallback(() => {
     const pending = playback.current.pendingGraph
     const meta = pendingLoopRestart.current
-    if (!pending || !meta) return false
+    const activeCtx = playback.current.ctx
+    if (!pending || !meta || !activeCtx || activeCtx.state === 'closed') return false
     const oldMasterAnalyser = playback.current.masterAnalyser
     const oldMasterSplitter = playback.current.masterSplitter
     const oldMasterLeftAnalyser = playback.current.masterLeftAnalyser
@@ -4279,6 +4316,8 @@ export default function App() {
     playback.current.sources = pending.sources
     playback.current.transitionGains = pending.transitionGains
     playback.current.analysers = pending.analysers
+    playback.current.liveTrackNodes = pending.liveTrackNodes
+    playback.current.liveBusNodes = pending.liveBusNodes
     playback.current.routingDelayNodes = pending.routingDelayNodes
     playback.current.maxRoutingDelaySeconds = pending.maxRoutingDelaySeconds
     playback.current.masterAnalyser = pending.masterAnalyser
@@ -4291,7 +4330,7 @@ export default function App() {
     playback.current.startContextTime = meta.boundaryClock
     playback.current.timingProject = pending.project
     playback.current.meterOwner = pending.meterOwner
-    playback.current.startMs = performance.now() - Math.max(0, ((playback.current.ctx?.currentTime || meta.boundaryClock) - meta.boundaryClock) * 1000)
+    playback.current.startMs = performance.now() - Math.max(0, (activeCtx.currentTime - meta.boundaryClock) * 1000)
     playback.current.pendingGraph = undefined
     pendingLoopRestart.current = null
     pending.startGuidePump?.()
@@ -4320,6 +4359,8 @@ export default function App() {
     }
     unregisterCompressorMeters(playback.current.meterOwner)
     playback.current.meterOwner = undefined
+    playback.current.liveTrackNodes = undefined
+    playback.current.liveBusNodes = undefined
     playback.current.sources.forEach(source => { try { source.stop() } catch {} })
     playback.current.routingDelayNodes.forEach(node => { try { node.disconnect() } catch {} })
     playback.current.routingDelayNodes = []
@@ -4664,9 +4705,12 @@ export default function App() {
         }],
       } as any)
     }
-    const rendered = renderedTracks.filter(track => !track.mute && (track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length)))
+    const playable = renderedTracks.filter(track => track.playbackSources.length || (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length))
+    const rendered = playable.filter(track => !track.mute)
     const anySolo = targetProject.tracks.some(track => track.solo) || Boolean(targetProject.video_track?.solo)
     const audible = rendered.filter(track => (!anySolo || track.solo) || track.id === 'bdf-studio-add-layer-audition')
+    const isTrackAudibleNow = (track: { id: string; mute?: boolean; solo?: boolean }) =>
+      track.id === 'bdf-studio-add-layer-audition' || (!track.mute && (!anySolo || Boolean(track.solo)))
     const ctx = await ensureRunningContextWithRebuild({
       acquire: playbackContext,
       ensureRunning: ensurePlaybackContextRunning,
@@ -4694,7 +4738,7 @@ export default function App() {
       playback.current.timingProject = targetProject
     }
     const decodeFailures: string[] = []
-    const tracksAndBuffers = await Promise.all(audible.flatMap(track => track.playbackSources.map(async sourceSpec => {
+    const tracksAndBuffers = await Promise.all(playable.flatMap(track => track.playbackSources.map(async sourceSpec => {
       const url = renderFileUrl(sourceSpec.path)
       if (!url || !ctx) return null
       try {
@@ -4712,6 +4756,8 @@ export default function App() {
       : null
     if (isStale()) return false
     const nextAnalysers: Record<string, AnalyserNode> = {}
+    const nextLiveTrackNodes: Record<string, LiveTrackMixNodes> = {}
+    const nextLiveBusNodes: Record<string, LiveBusMixNodes> = {}
     const meterOwner = {}
     const decodedTrackIds = new Set(tracksAndBuffers.flatMap(item => item ? [item.track.id] : []))
     if (decodeFailures.length > 0 && decodedTrackIds.size === 0 && !chordBuffer && !audible.some(track => (track.type === 'midi' && (track.midi_clips || []).some(clip => !clip.disabled && (clip.notes || []).length)) || vocalTrackUsesGuidePreview(track, track.playbackSources.length))) {
@@ -4908,6 +4954,7 @@ export default function App() {
       volume.connect(panner).connect(analyser)
       busGraphs.set(bus.id, { input, output: analyser })
       nextAnalysers[bus.id] = analyser
+      nextLiveBusNodes[bus.id] = { mute: input, volume, panner }
     }
     for (const bus of orderedBuses) {
       const graph = busGraphs.get(bus.id)
@@ -4922,6 +4969,8 @@ export default function App() {
       volume.gain.value = track.volume
       const panner = ctx.createStereoPanner()
       panner.pan.value = track.pan
+      const muteGate = ctx.createGain()
+      muteGate.gain.value = isTrackAudibleNow(track) ? 1 : 0
       scheduleTrackMixAutomation(volume.gain, ctx, targetProject, track, 'volume', track.volume, scheduleOffsetSeconds, baseClock)
       scheduleTrackMixAutomation(panner.pan, ctx, targetProject, track, 'pan', track.pan, scheduleOffsetSeconds, baseClock)
       const analyser = ctx.createAnalyser()
@@ -4940,9 +4989,16 @@ export default function App() {
         }
       }
       effectChainTail(ctx, roomTail, track.effects, undefined, meterOwner).connect(volume)
-      volume.connect(panner).connect(analyser)
+      volume.connect(panner).connect(muteGate).connect(analyser)
       connectOwnerOutputs(track, analyser)
       nextAnalysers[track.id] = analyser
+      nextLiveTrackNodes[track.id] = {
+        gate: muteGate,
+        volume,
+        panner,
+        hasVolumeAuto: Boolean(track.automation?.volume?.length),
+        hasPanAuto: Boolean(track.automation?.pan?.length),
+      }
       trackInputs.set(track.id, input)
       return input
     }
@@ -5076,7 +5132,7 @@ export default function App() {
         try { gain.disconnect() } catch {}
       }
     }
-    for (const track of audible) {
+    for (const track of playable) {
       if (track.type !== 'midi') continue
       let midiTransitionGain: GainNode | null = null
       const ensureMidiTransitionGain = () => {
@@ -5188,7 +5244,7 @@ export default function App() {
       velocity: number
       filter: BiquadFilterNode
     }[] = []
-    for (const track of audible) {
+    for (const track of playable) {
       if (!vocalTrackUsesGuidePreview(track, track.playbackSources.length)) continue
       const filter = ctx.createBiquadFilter()
       filter.type = 'lowpass'
@@ -5299,6 +5355,8 @@ export default function App() {
       sources: nextSources,
       transitionGains: nextTransitionGains,
       analysers: nextAnalysers,
+      liveTrackNodes: nextLiveTrackNodes,
+      liveBusNodes: nextLiveBusNodes,
       routingDelayNodes: nextRoutingDelayNodes,
       maxRoutingDelaySeconds,
       masterAnalyser,
@@ -5313,6 +5371,10 @@ export default function App() {
       startGuidePump,
     }
     if (deferred) {
+      if (isStale() || !playback.current.ctx || playback.current.ctx.state === 'closed') {
+        cleanupUncommittedGraph()
+        return false
+      }
       stopActiveSourcesAt(baseClock)
       capMetronomeSessionsAt(baseClock)
       playback.current.pendingGraph = graph
@@ -5327,6 +5389,8 @@ export default function App() {
       playback.current.sources = nextSources
       playback.current.transitionGains = nextTransitionGains
       playback.current.analysers = nextAnalysers
+      playback.current.liveTrackNodes = nextLiveTrackNodes
+      playback.current.liveBusNodes = nextLiveBusNodes
       playback.current.routingDelayNodes = nextRoutingDelayNodes
       playback.current.maxRoutingDelaySeconds = maxRoutingDelaySeconds
       playback.current.masterAnalyser = masterAnalyser
@@ -5403,6 +5467,47 @@ export default function App() {
   }, [playing, schedulePlayback, stopPlaybackAudio, selectedVocalClipId])
 
   seekTransportRef.current = seekTransport
+
+  // Apply live track/bus mute, solo, volume, and pan smoothly without tearing down AudioBufferSourceNodes.
+  useEffect(() => {
+    if (!playing || !project) return
+    const ctx = playback.current.ctx
+    if (!ctx || ctx.state === 'closed') return
+    const now = ctx.currentTime
+    const anySolo = project.tracks.some(track => track.solo) || Boolean(project.video_track?.solo)
+    const applyNodes = (
+      trackNodes?: Record<string, LiveTrackMixNodes>,
+      busNodes?: Record<string, LiveBusMixNodes>,
+    ) => {
+      if (trackNodes) {
+        for (const track of project.tracks) {
+          const nodes = trackNodes[track.id]
+          if (!nodes) continue
+          const audibleNow = !track.mute && (!anySolo || Boolean(track.solo))
+          try { nodes.gate.gain.setTargetAtTime(audibleNow ? 1 : 0, now, 0.01) } catch {}
+          if (!nodes.hasVolumeAuto) {
+            try { nodes.volume.gain.setTargetAtTime(Math.max(0, Math.min(2, track.volume)), now, 0.012) } catch {}
+          }
+          if (!nodes.hasPanAuto) {
+            try { nodes.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, track.pan)), now, 0.012) } catch {}
+          }
+        }
+      }
+      if (busNodes) {
+        for (const bus of project.buses || []) {
+          const nodes = busNodes[bus.id]
+          if (!nodes) continue
+          try { nodes.mute.gain.setTargetAtTime(bus.mute ? 0 : 1, now, 0.01) } catch {}
+          try { nodes.volume.gain.setTargetAtTime(Math.max(0, Math.min(2, bus.volume)), now, 0.012) } catch {}
+          try { nodes.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, bus.pan)), now, 0.012) } catch {}
+        }
+      }
+    }
+    applyNodes(playback.current.liveTrackNodes, playback.current.liveBusNodes)
+    if (playback.current.pendingGraph) {
+      applyNodes(playback.current.pendingGraph.liveTrackNodes, playback.current.pendingGraph.liveBusNodes)
+    }
+  }, [playing, project])
 
   useEffect(() => {
     if (!playing || !project) {
@@ -7346,10 +7451,19 @@ export default function App() {
                 const current = projectRef.current
                 const incoming = crossWindowConflict.incoming
                 if (!current) return
-                const { merged } = mergeCrossWindowProjects(serverBaseProjectRef.current, current, incoming)
+                const { merged, conflicts } = mergeCrossWindowProjects(serverBaseProjectRef.current, current, incoming)
+                const knownConflicts = new Set(crossWindowConflict.conflicts)
+                const unseenConflicts = conflicts.filter(field => !knownConflicts.has(field))
+                if (unseenConflicts.length > 0) {
+                  const nextConflict = { projectId: incoming.id, incoming, conflicts }
+                  crossWindowConflictRef.current = nextConflict
+                  setCrossWindowConflict(nextConflict)
+                  return
+                }
                 recordServerSnapshot(incoming)
                 crossWindowConflictRef.current = null
                 setCrossWindowConflict(null)
+                setError('')
                 setProjectRef(merged)
                 applyLoopFromProject(merged)
                 localDirtySeqRef.current += 1
@@ -7360,7 +7474,7 @@ export default function App() {
             </button>
           </div>
         )}
-        {error && (
+        {error && !crossWindowConflict && (
           <div className="error-banner global" onClick={() => setError("")}>
             {formatRuntimeMessage(error, locale)}
           </div>

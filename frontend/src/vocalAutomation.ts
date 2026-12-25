@@ -27,18 +27,25 @@ export function vocalClipAutomationBounds(track: Track, clipId: string | undefin
   return { start, end }
 }
 
+function clipContainsAutomationTick(cStart: number, cEnd: number, tick: number, allClipStarts: ReadonlySet<number>): boolean {
+  if (tick < cStart) return false
+  if (tick < cEnd) return true
+  return tick === cEnd && !allClipStarts.has(cEnd)
+}
+
 export function vocalAutomationPointsForLane(track: Track, clipId: string | undefined, lane: keyof VocalAutomation): EnvelopePoint[] {
   if (lane === 'volume' || lane === 'pan') return ((track.automation as any)?.[lane] || []) as EnvelopePoint[]
+  const allClipStarts = new Set((track.vocal_clips || []).map(item => Number(item.start_ticks)))
   const clip = clipId ? (track.vocal_clips || []).find(item => item.id === clipId) : undefined
   if (clip) {
     const cStart = Number(clip.start_ticks)
     const cEnd = cStart + Number(clip.duration_ticks)
     const byTick = new Map<number, EnvelopePoint>()
     for (const pt of ((track.automation as any)?.[lane] || []) as EnvelopePoint[]) {
-      if (pt.ticks >= cStart && pt.ticks <= cEnd) byTick.set(pt.ticks, pt)
+      if (clipContainsAutomationTick(cStart, cEnd, pt.ticks, allClipStarts)) byTick.set(pt.ticks, pt)
     }
     for (const pt of ((clip.automation as any)?.[lane] || []) as EnvelopePoint[]) {
-      if (pt.ticks >= cStart && pt.ticks <= cEnd) byTick.set(pt.ticks, pt)
+      if (clipContainsAutomationTick(cStart, cEnd, pt.ticks, allClipStarts)) byTick.set(pt.ticks, pt)
     }
     return Array.from(byTick.values()).sort((a, b) => a.ticks - b.ticks)
   }
@@ -51,7 +58,7 @@ export function vocalAutomationPointsForLane(track: Track, clipId: string | unde
       const cStart = Number(vc.start_ticks)
       const cEnd = cStart + Number(vc.duration_ticks)
       for (const pt of ((vc.automation as any)?.[lane] || []) as EnvelopePoint[]) {
-        if (pt.ticks >= cStart && pt.ticks <= cEnd) byTick.set(pt.ticks, pt)
+        if (clipContainsAutomationTick(cStart, cEnd, pt.ticks, allClipStarts)) byTick.set(pt.ticks, pt)
       }
     }
     return Array.from(byTick.values()).sort((a, b) => a.ticks - b.ticks)
@@ -63,9 +70,10 @@ export function writeVocalAutomationLanePoints(track: Track, clipId: string | un
   if (clipId && lane !== 'volume' && lane !== 'pan' && !(track.vocal_clips || []).some(item => item.id === clipId)) {
     return
   }
+  const allClipStarts = new Set((track.vocal_clips || []).map(item => Number(item.start_ticks)))
   const bounds = vocalClipAutomationBounds(track, clipId, lane)
   const boundedPoints = bounds
-    ? points.filter(pt => pt.ticks >= bounds.start && pt.ticks <= bounds.end)
+    ? points.filter(pt => clipContainsAutomationTick(bounds.start, bounds.end, pt.ticks, allClipStarts))
     : points
   ;(vocalAutomationTargetForLane(track, clipId, lane) as any)[lane] = boundedPoints
   if (lane === 'volume' || lane === 'pan') return
@@ -75,7 +83,7 @@ export function writeVocalAutomationLanePoints(track: Track, clipId: string | un
     const cEnd = bounds.end
     const trackLane = (track.automation as any)?.[lane] as EnvelopePoint[] | undefined
     if (Array.isArray(trackLane) && trackLane.length > 0) {
-      ;(track.automation as any)[lane] = trackLane.filter(pt => pt.ticks < cStart || pt.ticks > cEnd)
+      ;(track.automation as any)[lane] = trackLane.filter(pt => !clipContainsAutomationTick(cStart, cEnd, pt.ticks, allClipStarts))
     }
     return
   }

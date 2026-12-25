@@ -27,15 +27,20 @@ export function isFramelessDesktopChrome(search?: string): boolean {
   return parseDesktopChromeMode(window.location.search) === 'frameless'
 }
 
+const SAFE_PROJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
 export function parseSubWindowParams(search: string): ParsedSubWindowParams {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const rawKind = (params.get('window') || '').trim().toLowerCase()
   const kind = VALID_SUBWINDOW_KINDS.has(rawKind) ? (rawKind as SubWindowKind) : null
   const rawProject = (params.get('project') || '').trim()
+  const projectId = rawProject && !rawProject.includes('..') && SAFE_PROJECT_ID_RE.test(rawProject) ? rawProject : null
+  const wantsDesktop = params.get('desktop') === '1'
+  const isDesktop = typeof window === 'undefined' ? wantsDesktop : (wantsDesktop && isTauriDesktop())
   return {
     kind,
-    projectId: rawProject || null,
-    isDesktop: params.get('desktop') === '1',
+    projectId,
+    isDesktop,
   }
 }
 
