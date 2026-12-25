@@ -434,5 +434,7 @@ export const TRACKS_MIXER_ZH_CN: Record<string, string> = {
   'Save failed; please retry saving before inserting a native plugin.': '保存失败；请先重试保存，再插入原生插件。',
   'Save failed; could not sync latest arrangement edits before server operation': '保存失败；在执行服务端操作前未能同步最新的编排编辑',
   'Failed to save pending project changes before server operation': '在执行服务端操作前未能保存待提交的工程修改',
+  'Connect MIDI devices in the main studio window': '请在主工作台窗口连接 MIDI 设备',
+  'Realtime FX meters and EQ spectrum are active in the main studio window.': '实时效果电平表与 EQ 频谱仅在主工作台窗口运行。',
 }
 

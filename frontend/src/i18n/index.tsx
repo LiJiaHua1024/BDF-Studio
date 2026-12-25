@@ -156,13 +156,23 @@ export function formatRuntimeMessage(raw: string | undefined | null, locale: UiL
     ) || lines[lines.length - 1]
     compact = lead && lead !== tail ? `${lead}: ${tail}` : tail
   } else {
-    compact = lines.slice(0, 2).join(' ')
+    compact = lines.slice(0, 3).join(' ')
   }
   const redacted = compact
+    .replace(/([?&]token=)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(Authorization\s*:\s*Bearer\s+)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(\bBearer\s+)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(X-BDF-Studio-(?:Desktop-)?Token\s*:\s*)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(\b(?:access_token|desktop_token|api_key|apikey|token)\s*[:=]\s*)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
     .replace(/[A-Za-z]:\\[^\s'",;)}\]]+/g, '[local-path]')
     .replace(/(?:\/(?:Users|home|var|tmp|opt|etc|mnt|srv)\/[^\s'",;)}\]]+)/g, '[local-path]')
-    .slice(0, 220)
-  return trForLocale(locale, redacted)
+  const translated = trForLocale(locale, redacted)
+  if (translated.length > 600) {
+    const sliced = translated.slice(0, 597)
+    const cut = sliced.lastIndexOf(' ')
+    return `${(cut > 480 ? sliced.slice(0, cut) : sliced).trimEnd()}…`
+  }
+  return translated
 }
 
 export interface I18nContextValue {

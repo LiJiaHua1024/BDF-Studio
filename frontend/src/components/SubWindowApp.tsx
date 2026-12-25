@@ -1171,7 +1171,7 @@ export default function SubWindowApp(props: Props) {
 
           {error && (
             <div className="error-banner global" onClick={() => { if (!hasActiveTextSelection()) setError('') }}>
-              {error}
+              {formatRuntimeMessage(error, locale)}
             </div>
           )}
         </div>

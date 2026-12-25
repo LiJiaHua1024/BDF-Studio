@@ -15,7 +15,7 @@ import { SCALE_ROOT_NAMES, normalizeStoredScaleRoot, scalePitchClasses, validSca
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
-import { tr, useI18n } from '../i18n'
+import { formatRuntimeMessage, tr, useI18n } from '../i18n'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { readSystemClipboardTextSafe } from '../clipboard'
 import AuditionKeyToggle from './AuditionKeyToggle'
@@ -4274,7 +4274,7 @@ export default function PianoRoll(props: Props) {
       if (!isStillCurrent()) return
       const result = await api.applyPredictedPhonemes(reqProjectId, reqTrackId, {
         voicebank_id: track.diffsinger_voicebank_id || '',
-        steps: Math.max(1, Math.min(50, Math.round(track.diffsinger_steps ?? 12))),
+        steps: Math.max(1, Math.min(200, Math.round(track.diffsinger_steps ?? 12))),
       })
       if (!isStillCurrent()) return
       if (result.project) props.onSyncServerSnapshot?.(result.project)
@@ -4329,7 +4329,7 @@ export default function PianoRoll(props: Props) {
       if (recalculate) {
         const pred = await api.predictDiffSingerPitch(reqProjectId, reqTrackId, {
           voicebank_id: track.diffsinger_voicebank_id || '',
-          steps: Math.max(1, Math.min(50, Math.round(track.diffsinger_steps ?? 12))),
+          steps: Math.max(1, Math.min(200, Math.round(track.diffsinger_steps ?? 12))),
           start_ticks: startTicks,
           end_ticks: endTicks,
         })
@@ -4346,7 +4346,7 @@ export default function PianoRoll(props: Props) {
       } else {
         const result = await api.bakeDiffSingerPitch(reqProjectId, reqTrackId, {
           voicebank_id: track.diffsinger_voicebank_id || '',
-          steps: Math.max(1, Math.min(50, Math.round(track.diffsinger_steps ?? 12))),
+          steps: Math.max(1, Math.min(200, Math.round(track.diffsinger_steps ?? 12))),
           start_ticks: startTicks,
           end_ticks: endTicks,
           recalculate: false,
@@ -4857,7 +4857,7 @@ export default function PianoRoll(props: Props) {
         </div>
       </div>
       <div className="piano-roll-wrap" ref={wrapRef} tabIndex={0}>
-        {splitError && <div className="split-error">{splitError}</div>}
+        {splitError && <div className="split-error">{formatRuntimeMessage(splitError, locale)}</div>}
         <AuditionKeyToggle enabled={auditionEnabled} onToggle={toggleAudition} />
         <ScaleKeyControls
           enabled={scaleBackgroundEnabled}

@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, 
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
-import { tStatus, useI18n } from '../i18n'
+import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure } from './daw'
 import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
 
@@ -675,6 +675,11 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <span>{t('BDF Studio {version}', { version: updateState.current_version })}</span>
           {updateState.status === 'checking' && <span className="sys-diag-muted">{t('Checking for updates…')}</span>}
           {updateState.status === 'current' && <span className="sys-diag-muted">{t('You are up to date')}</span>}
+          {updateState.status === 'unavailable' && (
+            <span className="sys-diag-muted">
+              {updateState.error ? formatRuntimeMessage(updateState.error, locale) : t('Update check unavailable offline or network unreachable')}
+            </span>
+          )}
           {updateState.status === 'update_available' && updateState.html_url && /^https:\/\//i.test(updateState.html_url.trim()) && (
             <a className="sys-update-link" href={updateState.html_url.trim()} target="_blank" rel="noopener noreferrer">
               {t('Version {version} is available', { version: updateState.latest_version || updateState.tag_name || '' })}
@@ -1111,7 +1116,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 <div className="sys-diag-sub">
                   {soundfontsInfo?.fluidsynth?.soundfont_path
                     ? `${t('Active SoundFont')}: ${soundfontsInfo.fluidsynth.soundfont_path}`
-                    : (soundfontsInfo?.fluidsynth?.detail || t('Install a lightweight open GM SoundFont (.sf2) for richer piano, guitar, and orchestral chord playback.'))}
+                    : (soundfontsInfo?.fluidsynth?.detail ? formatRuntimeMessage(soundfontsInfo.fluidsynth.detail, locale) : t('Install a lightweight open GM SoundFont (.sf2) for richer piano, guitar, and orchestral chord playback.'))}
                 </div>
               </div>
               {sfError && <div className="error-banner">{sfError}</div>}

@@ -3613,7 +3613,7 @@ export default function ArrangementView(props: Props) {
         props.onProjectAdopted?.(imported.project, undoBase)
       }
     } catch (error) {
-      if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setClipToolError(error instanceof Error ? error.message : String(error))
+      if (projectIdRef.current === targetProjectId && projectEpochRef.current === epoch) setClipToolError(arrangementErrorDetail(error))
     } finally {
       if (projectEpochRef.current !== epoch) return
       if (projectIdRef.current === targetProjectId) setClipProcessing('')

@@ -936,7 +936,7 @@ export default function FlashScorePanel(props: Props) {
                   />
                 </div>
                 {abcMeta?.warnings?.map((warn, idx) => (
-                  <div key={idx} className="voice-warning">{warn}</div>
+                  <div key={idx} className="voice-warning">{formatRuntimeMessage(warn, locale)}</div>
                 ))}
                 {abcError && <div className="add-layer-warning"><AlertTriangle size={12} aria-hidden="true" />{formatRuntimeMessage(abcError, locale)}</div>}
               </div>

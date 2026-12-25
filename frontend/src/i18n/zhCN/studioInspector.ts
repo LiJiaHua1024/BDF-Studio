@@ -1120,4 +1120,11 @@ export const STUDIO_INSPECTOR_ZH_CN: Record<string, string> = {
   'waiting for SoulX-Singer-SVC VRAM slot': '正在等待 SoulX-Singer-SVC 显存槽位',
   'waiting for ACE-Step VRAM slot': '正在等待 ACE-Step 显存槽位',
   'waiting for Demucs VRAM slot': '正在等待 Demucs 显存槽位',
+  'Queued · {seconds}s waiting': '排队中 · 已等待 {seconds} 秒',
+  'Clear folder': '清空目录',
+  'Update check unavailable offline or network unreachable': '离线或网络不可达，暂时无法检查更新',
+  'FluidSynth shared library is not installed; MIDI export uses the documented fallback synth.': '未安装 FluidSynth 动态库；MIDI 导出将使用内置回退合成器。',
+  'requeued after backend restart': '服务端重启后已重新排队',
+  'Tempo changes were summarized to the initial header BPM for ABC score compatibility': '为兼容 ABC 曲谱格式，速度变化已汇总为曲头初始 BPM',
+  'BDF Studio connects only to your local acemusic service and never bundles weights.': 'BDF Studio 仅连接您本地安装的 acemusic 服务，不会内置或打包其模型权重。',
 }

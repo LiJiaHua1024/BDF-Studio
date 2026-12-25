@@ -658,7 +658,7 @@ function RenderPanel(props: Props) {
       if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
       const payload = await api.predictDiffSingerPitch(targetProjectId, targetTrackId, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
-        steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
+        steps: Math.max(1, Math.min(200, Math.round(props.track.diffsinger_steps ?? 12))),
       })
       if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
       window.dispatchEvent(new CustomEvent('bdf-studio:predicted-f0-updated', {
@@ -686,7 +686,7 @@ function RenderPanel(props: Props) {
       if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
       const result = await api.bakeDiffSingerPitch(targetProjectId, targetTrackId, {
         voicebank_id: props.track.diffsinger_voicebank_id || '',
-        steps: Math.max(1, Math.min(50, Math.round(props.track.diffsinger_steps ?? 12))),
+        steps: Math.max(1, Math.min(200, Math.round(props.track.diffsinger_steps ?? 12))),
         recalculate: false,
       })
       if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || dsSeqRef.current !== seq) return
@@ -2466,7 +2466,7 @@ function RenderPanel(props: Props) {
                 caps.use_key_shift_embed ? t('Gender') : null,
               ].filter(Boolean) as string[]
               const maxDepth = Math.max(0.05, Math.min(1, Number(caps.use_variable_depth ? (caps.max_depth || 1) : 1)))
-              const currentSteps = Math.max(1, Math.min(100, Math.round(props.track!.diffsinger_steps ?? 20)))
+              const currentSteps = Math.max(1, Math.min(200, Math.round(props.track!.diffsinger_steps ?? 20)))
               const currentDepth = Math.max(0.01, Math.min(maxDepth, Number(props.track!.diffsinger_depth ?? maxDepth)))
               const showDsControls = effectiveEngine === 'diffsinger' || configuredEngine === 'diffsinger'
               const speakers = selectedVb?.speakers || []
@@ -2564,8 +2564,8 @@ function RenderPanel(props: Props) {
                       <label className="unison-slider">{t('Diffusion steps')} {currentSteps}
                         <DawSlider
                           ariaLabel={t('DiffSinger steps')}
-                          min={2}
-                          max={60}
+                          min={1}
+                          max={200}
                           step={1}
                           defaultValue={20}
                           value={currentSteps}
@@ -3633,7 +3633,7 @@ function RenderPanel(props: Props) {
                   type="button"
                   className="v2-copy-inline-btn"
                   onClick={() => {
-                    const raw = job.error || job.message
+                    const raw = formatRuntimeMessage(job.error || job.message, locale)
                     void copyTextToClipboard(raw).then(ok => {
                       if (!ok) return
                       const key = `job:${job.id}`
@@ -3991,7 +3991,7 @@ function RenderPanel(props: Props) {
           onUiZoomChange={props.onUiZoomChange}
         />
       )}
-      {error && <div className="error-banner" role="alert"><span>{error}</span><button type="button" className="mini-btn" aria-label={t('Dismiss error')} onClick={() => setError('')}>×</button></div>}
+      {error && <div className="error-banner" role="alert"><span>{formatRuntimeMessage(error, locale)}</span><button type="button" className="mini-btn" aria-label={t('Dismiss error')} onClick={() => setError('')}>×</button></div>}
       </div>
     </aside>
   )

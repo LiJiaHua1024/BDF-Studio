@@ -12,7 +12,7 @@ export const CHORD_QUALITY_INTERVALS: Record<string, number[]> = {
 export const CHORD_ROOT_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
 export function chordPitchClasses(chord: ChordEvent): number[] {
-  return Array.from(new Set((CHORD_QUALITY_INTERVALS[chord.quality] || CHORD_QUALITY_INTERVALS.major).map(interval => (chord.root + interval) % 12))).sort((a, b) => a - b)
+  return Array.from(new Set((CHORD_QUALITY_INTERVALS[chord.quality] || CHORD_QUALITY_INTERVALS.major).map(interval => (((chord.root + interval) % 12) + 12) % 12))).sort((a, b) => a - b)
 }
 
 export function chordLabel(chord: ChordEvent): string {
