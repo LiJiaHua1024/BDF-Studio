@@ -160,6 +160,9 @@ function ensureSharedSource() {
     source.addEventListener('error', () => {
       if (source !== sharedSource) return
       notifyConnectionListeners(false)
+      if (hasConnectedOnce) {
+        needsResyncOnOpen = true
+      }
       if (source.readyState === EventSource.CLOSED && refCount > 0) {
         closeSharedSource(true)
         scheduleReconnect()

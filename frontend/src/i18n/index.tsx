@@ -159,11 +159,11 @@ export function formatRuntimeMessage(raw: string | undefined | null, locale: UiL
     compact = lines.slice(0, 3).join(' ')
   }
   const redacted = compact
-    .replace(/([?&]token=)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
-    .replace(/(Authorization\s*:\s*Bearer\s+)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
-    .replace(/(\bBearer\s+)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
-    .replace(/(X-BDF-Studio-(?:Desktop-)?Token\s*:\s*)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
-    .replace(/(\b(?:access_token|desktop_token|api_key|apikey|token)\s*[:=]\s*)[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/([?&]token=)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(Authorization\s*:\s*Bearer\s+)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(\bBearer\s+)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(X-BDF-Studio-(?:Desktop-)?Token\s*:\s*)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
+    .replace(/(\b(?:access_token|desktop_token|api_key|apikey|token)\s*[:=]\s*)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
     .replace(/[A-Za-z]:\\[^\s'",;)}\]]+/g, '[local-path]')
     .replace(/(?:\/(?:Users|home|var|tmp|opt|etc|mnt|srv)\/[^\s'",;)}\]]+)/g, '[local-path]')
   const translated = trForLocale(locale, redacted)

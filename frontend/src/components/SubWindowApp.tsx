@@ -293,6 +293,7 @@ export default function SubWindowApp(props: Props) {
 
   const [crossWindowConflict, setCrossWindowConflict] = useState<{ remote: Project; message: string } | null>(null)
   const [cancelingJobIds, setCancelingJobIds] = useState<string[]>([])
+  const cancelingJobIdsRef = useRef<Set<string>>(new Set())
   const [copiedJobErrorId, setCopiedJobErrorId] = useState('')
   const [uiZoom, setUiZoom] = useState(() => {
     const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, 0.8, 1.6)
@@ -1240,14 +1241,18 @@ export default function SubWindowApp(props: Props) {
                         disabled: canceling,
                         label: canceling ? t('Canceling…') : (job.status === 'queued' ? t('Cancel queued job') : t('Cancel running job')),
                         onClick: () => {
-                          if (canceling) return
-                          setCancelingJobIds(curr => [...curr, job.id])
+                          if (canceling || cancelingJobIdsRef.current.has(job.id)) return
+                          cancelingJobIdsRef.current.add(job.id)
+                          setCancelingJobIds(curr => (curr.includes(job.id) ? curr : [...curr, job.id]))
                           jobsPollSeqRef.current += 1
                           void api.cancelJob(job.id).then(updated => {
                             jobsPollSeqRef.current += 1
                             setJobs(curr => [updated, ...curr.filter(j => j.id !== updated.id)])
                           }).catch((err: any) => setError(err?.message || String(err)))
-                            .finally(() => setCancelingJobIds(curr => curr.filter(id => id !== job.id)))
+                            .finally(() => {
+                              cancelingJobIdsRef.current.delete(job.id)
+                              setCancelingJobIds(curr => curr.filter(id => id !== job.id))
+                            })
                         },
                       })
                     }
