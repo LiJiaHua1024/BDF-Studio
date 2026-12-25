@@ -1,3 +1,258 @@
+/* Consolidated base rules for v2-studio.css (deduplicated from earlier stylesheets in cascade order) */
+.app-shell { height: 100%; display: flex; flex-direction: column; }
+.transport-bar {
+  position: relative; height: 58px; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  background: linear-gradient(180deg, #171a26, #11141f); border-bottom: 1px solid #2c3247;
+  box-shadow: 0 5px 24px #00000066; z-index: 10;
+}
+.workspace-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 236px minmax(480px, 1fr) 322px; }
+.track-list { background: #10131d; border-right: 1px solid #262c3f; min-height: 0; display: flex; flex-direction: column; }
+.track-list { position: relative; }
+.center-workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #0d1018; }
+.tempo-lane {
+  position: relative;
+  min-height: 42px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid #293044;
+  background: #0e111a;
+}
+.tempo-lane canvas { display: block; width: 100%; height: 42px; flex: none; touch-action: none; }
+.piano-playhead-overlay { pointer-events: none; z-index: 2; }
+@media (max-width: 1050px) {
+  .workspace-grid { grid-template-columns: 190px minmax(360px, 1fr) 280px; }
+}
+.arrangement-view {
+  position: relative;
+  height: 132px;
+  flex: none;
+  border-bottom: 1px solid #293044;
+  background: #0f121c;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.arrangement-playhead-overlay { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-left: 1.4px solid #ff4f78; pointer-events: none; z-index: 3; }
+.project-open-button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 6px 7px; border: 1px solid #303950; border-radius: 6px; background: #151a29; color: #eef2ff; text-align: left; }
+.audio-editor-dock:not(:empty) {
+  height: 238px;
+  border-top: 1px solid #222528;
+  background: #070b12;
+  overflow: hidden;
+}
+.transport-bar { overflow-x: auto; overflow-y: visible; scrollbar-width: thin; }
+.workspace-grid.mixer-open { grid-template-columns: 236px minmax(238px, 270px) minmax(480px, 1fr) 322px; }
+.mixer-panel { background: #0f141f; border-right: 1px solid #293045; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+@media (max-width: 1050px) {
+  .workspace-grid.mixer-open { grid-template-columns: 190px 220px minmax(360px, 1fr) 280px; }
+}
+.signature-lane {
+  position: relative;
+  height: 42px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid #242b40;
+  background: #0e111a;
+}
+.signature-lane canvas {
+  display: block;
+  width: 100%;
+  height: 42px;
+}
+.chord-lane { position: relative; height: 46px; border-bottom: 1px solid #252b3d; background: #0d1119; flex: 0 0 auto; }
+.chord-lane canvas { display: block; width: 100%; height: 46px; }
+.video-lane { position: relative; height: 58px; border-bottom: 1px solid #252d3e; background: #0d1119; flex: 0 0 auto; }
+.video-lane canvas { display: block; width: 100%; height: 58px; }
+.video-clip-controls { position: absolute; right: 8px; top: 4px; display: flex; gap: 4px; z-index: 2; font-size: 9px; color: #9dabc4; }
+.video-clip-controls input { width: 45px; height: 18px; font-size: 9px; padding: 1px 2px; }
+.general-midi-playhead-overlay { position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-left: 1px solid #ff4f78; pointer-events: none; z-index: 2; }
+.transport-bar {
+  height: 50px;
+  gap: 7px;
+  background: #101112;
+  border-bottom-color: #24272a;
+  box-shadow: 0 2px 12px #00000070;
+}
+.workspace-grid { grid-template-columns: 206px minmax(480px, 1fr) 306px; background: var(--bg); }
+.track-list { background: #0e0f11; border-color: #24272a; }
+.center-workspace { background: #08090a; }
+.tempo-lane, .arrangement-view {
+  background: #070b12;
+  border-color: #222528;
+}
+@media (max-width: 1050px) {
+  .workspace-grid { grid-template-columns: 176px minmax(340px, 1fr) 272px; }
+}
+.workspace-grid { grid-template-columns: 190px minmax(480px, 1fr) 292px; }
+@media (max-width: 1050px) {
+  .workspace-grid { grid-template-columns: 166px minmax(340px, 1fr) 268px; }
+}
+.center-workspace.editor-collapsed .arrangement-view {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 260px;
+}
+.workspace-grid { grid-template-columns: 206px minmax(480px, 1fr) 292px; }
+@media (max-width: 1050px) {
+  .workspace-grid { grid-template-columns: 176px minmax(340px, 1fr) 268px; }
+}
+.template-library-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 4px; align-items: center; padding: 4px; border-radius: 5px; background: rgba(255,255,255,.035); }
+.app-shell {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bdf-bg-void);
+}
+.workspace-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 206px minmax(480px, 1fr) 292px;
+  background: var(--bdf-bg-void);
+}
+.workspace-grid.mixer-open { grid-template-columns: 206px minmax(238px, 270px) minmax(460px, 1fr) 292px; }
+.track-list {
+  background: var(--bdf-bg-surface);
+  border-color: var(--bdf-border-subtle);
+}
+.center-workspace {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bdf-bg-canvas);
+}
+.transport-bar {
+  position: relative;
+  height: 42px;
+  min-height: 42px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--bdf-bg-surface);
+  border-bottom: 1px solid var(--bdf-border-subtle);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
+  z-index: 20;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+.transport-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.transport-center {
+  flex: 0 0 auto;
+  gap: 7px;
+}
+.transport-right {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.project-open-button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--bdf-border-subtle);
+  border-radius: var(--bdf-radius-md);
+  background: var(--bdf-bg-surface);
+  color: var(--bdf-text-primary);
+  text-align: left;
+}
+.template-library-row {
+  background: var(--bdf-bg-surface);
+  border: 1px solid var(--bdf-border-subtle);
+  padding: 6px 8px;
+  border-radius: var(--bdf-radius-md);
+}
+@media (max-width: 1240px) {
+  .transport-bar { gap: 5px;
+    padding: 0 7px; }
+  .transport-center { gap: 4px; }
+}
+@media (max-width: 1050px) {
+  .workspace-grid { grid-template-columns: 176px minmax(340px, 1fr) 268px; }
+  .workspace-grid.mixer-open { grid-template-columns: 176px 212px minmax(300px, 1fr) 256px; }
+}
+.template-library-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 38px 48px;
+  gap: 4px;
+  align-items: center;
+}
+.track-list {
+  background: var(--bdf-bg-surface);
+  border-right: 1px solid var(--bdf-border-subtle);
+}
+.mixer-panel {
+  background: var(--bdf-bg-surface);
+  border-right: 1px solid var(--bdf-border-subtle);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tempo-lane {
+  height: 43px;
+  min-height: 43px;
+  max-height: 43px;
+  border-bottom: 1px solid var(--bdf-border-subtle);
+  background: var(--bdf-bg-canvas);
+  overflow: visible;
+}
+.tempo-lane canvas { height: 42px; }
+.signature-lane {
+  height: 42px;
+  min-height: 42px;
+  max-height: 42px;
+  border-bottom: 1px solid var(--bdf-border-subtle);
+  background: var(--bdf-bg-canvas);
+}
+.chord-lane {
+  height: 46px;
+  min-height: 46px;
+  max-height: 46px;
+  border-bottom: 1px solid var(--bdf-border-subtle);
+  background: var(--bdf-bg-canvas);
+}
+.video-lane {
+  height: 58px;
+  border-bottom: 1px solid var(--bdf-border-subtle);
+  background: var(--bdf-bg-canvas);
+}
+.center-workspace { background: var(--bdf-bg-void); }
+.audio-editor-dock:not(:empty) {
+  height: 238px;
+  border-top: 1px solid var(--bdf-border-strong);
+  border-radius: 10px 10px 0 0;
+  background: var(--bdf-bg-surface);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+.arrangement-view {
+  background: var(--bdf-bg-canvas);
+  border-color: var(--bdf-border-subtle);
+}
+.audio-editor-dock:not(:empty) { height: 256px; }
+.flash-score-modal .flash-status-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--bdf-border-default);
+  border-radius: var(--bdf-radius-md);
+  background: var(--bdf-bg-elevated);
+  margin-bottom: 10px;
+}
+
 /* BDF Studio V2 Phase A — Fullscreen Canvas, Borderless 40px Top Bar, Retractable Tabbed Studio Drawer & Floating Dock */
 
 /* === 1. Fullscreen Two-Column Workspace Shell (No Permanent Right Form Wall) === */
@@ -33,9 +288,6 @@
 @media (max-width: 1120px) and (min-width: 960px) {
   .workspace-grid[data-studio-drawer="open"] {
     padding-right: 300px;
-  }
-  .studio-drawer-overlay {
-    width: 300px;
   }
 }
 
@@ -217,12 +469,13 @@
   color: #ffffff;
 }
 
-.transport-bar .record-toggle {
+.transport-bar .icon-button.transport-icon.record-toggle {
   width: auto;
-  min-width: fit-content;
+  min-width: 26px;
   max-width: none;
   padding: 0 7px;
   gap: 5px;
+  white-space: nowrap;
   overflow: visible;
   flex: 0 0 auto;
   color: var(--bdf-text-secondary);
@@ -371,6 +624,12 @@
   background: #151619;
   border-left: 1px solid var(--bdf-border-default);
   box-shadow: -14px 0 40px rgba(0, 0, 0, 0.65);
+}
+
+@media (max-width: 1120px) and (min-width: 960px) {
+  .studio-drawer-overlay {
+    width: 300px;
+  }
 }
 
 .studio-drawer-overlay > .right-panel.studio-drawer {
@@ -1887,7 +2146,7 @@
 }
 
 .v2-clip-editor-window .v2-clip-title-btn {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   max-width: 260px;
   min-width: 0;
   height: 24px;
@@ -1899,6 +2158,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
   overflow: hidden;
 }
 
@@ -1987,17 +2247,16 @@
 .v2-clip-editor-window .general-midi-toolbar {
   position: relative;
   z-index: 12;
-  height: 34px;
-  min-height: 34px;
-  max-height: 34px;
-  padding: 0 8px;
-  gap: 5px;
+  flex: 0 0 auto;
+  min-height: 32px;
+  height: auto;
+  max-height: none;
+  padding: 3px 8px;
+  gap: 3px 5px;
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  overflow: visible;
   background: #17181c;
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
@@ -2007,10 +2266,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-width: 72px;
+  min-width: 0;
   max-width: 240px;
   overflow: hidden;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
 }
 
 .v2-clip-editor-window .general-midi-toolbar .v2-toolbar-prefix {
@@ -2113,12 +2372,16 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 4px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .v2-clip-editor-window .piano-roll-shell .editor-toolbar .v2-ghost-text-btn,
 .v2-ghost-text-btn {
+  flex: 0 0 auto;
   height: 22px;
   padding: 0 7px;
   border: 0;
@@ -2127,6 +2390,7 @@
   color: #9ba1ae;
   font-size: 10px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .v2-clip-editor-window .piano-roll-shell .editor-toolbar .v2-ghost-text-btn:hover:not(:disabled),
@@ -2324,6 +2588,14 @@
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.automation-panel.v2-automation-panel .automation-canvas-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .v2-auto-left-gutter {
@@ -2358,6 +2630,9 @@
 }
 
 .automation-header.v2-auto-bottom-bar {
+  position: relative;
+  z-index: 5;
+  flex: 0 0 auto;
   height: 36px;
   min-height: 36px;
   max-height: 36px;
@@ -2496,7 +2771,7 @@
 
 @media (max-height: 640px) {
   .arrangement-view {
-    height: 76px;
+    height: 68px;
   }
   .tempo-lane,
   .tempo-lane canvas,
@@ -2605,15 +2880,13 @@
 .workspace-grid.mixer-open .v2-clip-editor-window .general-midi-toolbar,
 .workspace-grid[data-studio-drawer="open"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
 .workspace-grid[data-studio-drawer="open"] .v2-clip-editor-window .general-midi-toolbar {
-  height: 34px;
-  min-height: 34px;
-  max-height: 34px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  padding: 0 5px;
-  gap: 3px;
+  min-height: 28px;
+  height: auto;
+  max-height: none;
+  flex-wrap: wrap;
+  overflow: visible;
+  padding: 2px 5px;
+  gap: 2px 3px;
 }
 
 .workspace-grid.mixer-open .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool > span,
@@ -2631,21 +2904,32 @@
 
 .workspace-grid.mixer-open .v2-toolbar-prefix,
 .workspace-grid[data-studio-drawer="open"] .v2-toolbar-prefix {
-  max-width: 112px;
+  max-width: none;
+  flex: 0 0 auto;
+}
+
+.workspace-grid.mixer-open .v2-clip-meta-sub,
+.workspace-grid[data-studio-drawer="open"] .v2-clip-meta-sub,
+.workspace-grid.mixer-open .v2-sr-label,
+.workspace-grid[data-studio-drawer="open"] .v2-sr-label {
+  display: none;
 }
 
 .workspace-grid.mixer-open .v2-toolbar-right,
 .workspace-grid[data-studio-drawer="open"] .v2-toolbar-right {
   flex: 0 1 auto;
   min-width: 0;
-  flex-wrap: nowrap;
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 2px 3px;
 }
 
 .workspace-grid.mixer-open .v2-clip-editor-window .piano-roll-shell .editor-toolbar .v2-ghost-text-btn,
 .workspace-grid[data-studio-drawer="open"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar .v2-ghost-text-btn {
-  padding: 0 4px;
-  font-size: 9px;
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  white-space: nowrap;
 }
 
 .workspace-grid[data-studio-drawer="open"] .bdf-studio-dock-layer {
@@ -2671,15 +2955,13 @@
 @media (max-width: 1260px) {
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
   .v2-clip-editor-window .general-midi-toolbar {
-    height: 34px;
-    min-height: 34px;
-    max-height: 34px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    padding: 0 5px;
-    gap: 3px;
+    min-height: 28px;
+    height: auto;
+    max-height: none;
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 2px 5px;
+    gap: 2px 3px;
   }
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool > span {
     display: none;
@@ -2691,7 +2973,12 @@
     justify-content: center;
   }
   .v2-toolbar-prefix {
-    max-width: 112px;
+    max-width: none;
+    flex: 0 0 auto;
+  }
+  .v2-clip-meta-sub,
+  .v2-sr-label {
+    display: none;
   }
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group,
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .editor-toolbar-controls {
@@ -2700,12 +2987,15 @@
   .v2-toolbar-right {
     flex: 0 1 auto;
     min-width: 0;
-    flex-wrap: nowrap;
-    gap: 2px;
+    flex-wrap: wrap;
+    gap: 2px 3px;
   }
   .v2-clip-editor-window .piano-roll-shell .editor-toolbar .v2-ghost-text-btn {
-    padding: 0 4px;
-    font-size: 9px;
+    flex: 0 0 auto;
+    height: 20px;
+    padding: 0 5px;
+    font-size: 9.5px;
+    white-space: nowrap;
   }
 }
 
@@ -3544,29 +3834,11 @@
   padding-top: 7px;
 }
 
-.project-manager-popover,
-.recording-prefs-popover,
-.doubles-dialog,
-.bdf-modal,
-.video-monitor,
-.fx-library-modal {
-  background: #16181c;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
-}
-
 .project-open-button,
 .template-library-row,
 .fx-library-modal .fx-lib-card {
   background: #1a1c21;
   border-color: rgba(255, 255, 255, 0.08);
-}
-
-.bdf-modal-header,
-.bdf-modal-footer {
-  background: #131417;
-  border-color: rgba(255, 255, 255, 0.07);
 }
 
 /* === Studio Runtime Diagnostics & Setup Panel === */
@@ -4360,6 +4632,7 @@
   gap: 4px;
   height: 22px;
   padding: 0 9px;
+  white-space: nowrap;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: #1b1e26;
@@ -4570,8 +4843,11 @@
   pointer-events: auto;
 }
 
+.bdf-top-toast-stack > .ui-zoom-toast,
+.bdf-top-toast-stack > .record-error,
 .bdf-bottom-toast-stack > .error-banner.global {
   position: static;
+  top: auto;
   right: auto;
   bottom: auto;
   margin-top: 0;
@@ -5644,57 +5920,6 @@
 }
 
 /* === AI Modal Forms Dark Professional DAW Polish (scoped to .bdf-modal) === */
-.bdf-modal-backdrop {
-  background: rgba(3, 6, 12, 0.74);
-  backdrop-filter: blur(4px);
-}
-
-.bdf-modal {
-  background: linear-gradient(180deg, rgba(16, 24, 39, 0.99) 0%, #0d1421 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.78),
-    0 0 0 1px rgba(56, 189, 248, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
-.bdf-modal-header {
-  background: rgba(9, 14, 24, 0.88);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  padding: 10px 14px;
-}
-
-.bdf-modal-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: #eaf4ff;
-}
-
-.bdf-modal-close {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  color: #7c93b0;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.bdf-modal-close:hover {
-  background: rgba(148, 163, 184, 0.12);
-  color: #f1f7ff;
-}
-
-.bdf-modal-body {
-  padding: 12px 14px;
-  gap: 10px;
-}
-
-.bdf-modal-footer {
-  background: rgba(9, 14, 24, 0.88);
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-  padding: 10px 14px;
-}
 
 /* Modal-scoped inputs & textareas: eliminate native resize handle & admin-form bulk */
 .bdf-modal textarea,
@@ -6320,7 +6545,8 @@
 @media (max-width: 780px) {
   .transport-bar {
     gap: 2px;
-    padding: 0 4px;
+    padding: 0 3px;
+    box-sizing: border-box;
   }
   .transport-left,
   .transport-center,
@@ -6329,9 +6555,9 @@
     gap: 2px;
   }
   .transport-bar .title-input {
-    width: 44px;
-    min-width: 36px;
-    max-width: 44px;
+    width: 38px;
+    min-width: 32px;
+    max-width: 40px;
     padding: 0 3px;
     font-size: 11px;
   }
@@ -6348,9 +6574,13 @@
     min-width: 22px;
     padding: 0;
   }
-  .transport-bar .record-toggle {
-    min-width: fit-content;
+  .transport-bar .icon-button.transport-icon.record-toggle {
+    width: auto;
+    min-width: 22px;
     padding: 0 4px;
+    gap: 3px;
+    white-space: nowrap;
+    flex: 0 0 auto;
   }
   .transport-bar .tempo-box {
     padding: 0 4px;
@@ -6468,15 +6698,21 @@ html[data-zoom-w~="1180"] .bdf-studio-dock-right {
 }
 html[data-zoom-w~="1260"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
 html[data-zoom-w~="1260"] .v2-clip-editor-window .general-midi-toolbar {
-  height: 34px;
-  min-height: 34px;
-  max-height: 34px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  padding: 0 5px;
-  gap: 3px;
+  min-height: 28px;
+  height: auto;
+  max-height: none;
+  flex-wrap: wrap;
+  overflow: visible;
+  padding: 2px 5px;
+  gap: 2px 3px;
+}
+html[data-zoom-w~="1260"] .v2-toolbar-prefix {
+  max-width: none;
+  flex: 0 0 auto;
+}
+html[data-zoom-w~="1260"] .v2-clip-meta-sub,
+html[data-zoom-w~="1260"] .v2-sr-label {
+  display: none;
 }
 html[data-zoom-w~="1260"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar .tool-group .tool > span {
   display: none;
@@ -6486,6 +6722,19 @@ html[data-zoom-w~="1260"] .v2-clip-editor-window .piano-roll-shell .editor-toolb
   min-width: 22px;
   padding: 0;
   justify-content: center;
+}
+html[data-zoom-w~="1260"] .v2-toolbar-right {
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 2px 3px;
+}
+html[data-zoom-w~="1260"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar .v2-ghost-text-btn {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  white-space: nowrap;
 }
 
 html[data-zoom-w~="980"] .transport-bar {
@@ -6531,11 +6780,49 @@ html[data-zoom-w~="980"] .transport-bar .play-button {
   min-width: 23px;
   padding: 0;
 }
+html[data-zoom-w~="980"] .transport-bar .icon-button.transport-icon.record-toggle {
+  width: auto;
+  min-width: 23px;
+  padding: 0 5px;
+  gap: 4px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
 html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] {
-  padding-right: 0;
+  padding-right: 260px;
 }
 html[data-zoom-w~="980"] .studio-drawer-overlay {
+  width: 260px;
   height: calc((100vh / var(--bdf-css-zoom, 1)) - 88px);
+}
+html[data-zoom-w~="980"] .automation-header.v2-auto-bottom-bar {
+  padding: 0 4px;
+  gap: 3px;
+}
+html[data-zoom-w~="980"] .v2-auto-pill-dock {
+  padding: 0 3px;
+  gap: 1px;
+}
+html[data-zoom-w~="980"] .automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab {
+  padding: 0 5px;
+  font-size: 9.5px;
+}
+html[data-zoom-w~="980"] .v2-pill-sep {
+  margin: 0 1px;
+}
+html[data-zoom-w~="980"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .tool,
+html[data-zoom-w~="980"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .tiny-button {
+  padding: 0 4px;
+  font-size: 9px;
+}
+html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab {
+  padding: 0 3.5px;
+  font-size: 9px;
+}
+html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .tool,
+html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .tiny-button {
+  padding: 0 3px;
+  font-size: 8.5px;
 }
 
 html[data-zoom-h~="760"] .arrangement-view {
@@ -6545,8 +6832,37 @@ html[data-zoom-h~="760"] .automation-panel.v2-automation-panel {
   height: 88px;
   min-height: 88px;
 }
+html[data-zoom-h~="760"] .automation-header.v2-auto-bottom-bar {
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  padding: 0 6px;
+  gap: 4px;
+}
+html[data-zoom-h~="760"] .v2-auto-pill-dock {
+  height: 20px;
+  padding: 0 4px;
+}
 html[data-zoom-h~="640"] .arrangement-view {
-  height: 76px;
+  height: 68px;
+}
+html[data-zoom-h~="640"] .tempo-lane,
+html[data-zoom-h~="640"] .tempo-lane canvas,
+html[data-zoom-h~="640"] .signature-lane,
+html[data-zoom-h~="640"] .signature-lane canvas {
+  height: 30px;
+  min-height: 30px;
+}
+html[data-zoom-h~="640"] .chord-lane,
+html[data-zoom-h~="640"] .chord-lane canvas {
+  height: 32px;
+  min-height: 32px;
+}
+html[data-zoom-h~="640"] .v2-clip-editor-window .piano-roll-shell {
+  min-height: 0;
+}
+html[data-zoom-h~="640"] .v2-clip-editor-window .piano-roll-wrap {
+  min-height: 84px;
 }
 html[data-zoom-h~="640"] .center-workspace:not(.editor-collapsed),
 html[data-zoom-h~="640"] .center-workspace.audio-editor-open {
@@ -6581,7 +6897,13 @@ html[data-zoom-h~="640"] .v2-auto-left-gutter .bdf-knob {
   transform-origin: top center;
 }
 html[data-zoom-h~="520"] .arrangement-view {
-  height: 64px;
+  height: 56px;
+}
+html[data-zoom-h~="520"] .v2-clip-editor-window .piano-roll-shell {
+  min-height: 0;
+}
+html[data-zoom-h~="520"] .v2-clip-editor-window .piano-roll-wrap {
+  min-height: 76px;
 }
 html[data-zoom-h~="520"] .automation-panel.v2-automation-panel {
   height: 66px;

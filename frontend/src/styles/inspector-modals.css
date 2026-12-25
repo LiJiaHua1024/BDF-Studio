@@ -1,3 +1,184 @@
+/* Consolidated base rules for inspector-modals.css (deduplicated from earlier stylesheets in cascade order) */
+.right-panel { background: #10131d; border-left: 1px solid #262c3f; overflow-y: auto; min-height: 0; padding-bottom: 20px; }
+.voice-card { display: flex; align-items: center; gap: 10px; background: #161a28; border: 1px solid #2e354c; border-radius: 10px; padding: 10px; margin: 9px 0; }
+.voice-avatar {
+  width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #755cff, #25c8ff); color: white; font-weight: 800; font-size: 18px;
+}
+.voice-sub { font-size: 10px; color: #79849f; margin-top: 2px; }
+.voice-actions button { height: 27px; border: 1px solid #333b55; border-radius: 6px; background: #181c2a; color: #b8c3df; cursor: pointer; font-size: 11px; }
+.voice-actions button:hover:not(:disabled) { background: #252c41; color: #fff; }
+.wide-button, .render-button, .wide-action { width: 100%; border-radius: 8px; padding: 9px 10px; border: 1px solid #3a435e; background: #1a1f2f; color: #d5dcef; margin-top: 8px; }
+.render-button {
+  border: none; color: white; font-weight: 800; background: linear-gradient(135deg, #755cff, #2bb8ff);
+  box-shadow: 0 4px 20px #604dff32; margin-top: 12px;
+}
+.render-button:hover:not(:disabled) { filter: brightness(1.1); }
+.wide-action { background: #243250; border-color: #3b527e; font-weight: 700; }
+.wide-action.secondary { background: #1c263c; }
+.field-label textarea {
+  width: 100%; margin-top: 5px; background: #0e111a; color: #e5ebfa; border: 1px solid #323a52; border-radius: 7px; padding: 8px;
+  resize: vertical;
+}
+.repaint-grid input { width: 100%; margin-top: 4px; background: #0e111a; color: white; border: 1px solid #323a52; border-radius: 6px; padding: 7px; }
+.job-card { background: #151928; border: 1px solid #2c3349; border-radius: 9px; padding: 9px; margin-top: 8px; }
+.progress div { height: 100%; background: linear-gradient(90deg, #755cff, #2ee6c8); border-radius: inherit; }
+.export-button {
+  display: flex; align-items: center; justify-content: center; padding: 8px 0; background: #1a1f2f; border: 1px solid #36405b;
+  color: #dce3f7; text-decoration: none; border-radius: 7px; font-size: 11px; font-weight: 800;
+}
+.export-button:hover { background: #263049; }
+.empty-state { color: #65708e; font-size: 12px; padding: 12px 0; }
+.transpose-row button { height: 25px; border-radius: 6px; border: 1px solid #39415b; background: #1b2030; color: #cbd4ed; }
+.batch-lyrics-input { width: 100%; box-sizing: border-box; resize: vertical; background: #111522; color: #dfe7ff; border: 1px solid #30384f; border-radius: 6px; padding: 6px; font-size: 11px; }
+.lyric-correction-row { display: grid; height: 31px; box-sizing: border-box; grid-template-columns: 22px 48px minmax(48px, 1fr) minmax(50px, .9fr); gap: 5px; align-items: center; padding: 3px 4px; border: 1px solid #252c41; border-radius: 5px; background: #151927; }
+.clip-lyric-row button { height: 24px; padding: 0; font-size: 11px; }
+.media-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+}
+.media-row {
+  border: 1px solid #2c3448;
+  border-radius: 8px;
+  padding: 8px;
+  background: #151a27;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.media-actions button {
+  flex: 1;
+  border: 1px solid #384159;
+  border-radius: 6px;
+  background: #22293a;
+  color: #dfe5f5;
+  padding: 4px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.karaoke-style-editor {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid #293146;
+}
+.karaoke-style-editor input:not(.bdf-checkbox-native) {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  background: #121724;
+  color: #e6ebf8;
+  border: 1px solid #333c55;
+  border-radius: 5px;
+  padding: 4px;
+}
+.voice-trim-row input {
+  width: 100%;
+  min-width: 0;
+  background: #0e111a;
+  color: #dfe7ff;
+  border: 1px solid #333b54;
+  border-radius: 4px;
+  padding: 3px 4px;
+  font-size: 10px;
+}
+.bgm-track-chip {
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  background: #111827;
+  color: #94a3b8;
+  font-size: 10px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.bgm-track-chip.active {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  background: #0c4a6e;
+}
+.audio-clip-editor {
+  height: 100%;
+  min-height: 0;
+  padding: 8px 12px;
+  border: 0;
+  background: #070b12;
+  color: #dce5fa;
+  font-size: 11px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.audio-clip-editor-note { color: #8f9bb8; margin-top: 5px; }
+.media-smart-rule { display: flex; gap: 5px; align-items: center; }
+.media-smart-editor input { min-width: 0; flex: 1; background: #0a0f1c; color: #e9fbff; border: 1px solid #35405c; border-radius: 4px; padding: 4px 5px; font-size: 10px; }
+.unison-panel { margin-top: 8px; padding-top: 8px; border-top: 1px solid #263244; display: grid; gap: 7px; }
+.unison-hint { font-size: 10px; line-height: 1.35; color: #8fa1b8; }
+.unison-voice-row { display: grid; grid-template-columns: minmax(0, 1fr) 62px 22px 22px 22px 22px; gap: 4px; align-items: center; }
+.unison-voice-row button { height: 22px; padding: 0; }
+.unison-voice-row button.icon-duplicate { position: relative; font-size: 0; }
+.unison-voice-row button.icon-duplicate::before, .unison-voice-row button.icon-duplicate::after { content: ""; position: absolute; width: 8px; height: 8px; border: 1.4px solid currentColor; border-radius: 2px; }
+.unison-voice-row button.icon-duplicate::before { left: 4px; top: 3px; background: transparent; }
+.unison-voice-row button.icon-duplicate::after { right: 4px; bottom: 3px; background: #182032; }
+.video-export-editor { margin-top: 8px; padding-top: 8px; border-top: 1px solid #252b3d; display: grid; gap: 6px; }
+.video-export-editor label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #aeb8cc; font-size: 10px; }
+.video-export-editor .video-export-button { text-align: center; border-color: #7558c9; background: linear-gradient(180deg, #35215e, #211638); }
+.video-composer { margin-top: 8px; padding-top: 7px; border-top: 1px solid #29334a; color: #dce7f8; font-size: 11px; }
+.video-composer-toolbar button { background: #0b101a; color: #e8f2ff; border: 1px solid #354158; border-radius: 5px; min-height: 24px; font-size: 10px; }
+.video-composer-toolbar button { width: 25px; cursor: pointer; }
+.video-composer-prompt { box-sizing: border-box; width: 100%; height: 54px; resize: vertical; margin-top: 7px; background: #080d16; color: #eef7ff; border: 1px solid #344058; border-radius: 6px; padding: 7px; font: inherit; font-size: 11px; }
+.video-composer .video-composer-generate { border-color: #7558c9; background: linear-gradient(180deg, #35215e, #211638); color: #f1eaff; }
+.unison-preset-save-grid input { min-width: 0; height: 27px; box-sizing: border-box; border: 1px solid #333c56; border-radius: 5px; background: #101522; color: #e7edff; padding: 0 6px; font-size: 10px; }
+.unison-preset-save { grid-column: 2; grid-row: 2; border: 1px solid #3f7d6d; border-radius: 5px; background: #17372f; color: #9df0d8; font-size: 10px; cursor: pointer; }
+.unison-preset-row button { height: 24px; border: 1px solid #35405a; border-radius: 5px; background: #1a2030; color: #c4cfe9; font-size: 9px; cursor: pointer; }
+.right-panel { background: #0e0f11; border-color: #24272a; }
+.voice-actions button, .wide-button, .wide-action, .export-button {
+  background: #17191c;
+  border-color: #303337;
+  color: #bdc4cc;
+}
+.voice-actions button:hover:not(:disabled), .export-button:hover { background: #222529; }
+.voice-card, .job-card { background: #141619; border-color: #282c30; }
+.voice-avatar { background: #2f587a; }
+.render-button {
+  background: #2e6da6;
+  box-shadow: none;
+}
+.progress div { background: #4aa3d8; }
+.track-context-card { display: grid; gap: 4px; margin: 8px 0; padding: 9px; border: 1px solid #2b2f34; border-radius: 7px; background: #141619; }
+.ufdata-export-options {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; margin-top: 7px;
+  color: #748099; font-size: 9.5px; letter-spacing: 0.01em;
+}
+.inspire-me-panel { border: 1px solid #242a31; border-radius: 6px; padding: 7px; margin: 7px 0; background: #111519; }
+.inspire-lyrics-input { width: 100%; box-sizing: border-box; resize: vertical; min-height: 56px; margin-top: 6px; border: 1px solid #303842; border-radius: 4px; background: #0c0f12; color: #dce7f2; padding: 6px; font: inherit; font-size: 11px; }
+.add-layer-panel { margin: 8px 0; padding: 8px; border: 1px solid #2f4550; border-radius: 6px; background: #111b20; }
+.repaint-lyrics-input { width: 100%; resize: vertical; min-height: 42px; background: #0c1317; color: #eaf4ff; border: 1px solid #2f4550; border-radius: 4px; padding: 6px; box-sizing: border-box; }
+.sample-row button { flex: 0 0 auto; white-space: nowrap; font-size: 10px; padding: 4px 6px; }
+.right-panel {
+  background: var(--bdf-bg-surface);
+  border-color: var(--bdf-border-subtle);
+}
+.audio-clip-editor {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--bdf-bg-surface);
+  color: var(--bdf-text-primary);
+  font-size: 11px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.audio-clip-editor-note { color: var(--bdf-text-muted); }
+
 /* BDF Studio Phase 4 — Inspector De-cluttering, Audio Clip Editor Knobs & Unified Modals */
 
 /* === De-cluttered Right Inspector Panel === */
@@ -75,7 +256,6 @@
 .track-context-card,
 .job-card,
 .media-row,
-.unison-preset-row,
 .lyric-correction-row {
   border: 1px solid var(--bdf-border-subtle);
   border-radius: var(--bdf-radius-md);
@@ -429,9 +609,6 @@
 }
 
 /* === Audio Clip Editor Left Rotary Sidebar === */
-.audio-editor-dock:not(:empty) {
-  height: 256px;
-}
 
 .audio-clip-editor {
   display: flex;
@@ -593,13 +770,6 @@
 }
 
 /* === VideoMonitor & Composer === */
-.video-monitor {
-  background: var(--bdf-bg-elevated);
-  border: 1px solid var(--bdf-border-strong);
-  border-radius: var(--bdf-radius-xl);
-  box-shadow: var(--bdf-shadow-float);
-  color: var(--bdf-text-primary);
-}
 
 .video-monitor-title button {
   width: 24px;
@@ -1900,9 +2070,7 @@
 }
 
 /* M4.3 Creative Library media samples */
-.sample-row {
-  cursor: grab;
-}
+
 .sample-row:active {
   cursor: grabbing;
 }
@@ -1988,15 +2156,6 @@
 }
 
 /* === v0.4 ACE Music Flash & Vocal Assist === */
-.flash-score-modal .flash-status-card {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--bdf-border-default);
-  border-radius: var(--bdf-radius-md);
-  background: var(--bdf-bg-elevated);
-  margin-bottom: 10px;
-}
 
 .flash-status-head {
   display: flex;

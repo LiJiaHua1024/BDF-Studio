@@ -76,11 +76,15 @@
   text-rendering: optimizeLegibility;
 }
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-html, body, #root {
+html,
+body,
+#root {
   width: 100%;
   height: 100%;
   margin: 0;
@@ -89,7 +93,10 @@ html, body, #root {
   color: var(--bdf-text-primary);
 }
 
-button, input, select, textarea {
+button,
+input,
+select,
+textarea {
   font: inherit;
 }
 
@@ -310,7 +317,9 @@ select:not(.bdf-select-native) option {
 
 /* Global reduced-motion accessibility fallback */
 @media (prefers-reduced-motion: reduce) {
-  :root *, :root *::before, :root *::after {
+  :root *,
+  :root *::before,
+  :root *::after {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
     transition-duration: 0.01ms;
@@ -333,10 +342,7 @@ select:not(.bdf-select-native) option {
   button,
   input,
   select,
-  textarea,
-  .bdf-modal,
-  .bdf-select,
-  .bdf-checkbox-box {
+  textarea {
     forced-color-adjust: auto;
     border: 1px solid ButtonText;
   }
