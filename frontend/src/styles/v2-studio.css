@@ -6604,7 +6604,21 @@
 }
 
 @media (max-width: 959px) {
+  .workspace-grid[data-studio-drawer="open"] {
+    padding-right: 260px;
+  }
   .studio-drawer-overlay {
+    width: 260px;
+    bottom: 50px;
+  }
+}
+
+@media (max-width: 780px) {
+  .workspace-grid[data-studio-drawer="open"] {
+    padding-right: 220px;
+  }
+  .studio-drawer-overlay {
+    width: 220px;
     bottom: 50px;
   }
 }
@@ -6628,8 +6642,15 @@ html[data-css-zoom="active"] .studio-drawer-overlay {
   bottom: auto;
 }
 
-html[data-zoom-w~="1180"] .workspace-grid {
+html[data-zoom-w~="1180"] .workspace-grid:not(.mixer-open) {
   grid-template-columns: 68px minmax(0, 1fr);
+}
+html[data-zoom-w~="1180"] .workspace-grid.mixer-open {
+  grid-template-columns: 68px 248px minmax(0, 1fr);
+}
+html[data-zoom-w~="1180"] .workspace-grid.mixer-open:has(.v2-fx-panel),
+html[data-zoom-w~="1180"] .workspace-grid.mixer-open:has(.standalone-room-drawer) {
+  grid-template-columns: 68px 212px minmax(0, 1fr);
 }
 html[data-zoom-w~="1180"] .workspace-grid[data-studio-drawer="open"] {
   padding-right: 280px;
@@ -6788,6 +6809,12 @@ html[data-zoom-w~="980"] .transport-bar .icon-button.transport-icon.record-toggl
   white-space: nowrap;
   flex: 0 0 auto;
 }
+html[data-zoom-w~="980"] .workspace-grid.mixer-open {
+  grid-template-columns: 68px 204px minmax(0, 1fr);
+}
+html[data-zoom-w~="980"] .workspace-grid.mixer-open .v2-clip-editor-window {
+  margin: 4px 6px 2px;
+}
 html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] {
   padding-right: 260px;
 }
@@ -6799,9 +6826,17 @@ html[data-zoom-w~="980"] .automation-header.v2-auto-bottom-bar {
   padding: 0 4px;
   gap: 3px;
 }
+html[data-zoom-w~="980"] .workspace-grid.mixer-open .automation-header.v2-auto-bottom-bar {
+  padding: 0 3px;
+  gap: 2px;
+}
 html[data-zoom-w~="980"] .v2-auto-pill-dock {
   padding: 0 3px;
   gap: 1px;
+}
+html[data-zoom-w~="980"] .workspace-grid.mixer-open .v2-auto-pill-dock {
+  padding: 0 2px;
+  gap: 0;
 }
 html[data-zoom-w~="980"] .automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab {
   padding: 0 5px;
@@ -6815,14 +6850,23 @@ html[data-zoom-w~="980"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .t
   padding: 0 4px;
   font-size: 9px;
 }
-html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab {
+html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab,
+html[data-zoom-w~="980"] .workspace-grid.mixer-open .automation-header.v2-auto-bottom-bar .v2-auto-pill-dock .param-tab {
   padding: 0 3.5px;
-  font-size: 9px;
+  font-size: 8.5px;
 }
 html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .tool,
-html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .tiny-button {
+html[data-zoom-w~="980"] .workspace-grid[data-studio-drawer="open"] .automation-header.v2-auto-bottom-bar .v2-auto-tools .tiny-button,
+html[data-zoom-w~="980"] .workspace-grid.mixer-open .automation-header.v2-auto-bottom-bar .v2-auto-tools .tool,
+html[data-zoom-w~="980"] .workspace-grid.mixer-open .automation-header.v2-auto-bottom-bar .v2-auto-tools .tiny-button {
   padding: 0 3px;
   font-size: 8.5px;
+}
+html[data-zoom-w~="780"] .workspace-grid[data-studio-drawer="open"] {
+  padding-right: 220px;
+}
+html[data-zoom-w~="780"] .studio-drawer-overlay {
+  width: 220px;
 }
 
 html[data-zoom-h~="760"] .arrangement-view {
