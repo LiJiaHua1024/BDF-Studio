@@ -72,7 +72,7 @@ export function DawKnob(props: DawKnobProps) {
     if (props.disabled || event.button !== 0) return
     event.preventDefault()
     event.currentTarget.focus({ preventScroll: true })
-    event.currentTarget.setPointerCapture(event.pointerId)
+    try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
     dragRef.current = { pointerId: event.pointerId, startY: event.clientY, startVal: props.value, latest: props.value }
   }
 
@@ -125,31 +125,44 @@ export function DawKnob(props: DawKnobProps) {
     updateFromValue(props.value + (delta > 0 ? step : -step), true)
   }
 
+  const cancelActiveDragRef = useRef(cancelActiveDrag)
+  cancelActiveDragRef.current = cancelActiveDrag
+
   useEffect(() => {
+    const cancelCurrentDrag = () => {
+      const drag = dragRef.current
+      if (!drag) return false
+      dragRef.current = null
+      try { knobRef.current?.releasePointerCapture(drag.pointerId) } catch {}
+      cancelActiveDragRef.current(drag.startVal, drag.latest)
+      return true
+    }
     const onWindowBlur = () => {
+      cancelCurrentDrag()
+    }
+    const onWindowPointerCancel = (event: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
-      dragRef.current = null
-      cancelActiveDrag(drag.startVal, drag.latest)
+      if (event.pointerId && drag.pointerId && event.pointerId !== drag.pointerId) return
+      cancelCurrentDrag()
     }
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      const drag = dragRef.current
-      if (!drag) return
+      if (!dragRef.current) return
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
-      dragRef.current = null
-      try { knobRef.current?.releasePointerCapture(drag.pointerId) } catch {}
-      cancelActiveDrag(drag.startVal, drag.latest)
+      cancelCurrentDrag()
     }
     window.addEventListener('blur', onWindowBlur)
+    window.addEventListener('pointercancel', onWindowPointerCancel)
     window.addEventListener('keydown', onWindowKeyDown, true)
     return () => {
       window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('pointercancel', onWindowPointerCancel)
       window.removeEventListener('keydown', onWindowKeyDown, true)
     }
-  })
+  }, [])
 
   useEffect(() => {
     const node = knobRef.current

@@ -164,8 +164,8 @@ export function formatRuntimeMessage(raw: string | undefined | null, locale: UiL
     .replace(/(\bBearer\s+)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
     .replace(/(X-BDF-Studio-(?:Desktop-)?Token\s*:\s*)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
     .replace(/(\b(?:access_token|desktop_token|api_key|apikey|token)\s*[:=]\s*)(?!\[REDACTED\](?:$|[\s&'",;)}\]]))[^\s&'",;)}\]]+/gi, '$1[REDACTED]')
-    .replace(/[A-Za-z]:\\[^\s'",;)}\]]+/g, '[local-path]')
-    .replace(/(?:\/(?:Users|home|var|tmp|opt|etc|mnt|srv)\/[^\s'",;)}\]]+)/g, '[local-path]')
+    .replace(/[A-Za-z]:\\(?:\[REDACTED\]|[^\s'",;)}\]?&])+/g, '[local-path]')
+    .replace(/(?:\/(?:Users|home|var|tmp|opt|etc|mnt|srv)\/(?:\[REDACTED\]|[^\s'",;)}\]?&])+)/g, '[local-path]')
   const translated = trForLocale(locale, redacted)
   if (translated.length > 600) {
     const sliced = translated.slice(0, 597)

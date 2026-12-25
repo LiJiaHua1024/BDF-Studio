@@ -168,6 +168,9 @@ function AutomationLane(props: Props) {
   const [globalOffsetPct, setGlobalOffsetPct] = useState(0)
   const prevGlobalPctRef = useRef(0)
   const globalDragStartPctRef = useRef(0)
+  const globalDragStartSigRef = useRef('')
+  const globalDragPendingCommitRef = useRef<{ sig: string; pct: number } | null>(null)
+  const currentGlobalLaneSigRef = useRef('')
   const globalOffsetSigMapRef = useRef<Map<string, number>>(new Map())
   const expectedGlobalLaneSigRef = useRef<string | null>(null)
   const automationHoverRef = useRef(false)
@@ -181,24 +184,37 @@ function AutomationLane(props: Props) {
   const endTransactionRef = useRef(props.endTransaction)
   endTransactionRef.current = props.endTransaction
 
+  const commitPendingGlobalSig = () => {
+    const pending = globalDragPendingCommitRef.current
+    globalDragPendingCommitRef.current = null
+    if (!pending) return
+    expectedGlobalLaneSigRef.current = pending.sig
+    globalOffsetSigMapRef.current.set(pending.sig, pending.pct)
+  }
+
   const finishGlobalPointerTx = useCallback(() => {
     globalPointerCleanupRef.current?.()
     globalPointerCleanupRef.current = null
     if (globalPointerTxRef.current) {
+      commitPendingGlobalSig()
       globalPointerTxRef.current = false
       endTransactionRef.current()
+    } else {
+      globalDragPendingCommitRef.current = null
     }
   }, [])
 
   const cancelGlobalPointerTx = useCallback((startValue?: number | React.SyntheticEvent) => {
     globalPointerCleanupRef.current?.()
     globalPointerCleanupRef.current = null
+    globalDragPendingCommitRef.current = null
     const restored = typeof startValue === 'number' && Number.isFinite(startValue)
       ? Math.round(startValue)
       : globalDragStartPctRef.current
     setGlobalOffsetPct(restored)
     prevGlobalPctRef.current = restored
-    expectedGlobalLaneSigRef.current = null
+    expectedGlobalLaneSigRef.current = globalDragStartSigRef.current
+    globalOffsetSigMapRef.current.set(globalDragStartSigRef.current, restored)
     if (globalPointerTxRef.current) {
       globalPointerTxRef.current = false
       ;(cancelTransactionRef.current ?? endTransactionRef.current)()
@@ -210,6 +226,9 @@ function AutomationLane(props: Props) {
     if (laneLockedByFreeze) return
     finishGlobalPointerTx()
     globalDragStartPctRef.current = prevGlobalPctRef.current
+    globalDragStartSigRef.current = currentGlobalLaneSigRef.current
+    globalDragPendingCommitRef.current = null
+    globalOffsetSigMapRef.current.set(currentGlobalLaneSigRef.current, prevGlobalPctRef.current)
     globalPointerTxRef.current = true
     beginTransactionRef.current()
     const onRelease = (native: Event) => {
@@ -309,11 +328,14 @@ function AutomationLane(props: Props) {
   const currentGlobalLaneSig = props.track && tab !== 'breath'
     ? lanePointsSignature(vocalAutomationPointsForLane(props.track, props.clipId, lane))
     : ''
+  currentGlobalLaneSigRef.current = currentGlobalLaneSig
 
   useEffect(() => {
     setGlobalOffsetPct(0)
     prevGlobalPctRef.current = 0
     globalDragStartPctRef.current = 0
+    globalDragStartSigRef.current = currentGlobalLaneSig
+    globalDragPendingCommitRef.current = null
     globalOffsetSigMapRef.current = new Map([[currentGlobalLaneSig, 0]])
     expectedGlobalLaneSigRef.current = currentGlobalLaneSig
   }, [props.project.id, props.track?.id, props.clipId, lane])
@@ -1498,6 +1520,7 @@ function AutomationLane(props: Props) {
       cancelActiveCanvasDrag(true)
       return
     }
+    if (event.key === 'Escape' && globalPointerTxRef.current) return
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="dialog"]')) return
     if (event.key === 'Escape' && selection) {
@@ -1624,7 +1647,11 @@ function AutomationLane(props: Props) {
       writeVocalAutomationLanePoints(track, props.clipId, lane, points)
       const afterSig = lanePointsSignature(pointsFor(track, lane))
       expectedGlobalLaneSigRef.current = afterSig
-      globalOffsetSigMapRef.current.set(afterSig, rounded)
+      if (globalPointerTxRef.current) {
+        globalDragPendingCommitRef.current = { sig: afterSig, pct: rounded }
+      } else {
+        globalOffsetSigMapRef.current.set(afterSig, rounded)
+      }
     }, globalPointerTxRef.current)
   }
 

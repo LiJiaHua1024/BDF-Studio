@@ -1613,6 +1613,7 @@ export default function App() {
   const projectRef = useRef<Project | null>(null)
   const transactionBase = useRef<Project | null>(null)
   const transactionLocalMutationRef = useRef(false)
+  const deferredSaveAfterTxRef = useRef(false)
   const clearTransactionState = () => {
     transactionBase.current = null
     transactionLocalMutationRef.current = false
@@ -1785,7 +1786,9 @@ export default function App() {
     const request = saveChain.current.catch(() => {}).then(async () => {
       inFlightSaveRef.current = true
       try {
-        const active = projectRef.current?.id === next.id ? projectRef.current : next
+        const active = transactionBase.current?.id === next.id
+          ? transactionBase.current
+          : (projectRef.current?.id === next.id ? projectRef.current : next)
         if (!options?.forceOverwrite && crossWindowConflictRef.current?.projectId === active.id) {
           throw new Error(tr('Another window saved conflicting changes. Choose whether to keep your edits or reload the newer version.'))
         }
@@ -1808,9 +1811,14 @@ export default function App() {
             needsPostSaveMerge = true
             toSave = merged
             if (isSameActiveProject() && localDirtySeqRef.current === seqAtExec) {
-              setProjectRef(clone(merged))
-              applyLoopFromProject(merged)
-              needsPostSaveMerge = false
+              if (transactionBase.current?.id === merged.id) {
+                transactionBase.current = clone(merged)
+                needsPostSaveMerge = false
+              } else if (transactionBase.current === null) {
+                setProjectRef(clone(merged))
+                applyLoopFromProject(merged)
+                needsPostSaveMerge = false
+              }
             }
           }
         }
@@ -1828,9 +1836,14 @@ export default function App() {
           needsPostSaveMerge = true
           toSave = merged
           if (isSameActiveProject() && localDirtySeqRef.current === seqAtExec) {
-            setProjectRef(clone(merged))
-            applyLoopFromProject(merged)
-            needsPostSaveMerge = false
+            if (transactionBase.current?.id === merged.id) {
+              transactionBase.current = clone(merged)
+              needsPostSaveMerge = false
+            } else if (transactionBase.current === null) {
+              setProjectRef(clone(merged))
+              applyLoopFromProject(merged)
+              needsPostSaveMerge = false
+            }
           }
         }
         pendingSseProjectRef.current = null
@@ -1849,7 +1862,16 @@ export default function App() {
         } else {
           syncedDirtySeqRef.current = Math.max(syncedDirtySeqRef.current, seqAtExec)
         }
-        if (activeAfterSave?.id === savedProject.id) {
+        if (transactionBase.current?.id === savedProject.id) {
+          const syncedBase = syncServerNormalizedProjectMetadata(transactionBase.current, savedProject, {
+            allowStructuralBoundsSync: true,
+          })
+          if (syncedBase.changed) {
+            transactionBase.current = syncedBase.next
+          } else {
+            transactionBase.current.updated_at = savedProject.updated_at
+          }
+        } else if (activeAfterSave?.id === savedProject.id) {
           let syncSource = activeAfterSave
           let mergedRemoteDuringSave = false
           if (needsPostSaveMerge && localDirtySeqRef.current !== seqAtExec) {
@@ -1882,9 +1904,11 @@ export default function App() {
       } finally {
         inFlightSaveRef.current = false
         const deferred = pendingSseProjectRef.current
-        pendingSseProjectRef.current = null
-        if (deferred && projectRef.current && deferred.id === projectRef.current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+        if (deferred && transactionBase.current === null && projectRef.current && deferred.id === projectRef.current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+          pendingSseProjectRef.current = null
           queueMicrotask(() => reconcileSseProjectRef.current(deferred))
+        } else if (!deferred || (projectRef.current && deferred.id !== projectRef.current.id)) {
+          pendingSseProjectRef.current = null
         }
       }
     })
@@ -1917,10 +1941,21 @@ export default function App() {
   const scheduleSave = useCallback((next: Project) => {
     if (crossWindowConflictRef.current?.projectId === next.id) return
     if (isTauriDesktop()) void setDesktopDirtyState(true)
-    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    if (transactionBase.current !== null) {
+      deferredSaveAfterTxRef.current = true
+      return
+    }
     const targetId = next.id
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null
+      if (transactionBase.current !== null) {
+        deferredSaveAfterTxRef.current = true
+        return
+      }
       const latest = projectRef.current
       if (latest && latest.id === targetId) void saveProjectNow(latest)
     }, 220)
@@ -2675,7 +2710,9 @@ export default function App() {
     if (saveStateRef.current === 'error' || crossWindowConflictRef.current !== null) return
     const timer = window.setTimeout(() => {
       void (async () => {
+        if (transactionBase.current !== null) return
         if (!(await flushPendingSave())) return
+        if (transactionBase.current !== null) return
         const latest = projectRef.current
         if (!latest || latest.id !== project.id) return
         for (const track of latest.tracks) {
@@ -2793,7 +2830,11 @@ export default function App() {
       setError(tr('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: frozenViolation.name }))
       return
     }
-    next.updated_at = skipSave ? current.updated_at : Date.now() / 1000
+    const deferTxSave = transient && transactionBase.current !== null
+    if (deferTxSave) {
+      transactionLocalMutationRef.current = true
+    }
+    next.updated_at = (skipSave || deferTxSave) ? current.updated_at : Date.now() / 1000
     if (!transient) {
       const now = performance.now()
       const key = undoKey || mutator.toString()
@@ -2805,7 +2846,7 @@ export default function App() {
       rememberUndoSignature(next)
     }
     setProjectRef(next)
-    if (!skipSave) {
+    if (!skipSave && !deferTxSave) {
       localDirtySeqRef.current += 1
       scheduleSave(next)
     }
@@ -2827,23 +2868,34 @@ export default function App() {
     if (transactionBase.current !== null) {
       endTransactionRef.current()
     }
+    const hadPendingSave = saveTimer.current !== null || localDirtySeqRef.current !== syncedDirtySeqRef.current
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
     transactionBase.current = explicitBase
       ? clone(explicitBase)
       : (projectRef.current ? clone(projectRef.current) : null)
-    transactionLocalMutationRef.current = false
+    transactionLocalMutationRef.current = transactionBase.current !== null
+    deferredSaveAfterTxRef.current = hadPendingSave
   }, [])
 
   const endTransaction = useCallback(() => {
     const base = transactionBase.current
     const current = projectRef.current
     clearTransactionState()
+    const hadDeferredSave = deferredSaveAfterTxRef.current
+    deferredSaveAfterTxRef.current = false
     if (base && current && base.id === current.id) {
       if (undoTransactionSignature(base) !== undoTransactionSignature(current)) {
         lastDirectEdit.current = { key: '', time: 0 }
         setPast(items => [...items.slice(-80), base])
         setFuture([])
+        current.updated_at = Date.now() / 1000
         rememberUndoSignature(current)
         localDirtySeqRef.current += 1
+        scheduleSave(current)
+      } else if (hadDeferredSave) {
         scheduleSave(current)
       }
     }
@@ -2863,6 +2915,8 @@ export default function App() {
   const cancelTransaction = useCallback(() => {
     const base = transactionBase.current
     const current = projectRef.current
+    const hadDeferredSave = deferredSaveAfterTxRef.current
+    deferredSaveAfterTxRef.current = false
     clearTransactionState()
     if (saveTimer.current) {
       window.clearTimeout(saveTimer.current)
@@ -2874,20 +2928,34 @@ export default function App() {
           serverBaseProjectRef.current?.id === base.id
           && undoTransactionSignature(serverBaseProjectRef.current) !== undoTransactionSignature(base)
         )
+      const needsSave = serverDiverged || hadDeferredSave
       const restored = serverDiverged
         ? {
             ...clone(base),
             updated_at: Math.max(Number(base.updated_at || 0), serverUpdatedAtRef.current + 0.001, Date.now() / 1000),
           }
-        : base
-      setProject(restored)
-      projectRef.current = restored
-      if (serverDiverged) {
+        : clone(base)
+      setProjectRef(restored)
+      if (needsSave) {
         localDirtySeqRef.current += 1
         scheduleSave(restored)
+      } else if (isTauriDesktop() && localDirtySeqRef.current === syncedDirtySeqRef.current) {
+        void setDesktopDirtyState(false)
       }
     }
-  }, [scheduleSave])
+    const deferred = pendingSseProjectRef.current
+    pendingSseProjectRef.current = null
+    const activeAfter = projectRef.current
+    if (deferred && activeAfter && deferred.id === activeAfter.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
+      if (undoTransactionSignature(deferred) === undoTransactionSignature(activeAfter)) {
+        recordServerSnapshot(deferred)
+      } else if (!inFlightSaveRef.current && !api.hasInFlightLocalProjectMutation()) {
+        queueMicrotask(() => reconcileSseProjectRef.current(deferred))
+      } else {
+        pendingSseProjectRef.current = deferred
+      }
+    }
+  }, [scheduleSave, recordServerSnapshot, setProjectRef])
   endTransactionRef.current = endTransaction
 
   const reconcileMidiSelection = useCallback((target: Project) => {
