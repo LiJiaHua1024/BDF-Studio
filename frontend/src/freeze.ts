@@ -1,6 +1,6 @@
 import type { Project, Track } from './types'
 import { canonicalJson, fnv1a64 } from './renderFingerprint'
-import { normalizedTempoMap } from './tempo'
+import { normalizedSignatureMap, normalizedTempoMap } from './tempo'
 
 const LIVE_TRACK_KEYS = new Set([
   'name',
@@ -171,7 +171,7 @@ export function cloneProjectForUpdate(
     return merged
   })
 
-  // If tempo/bpm/ppq/room_size did not change, carry over the contextHashCache entry too.
+  // If tempo/signature/bpm/ppq/room_size did not change, carry over the contextHashCache entry too.
   const prevCtxHash = contextHashCache.get(current)
   if (
     prevCtxHash
@@ -179,6 +179,8 @@ export function cloneProjectForUpdate(
     && shallowDraft.ppq === current.ppq
     && shallowDraft.room_size === current.room_size
     && JSON.stringify(shallowDraft.tempo_map || []) === JSON.stringify(current.tempo_map || [])
+    && JSON.stringify(shallowDraft.time_signature || null) === JSON.stringify(current.time_signature || null)
+    && JSON.stringify(shallowDraft.signature_map || []) === JSON.stringify(current.signature_map || [])
   ) {
     contextHashCache.set(shallowDraft, prevCtxHash)
   }
@@ -197,7 +199,7 @@ export function freezeSourceHash(track: Track): string {
 }
 
 export function freezeContextPayload(project: Project): Record<string, any> {
-  return {
+  const payload: Record<string, any> = {
     bpm: project.bpm,
     ppq: project.ppq,
     room_size: project.room_size,
@@ -208,6 +210,14 @@ export function freezeContextPayload(project: Project): Record<string, any> {
       curve_mid_bpm: point.curve_mid_bpm ?? null,
     })),
   }
+  if (project.time_signature !== undefined || project.signature_map !== undefined) {
+    payload.signature_map = normalizedSignatureMap(project).map(point => ({
+      bar: Math.trunc(point.bar),
+      numerator: Math.trunc(point.numerator),
+      denominator: Math.trunc(point.denominator),
+    }))
+  }
+  return payload
 }
 
 export function freezeContextHash(project: Project): string {

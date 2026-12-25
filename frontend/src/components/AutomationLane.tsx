@@ -167,6 +167,9 @@ function AutomationLane(props: Props) {
   const [automationClipboardError, setAutomationClipboardError] = useState('')
   const [globalOffsetPct, setGlobalOffsetPct] = useState(0)
   const prevGlobalPctRef = useRef(0)
+  const globalDragStartPctRef = useRef(0)
+  const globalOffsetSigMapRef = useRef<Map<string, number>>(new Map())
+  const expectedGlobalLaneSigRef = useRef<string | null>(null)
   const automationHoverRef = useRef(false)
   const globalPointerTxRef = useRef(false)
   const globalPointerCleanupRef = useRef<(() => void) | null>(null)
@@ -187,11 +190,15 @@ function AutomationLane(props: Props) {
     }
   }, [])
 
-  const cancelGlobalPointerTx = useCallback(() => {
+  const cancelGlobalPointerTx = useCallback((startValue?: number | React.SyntheticEvent) => {
     globalPointerCleanupRef.current?.()
     globalPointerCleanupRef.current = null
-    setGlobalOffsetPct(0)
-    prevGlobalPctRef.current = 0
+    const restored = typeof startValue === 'number' && Number.isFinite(startValue)
+      ? Math.round(startValue)
+      : globalDragStartPctRef.current
+    setGlobalOffsetPct(restored)
+    prevGlobalPctRef.current = restored
+    expectedGlobalLaneSigRef.current = null
     if (globalPointerTxRef.current) {
       globalPointerTxRef.current = false
       ;(cancelTransactionRef.current ?? endTransactionRef.current)()
@@ -202,6 +209,7 @@ function AutomationLane(props: Props) {
     if (event.button !== 0) return
     if (laneLockedByFreeze) return
     finishGlobalPointerTx()
+    globalDragStartPctRef.current = prevGlobalPctRef.current
     globalPointerTxRef.current = true
     beginTransactionRef.current()
     const onRelease = (native: Event) => {
@@ -294,10 +302,37 @@ function AutomationLane(props: Props) {
     cancelActiveCanvasDrag()
   }, [props.project.id, props.track?.id, props.clipId, tab, lane, finishGlobalPointerTx, finishBreathPointerTx, cancelActiveCanvasDrag])
 
+  const lanePointsSignature = (points: EnvelopePoint[]) => points
+    .map(point => `${Math.round(point.ticks)}:${point.value.toFixed(6)}:${point.curve || 'linear'}:${point.absolute_pitch == null ? '' : point.absolute_pitch.toFixed(6)}`)
+    .join('|')
+
+  const currentGlobalLaneSig = props.track && tab !== 'breath'
+    ? lanePointsSignature(vocalAutomationPointsForLane(props.track, props.clipId, lane))
+    : ''
+
   useEffect(() => {
     setGlobalOffsetPct(0)
     prevGlobalPctRef.current = 0
+    globalDragStartPctRef.current = 0
+    globalOffsetSigMapRef.current = new Map([[currentGlobalLaneSig, 0]])
+    expectedGlobalLaneSigRef.current = currentGlobalLaneSig
   }, [props.project.id, props.track?.id, props.clipId, lane])
+
+  useEffect(() => {
+    if (globalPointerTxRef.current) return
+    if (expectedGlobalLaneSigRef.current === null) {
+      const restored = globalOffsetSigMapRef.current.get(currentGlobalLaneSig) ?? 0
+      expectedGlobalLaneSigRef.current = currentGlobalLaneSig
+      prevGlobalPctRef.current = restored
+      setGlobalOffsetPct(restored)
+      return
+    }
+    if (currentGlobalLaneSig === expectedGlobalLaneSigRef.current) return
+    const restored = globalOffsetSigMapRef.current.get(currentGlobalLaneSig) ?? 0
+    expectedGlobalLaneSigRef.current = currentGlobalLaneSig
+    prevGlobalPctRef.current = restored
+    setGlobalOffsetPct(restored)
+  }, [currentGlobalLaneSig])
 
   useEffect(() => {
     setSelection(null)
@@ -523,14 +558,23 @@ function AutomationLane(props: Props) {
     }, true)
   }
 
+  function getCssZoom(): number {
+    if (typeof document === 'undefined') return 1
+    const raw = Number.parseFloat(document.documentElement.style.zoom || '1')
+    return Number.isFinite(raw) && raw > 0.1 ? raw : 1
+  }
+
   useEffect(() => {
     const canvas = canvasRef.current
     const parent = canvas?.parentElement
     if (!canvas || !parent) return
     const syncSize = () => {
+      const cssZoom = getCssZoom()
       const rect = parent.getBoundingClientRect()
-      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
-        wrapSizeRef.current = { width: rect.width, height: rect.height }
+      const width = parent.clientWidth > 0 ? parent.clientWidth : rect.width / cssZoom
+      const height = parent.clientHeight > 0 ? parent.clientHeight : rect.height / cssZoom
+      if (width !== wrapSizeRef.current.width || height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width, height }
         setWrapResizeVersion(version => version + 1)
       }
     }
@@ -545,22 +589,24 @@ function AutomationLane(props: Props) {
     if (!canvas) return
     const parent = canvas.parentElement!
     const draw = () => {
+      const cssZoom = getCssZoom()
       const cached = wrapSizeRef.current
-      const rect = cached.width > 0 && cached.height > 0 ? cached : parent.getBoundingClientRect()
-      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
+      const fallbackRect = cached.width > 0 && cached.height > 0 ? null : parent.getBoundingClientRect()
+      const width = cached.width > 0 ? cached.width : (parent.clientWidth > 0 ? parent.clientWidth : (fallbackRect ? fallbackRect.width / cssZoom : 0))
+      const height = cached.height > 0 ? cached.height : (parent.clientHeight > 0 ? parent.clientHeight : (fallbackRect ? fallbackRect.height / cssZoom : 0))
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width, height }
       const dpr = window.devicePixelRatio || 1
-      const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
-      const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
+      const scale = dpr * cssZoom
+      const pixelWidth = Math.max(1, Math.floor(width * scale))
+      const pixelHeight = Math.max(1, Math.floor(height * scale))
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth
       if (canvas.height !== pixelHeight) canvas.height = pixelHeight
-      if (canvas.style.width !== `${rect.width}px`) canvas.style.width = `${rect.width}px`
-      if (canvas.style.height !== `${rect.height}px`) canvas.style.height = `${rect.height}px`
+      if (canvas.style.width !== `${width}px`) canvas.style.width = `${width}px`
+      if (canvas.style.height !== `${height}px`) canvas.style.height = `${height}px`
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.save()
-      ctx.scale(dpr, dpr)
-      const width = rect.width
-      const height = rect.height
+      ctx.scale(scale, scale)
       ctx.fillStyle = '#0b111b'
       ctx.fillRect(0, 0, width, height)
       const liveScroll = scrollTicksRef.current
@@ -825,7 +871,12 @@ function AutomationLane(props: Props) {
 
   function pointer(event: React.PointerEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top, height: rect.height }
+    const cssZoom = getCssZoom()
+    return {
+      x: (event.clientX - rect.left) / cssZoom,
+      y: (event.clientY - rect.top) / cssZoom,
+      height: rect.height / cssZoom,
+    }
   }
 
   function valueForY(y: number, height: number) {
@@ -1522,7 +1573,8 @@ function AutomationLane(props: Props) {
       return
     }
     const rounded = Math.round(nextPct)
-    const deltaPct = rounded - prevGlobalPctRef.current
+    const prevPct = prevGlobalPctRef.current
+    const deltaPct = rounded - prevPct
     setGlobalOffsetPct(rounded)
     prevGlobalPctRef.current = rounded
     if (!deltaPct || !props.track) return
@@ -1532,7 +1584,12 @@ function AutomationLane(props: Props) {
     props.updateProject(project => {
       const track = project.tracks.find(item => item.id === trackId)
       if (!track) return
-      let points = clonePoints(pointsFor(track, lane))
+      const beforePoints = pointsFor(track, lane)
+      const beforeSig = lanePointsSignature(beforePoints)
+      if (!globalOffsetSigMapRef.current.has(beforeSig)) {
+        globalOffsetSigMapRef.current.set(beforeSig, prevPct)
+      }
+      let points = clonePoints(beforePoints)
       if (!points.length) {
         const base = laneFallbackValue()
         const clip = props.clipId ? (track.vocal_clips || []).find(item => item.id === props.clipId) : undefined
@@ -1565,6 +1622,9 @@ function AutomationLane(props: Props) {
         }
       })
       writeVocalAutomationLanePoints(track, props.clipId, lane, points)
+      const afterSig = lanePointsSignature(pointsFor(track, lane))
+      expectedGlobalLaneSigRef.current = afterSig
+      globalOffsetSigMapRef.current.set(afterSig, rounded)
     }, globalPointerTxRef.current)
   }
 

@@ -132,8 +132,23 @@ export function DawKnob(props: DawKnobProps) {
       dragRef.current = null
       cancelActiveDrag(drag.startVal, drag.latest)
     }
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const drag = dragRef.current
+      if (!drag) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      dragRef.current = null
+      try { knobRef.current?.releasePointerCapture(drag.pointerId) } catch {}
+      cancelActiveDrag(drag.startVal, drag.latest)
+    }
     window.addEventListener('blur', onWindowBlur)
-    return () => window.removeEventListener('blur', onWindowBlur)
+    window.addEventListener('keydown', onWindowKeyDown, true)
+    return () => {
+      window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('keydown', onWindowKeyDown, true)
+    }
   })
 
   useEffect(() => {
@@ -169,6 +184,15 @@ export function DawKnob(props: DawKnobProps) {
       onDoubleClick={onDoubleClick}
       onKeyDown={event => {
         if (props.disabled) return
+        if (event.key === 'Escape' && dragRef.current) {
+          const drag = dragRef.current
+          event.preventDefault()
+          event.stopPropagation()
+          dragRef.current = null
+          try { event.currentTarget.releasePointerCapture(drag.pointerId) } catch {}
+          cancelActiveDrag(drag.startVal, drag.latest)
+          return
+        }
         const step = props.step ?? span / 40
         const pageStep = Math.max(step * 10, span / 10)
         if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {

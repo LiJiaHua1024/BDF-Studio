@@ -1025,13 +1025,22 @@ export default function PianoRoll(props: Props) {
     trackRenderRevision,
   ])
 
+  function getCssZoom(): number {
+    if (typeof document === 'undefined') return 1
+    const raw = Number.parseFloat(document.documentElement.style.zoom || '1')
+    return Number.isFinite(raw) && raw > 0.1 ? raw : 1
+  }
+
   useEffect(() => {
     const wrap = wrapRef.current
     if (!wrap) return
     const syncSize = () => {
+      const cssZoom = getCssZoom()
       const rect = wrap.getBoundingClientRect()
-      if (rect.width !== wrapSizeRef.current.width || rect.height !== wrapSizeRef.current.height) {
-        wrapSizeRef.current = { width: rect.width, height: rect.height }
+      const width = wrap.clientWidth > 0 ? wrap.clientWidth : rect.width / cssZoom
+      const height = wrap.clientHeight > 0 ? wrap.clientHeight : rect.height / cssZoom
+      if (width !== wrapSizeRef.current.width || height !== wrapSizeRef.current.height) {
+        wrapSizeRef.current = { width, height }
         setWrapResizeVersion(v => v + 1)
       }
     }
@@ -1046,22 +1055,26 @@ export default function PianoRoll(props: Props) {
     const wrap = wrapRef.current
     if (!canvas || !wrap) return
     const draw = () => {
+      const cssZoom = getCssZoom()
       const cached = wrapSizeRef.current
-      const rect = cached.width > 0 && cached.height > 0 ? cached : wrap.getBoundingClientRect()
-      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: rect.width, height: rect.height }
+      const fallbackRect = cached.width > 0 && cached.height > 0 ? null : wrap.getBoundingClientRect()
+      const cssW = cached.width > 0 ? cached.width : (wrap.clientWidth > 0 ? wrap.clientWidth : (fallbackRect ? fallbackRect.width / cssZoom : 0))
+      const cssH = cached.height > 0 ? cached.height : (wrap.clientHeight > 0 ? wrap.clientHeight : (fallbackRect ? fallbackRect.height / cssZoom : 0))
+      if (cached.width <= 0 || cached.height <= 0) wrapSizeRef.current = { width: cssW, height: cssH }
       const dpr = window.devicePixelRatio || 1
-      const pixelWidth = Math.max(1, Math.floor(rect.width * dpr))
-      const pixelHeight = Math.max(1, Math.floor(rect.height * dpr))
+      const scale = dpr * cssZoom
+      const pixelWidth = Math.max(1, Math.floor(cssW * scale))
+      const pixelHeight = Math.max(1, Math.floor(cssH * scale))
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth
       if (canvas.height !== pixelHeight) canvas.height = pixelHeight
-      if (canvas.style.width !== `${rect.width}px`) canvas.style.width = `${rect.width}px`
-      if (canvas.style.height !== `${rect.height}px`) canvas.style.height = `${rect.height}px`
+      if (canvas.style.width !== `${cssW}px`) canvas.style.width = `${cssW}px`
+      if (canvas.style.height !== `${cssH}px`) canvas.style.height = `${cssH}px`
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.save()
-      ctx.scale(dpr, dpr)
-      const width = canvas.width / dpr
-      const height = canvas.height / dpr
+      ctx.scale(scale, scale)
+      const width = canvas.width / scale
+      const height = canvas.height / scale
       const velocityTop = Math.max(RULER_HEIGHT + 20, height - VELOCITY_HEIGHT)
 
       const gridW = Math.max(0, width - KEY_WIDTH)
@@ -1405,7 +1418,16 @@ export default function PianoRoll(props: Props) {
               ctx.font = '500 9px Inter, system-ui, sans-serif'
               ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 2, y - 3, Math.max(16, noteW - 4))
             }
-            if (props.track && lyricLanguageMismatch(note.lyric, note.language || props.track.language) && w >= 22) {
+            const noteLang = note.language || props.track?.language || ''
+            const trimmedNoteLyric = note.lyric.trim()
+            const hasLyricLangIssue = Boolean(
+              props.track
+              && trimmedNoteLyric
+              && trimmedNoteLyric !== '-'
+              && trimmedNoteLyric !== '_'
+              && (lyricLanguageMismatch(note.lyric, noteLang) || Boolean(lyricLanguageProblem(note.lyric, noteLang)))
+            )
+            if (hasLyricLangIssue && w >= 22) {
               ctx.fillStyle = '#ff596d'
               ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
               ctx.fillText('!', x + 4, Math.max(10, y - 3))
@@ -2316,7 +2338,8 @@ export default function PianoRoll(props: Props) {
 
   function pointerPos(event: React.PointerEvent | React.MouseEvent) {
     const rect = canvasRef.current!.getBoundingClientRect()
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    const cssZoom = getCssZoom()
+    return { x: (event.clientX - rect.left) / cssZoom, y: (event.clientY - rect.top) / cssZoom }
   }
 
   function snapshotsFor(ids: string[]): Record<string, NoteSnapshot> {
@@ -4946,16 +4969,15 @@ export default function PianoRoll(props: Props) {
                   const next = !open
                   if (next && actionsWrapRef.current) {
                     const rect = actionsWrapRef.current.getBoundingClientRect()
-                    const rawZoom = Number.parseFloat(document.documentElement.style.zoom || '1')
-                    const cssZoom = Number.isFinite(rawZoom) && rawZoom > 0.1 ? rawZoom : 1
+                    const cssZoom = getCssZoom()
                     const viewW = window.innerWidth / cssZoom
                     const viewH = window.innerHeight / cssZoom
                     const popW = 244
                     const popH = 260
-                    const left = Math.max(8, Math.min(viewW - popW - 8, rect.right - popW))
-                    const top = rect.bottom + 6 + popH <= viewH
-                      ? rect.bottom + 6
-                      : Math.max(8, rect.top - popH - 6)
+                    const left = Math.max(8, Math.min(viewW - popW - 8, rect.right / cssZoom - popW))
+                    const top = rect.bottom / cssZoom + 6 + popH <= viewH
+                      ? rect.bottom / cssZoom + 6
+                      : Math.max(8, rect.top / cssZoom - popH - 6)
                     setActionsPopoverPos({ top, left })
                   }
                   return next
