@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Download, FolderOpen, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, FolderOpen, RefreshCw } from 'lucide-react'
 import { api, authedFetch, importAudioClip } from '../api'
 import { subscribeServerConnection, subscribeServerEvent, subscribeServerReconnect } from '../eventStream'
 import { useI18n } from '../i18n'
@@ -66,6 +66,7 @@ function HandoffPanel(props: Props) {
   const { t } = useI18n()
   const [status, setStatus] = useState<HandoffStatus | null>(null)
   const [optimisticSettings, setOptimisticSettings] = useState<Partial<HandoffSettings> | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const [directoryDraft, setDirectoryDraft] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -142,17 +143,17 @@ function HandoffPanel(props: Props) {
     const rows: ClipOption[] = []
     for (const track of props.project.tracks) {
       for (const clip of track.clips || []) {
-        rows.push({ key: `audio|${track.id}|${clip.id}`, label: `${t('Audio')} · ${track.name} · ${clip.label || clip.id}`, trackId: track.id, kind: 'audio', clipId: clip.id })
+        rows.push({ key: `audio|${track.id}|${clip.id}`, label: `${t('Audio')} / ${track.name} / ${clip.label || clip.id}`, trackId: track.id, kind: 'audio', clipId: clip.id })
       }
       for (const clip of track.midi_clips || []) {
-        rows.push({ key: `midi|${track.id}|${clip.id}`, label: `MIDI · ${track.name} · ${clip.name || clip.id}`, trackId: track.id, kind: 'midi', clipId: clip.id })
+        rows.push({ key: `midi|${track.id}|${clip.id}`, label: `MIDI / ${track.name} / ${clip.name || clip.id}`, trackId: track.id, kind: 'midi', clipId: clip.id })
       }
       for (const clip of track.vocal_clips || []) {
-        rows.push({ key: `vocal|${track.id}|${clip.id}`, label: `${t('Vocal')} · ${track.name} · ${clip.name || clip.id}`, trackId: track.id, kind: 'vocal', clipId: clip.id })
+        rows.push({ key: `vocal|${track.id}|${clip.id}`, label: `${t('Vocal')} / ${track.name} / ${clip.name || clip.id}`, trackId: track.id, kind: 'vocal', clipId: clip.id })
       }
     }
     const videoClip = props.project.video_track?.clip
-    if (videoClip) rows.push({ key: `video||${videoClip.id}`, label: `${t('Video')} · ${videoClip.label || fileStem(videoClip.path)}`, trackId: '', kind: 'video', clipId: videoClip.id })
+    if (videoClip) rows.push({ key: `video||${videoClip.id}`, label: `${t('Video')} / ${videoClip.label || fileStem(videoClip.path)}`, trackId: '', kind: 'video', clipId: videoClip.id })
     return rows
   }, [props.project, t])
 
@@ -383,156 +384,181 @@ function HandoffPanel(props: Props) {
   const settings = status?.settings ? { ...status.settings, ...(optimisticSettings || {}) } : undefined
   const recentEvents = (status?.events || []).slice().reverse().slice(0, 4)
   const recentHotfolder = (status?.recent_hotfolder || []).slice().reverse().slice(0, 4)
-  const handoffReady = Boolean(settings?.enabled && status?.directory_valid)
+  const handoffEnabled = Boolean(settings?.enabled)
+  const panelOpen = expanded || handoffEnabled
+  const handoffReady = Boolean(handoffEnabled && status?.directory_valid)
   const desktopNative = isDesktopWebView()
+  const isWindowsHost = typeof navigator !== 'undefined' && /win/i.test(navigator.platform || navigator.userAgent || '')
+  const directoryPlaceholder = isWindowsHost ? t('C:\\Users\\YourName\\DAW Handoff') : t('/path/to/DAW-handoff')
+  const disabledActionReason = !handoffEnabled
+    ? t('Enable handoff directory first')
+    : !status?.directory_valid
+      ? t('Set a valid local folder first')
+      : undefined
 
   return (
-    <section className="side-section handoff-panel" data-testid="handoff-panel">
-      <div className="panel-title">{t('DAW Handoff')}</div>
+    <section className={`side-section handoff-panel ${panelOpen ? 'is-expanded' : 'is-collapsed'}`} data-testid="handoff-panel">
+      <div className="handoff-head-row">
+        <button
+          type="button"
+          className="handoff-expand-btn"
+          data-testid="handoff-expand-toggle"
+          aria-expanded={panelOpen}
+          onClick={() => setExpanded(open => !open)}
+        >
+          {panelOpen ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+          <span className="panel-title">{t('DAW Handoff')}</span>
+        </button>
+        {panelOpen ? (
+          <DawCheckbox
+            className="handoff-toggle-row"
+            testId="handoff-enabled-toggle"
+            checked={handoffEnabled}
+            disabled={Boolean(busy) && busy !== 'directory'}
+            onChange={checked => void toggleEnabled(checked)}
+            label={handoffEnabled ? t('Enabled') : t('Enable')}
+          />
+        ) : (
+          <span className="handoff-collapsed-status">{t('Off')}</span>
+        )}
+      </div>
       {sseDisconnected && <div className="handoff-error" role="status">{t('Live server event stream disconnected; attempting to reconnect…')}</div>}
-      <p className="handoff-intro">{t('Write explicit project, stem, or clip packages to a folder for another DAW. Watching reports stable external audio without automatic hotfolder import.')}</p>
-
-      <DawCheckbox
-        className="handoff-toggle-row"
-        testId="handoff-enabled-toggle"
-        checked={Boolean(settings?.enabled)}
-        disabled={Boolean(busy) && busy !== 'directory'}
-        onChange={checked => void toggleEnabled(checked)}
-        label={t('Enable handoff directory')}
-      />
-
-      <label className="handoff-directory-row">
-        <span>{t('Folder')}</span>
-        <input
-          data-testid="handoff-directory-input"
-          type="text"
-          value={directoryDraft}
-          placeholder={t('/absolute/path/to/DAW handoff')}
-          onChange={event => setDirectoryDraft(event.target.value)}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing) return
-            if (event.key === 'Enter') {
-              event.preventDefault()
-              suppressDirectoryBlurRef.current = true
-              if (directoryDraft.trim() !== (settings?.directory || '')) {
-                void applyDirectory(directoryDraft, { lockControls: false })
-              }
-              event.currentTarget.blur()
-            } else if (event.key === 'Escape') {
-              event.preventDefault()
-              event.stopPropagation()
-              suppressDirectoryBlurRef.current = true
-              setDirectoryDraft(settings?.directory || '')
-              event.currentTarget.blur()
-            }
-          }}
-          onBlur={() => {
-            if (suppressDirectoryBlurRef.current) {
-              suppressDirectoryBlurRef.current = false
-              return
-            }
-            const trimmed = directoryDraft.trim()
-            if (trimmed !== (settings?.directory || '')) {
-              void applyDirectory(trimmed, { lockControls: false })
-            }
-          }}
-        />
-      </label>
-      <div className="handoff-button-row">
-        <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || Boolean(busy)} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the absolute path manually in a browser')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
-        <button type="button" disabled={Boolean(busy) || (!directoryDraft.trim() && !(settings?.directory || ''))} onClick={() => void applyDirectory()}>{directoryDraft.trim() ? t('Use folder') : t('Clear folder')}</button>
-        {settings?.directory && desktopNative && <button type="button" title={settings.directory} onClick={() => void revealPathTruthfully(settings.directory)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
-      </div>
-      {status?.directory_error && <div className="handoff-error" role="alert">{status.directory_error}</div>}
-      {settings?.settings_error && <div className="handoff-error" role="alert">{settings.settings_error}</div>}
-
-      <div className="handoff-options-grid">
-        <DawCheckbox testId="handoff-auto-render-toggle" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_renders: checked }))} label={t('Mirror completed vocal renders')} />
-        <DawCheckbox testId="handoff-auto-export-toggle" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_exports: checked }))} label={t('Mirror WAV/stem exports')} />
-        <DawCheckbox testId="handoff-watch-toggle" checked={Boolean(settings?.watch_enabled)} disabled={!settings?.enabled || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ watch_enabled: checked }))} label={t('Watch hotfolder (notification only)')} />
-      </div>
-
-      <div className="handoff-actions">
-        <button type="button" data-testid="handoff-package-button" disabled={!handoffReady || Boolean(busy)} onClick={() => void runArtifact('package')}>{busy === 'package' ? t('Writing…') : t('Handoff project package')}</button>
-        <button type="button" data-testid="handoff-stems-button" disabled={!handoffReady || Boolean(busy)} onClick={() => void runArtifact('stems')}>{busy === 'stems' ? t('Writing…') : t('Handoff stems ZIP')}</button>
-      </div>
-
-      <div className="handoff-target-row">
-        <DawSelect
-          compact
-          testId="handoff-vocal-track-select"
-          ariaLabel={t('Rendered vocal track')}
-          value={vocalTrackId}
-          onChange={setVocalTrackId}
-          options={vocalTracks.length === 0 ? [{ value: '', label: t('No vocal track') }] : vocalTracks.map(track => ({ value: track.id, label: track.name }))}
-        />
-        <button type="button" data-testid="handoff-rendered-vocal-button" disabled={!handoffReady || !vocalTrackId || Boolean(busy)} onClick={() => void runArtifact('vocal')}>{busy === 'vocal' ? t('Copying…') : t('Handoff rendered vocal')}</button>
-      </div>
-
-      <div className="handoff-target-row">
-        <DawSelect
-          compact
-          testId="handoff-clip-select"
-          ariaLabel={t('Clip for DAW handoff')}
-          value={clipChoice}
-          onChange={setClipChoice}
-          options={clipOptions.length === 0 ? [{ value: '', label: t('No clips in project') }] : clipOptions.map(option => ({ value: option.key, label: option.label }))}
-        />
-        <button type="button" data-testid="handoff-clip-button" disabled={!handoffReady || !clipChoice || Boolean(busy)} onClick={() => void runArtifact('clip')}>{busy === 'clip' ? t('Writing…') : t('Handoff selected clip')}</button>
-      </div>
-
-      <div className="handoff-button-row">
-        <button type="button" data-testid="handoff-scan-button" disabled={!handoffReady || (Boolean(busy) && busy !== 'settings' && busy !== 'directory')} onClick={() => void scanNow()}><RefreshCw size={12} aria-hidden="true" /> {busy === 'scan' ? t('Scanning…') : t('Scan hotfolder now')}</button>
-      </div>
-
-      <div className="handoff-status" data-testid="handoff-status" aria-live="polite">
-        <span className={handoffReady ? 'ok' : 'warn'}>{handoffReady ? t('Ready') : t('Not configured')}</span>
-        <span>{settings?.watch_enabled ? (status?.watcher_running ? t('watcher running') : t('watcher stopped')) : t('watch off')}</span>
-        {status && <span>{t('{count} incoming hint(s)', { count: status.recent_hotfolder.length })}</span>}
-      </div>
-      {notice && <div className="handoff-notice">{notice}</div>}
-      {error && <div className="handoff-error" role="alert">{error}</div>}
-
-      {artifact && (
-        <div className="handoff-artifact" data-testid="handoff-artifact-result">
-          <strong>{fileStem(artifact.primary_path)}</strong>
-          <code className="handoff-real-path" data-testid="handoff-real-path">{artifact.primary_path}</code>
-          <span>{artifact.files.length} {t('file(s)')}</span>
-          <button type="button" data-testid="handoff-copy-path-button" onClick={() => void copyArtifactPath()}>{t('Copy real path')}</button>
-          <a
-            data-testid="handoff-drag-out"
-            href={api.handoffFileUrl(artifactPrimaryFile(artifact))}
-            download={fileStem(artifactPrimaryFile(artifact))}
-            draggable
-            onDragStart={beginArtifactDrag}
-            title={t('Drag out using the browser DownloadURL hint when the host supports it; copy/Reveal are the reliable fallbacks')}
-          ><Download size={12} aria-hidden="true" /> {t('Download / drag out')}</a>
-          {desktopNative && <button type="button" onClick={() => void revealPathTruthfully(artifact.primary_path)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
-        </div>
+      {!panelOpen && (
+        <div className="handoff-intro">{t('Share project packages, stems, or clips with an external DAW via a local folder.')}</div>
       )}
 
-      {recentHotfolder.length > 0 && (
-        <div className="handoff-recent" data-testid="handoff-hotfolder-list">
-          <div className="panel-subtitle">{t('Incoming hotfolder hints')}</div>
-          {recentHotfolder.map(item => (
-            <div key={`${item.path}:${item.detected_at || item.size}`} className="handoff-recent-row">
-              <span title={item.path}>{item.file_name}</span>
-              <button type="button" data-testid="handoff-import-incoming-button" disabled={Boolean(busy)} onClick={() => void importIncomingAudio(item)}>{busy === `import:${item.path}` ? t('Importing…') : t('Import at playhead')}</button>
-              <em>{t('manual import required')}</em>
+      {panelOpen && (
+        <>
+          <label className="handoff-directory-row">
+            <span>{t('Folder')}</span>
+            <input
+              data-testid="handoff-directory-input"
+              type="text"
+              value={directoryDraft}
+              placeholder={directoryPlaceholder}
+              onChange={event => setDirectoryDraft(event.target.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  suppressDirectoryBlurRef.current = true
+                  if (directoryDraft.trim() !== (settings?.directory || '')) {
+                    void applyDirectory(directoryDraft, { lockControls: false })
+                  }
+                  event.currentTarget.blur()
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  suppressDirectoryBlurRef.current = true
+                  setDirectoryDraft(settings?.directory || '')
+                  event.currentTarget.blur()
+                }
+              }}
+              onBlur={() => {
+                if (suppressDirectoryBlurRef.current) {
+                  suppressDirectoryBlurRef.current = false
+                  return
+                }
+                const trimmed = directoryDraft.trim()
+                if (trimmed !== (settings?.directory || '')) {
+                  void applyDirectory(trimmed, { lockControls: false })
+                }
+              }}
+            />
+          </label>
+          <div className="handoff-button-row">
+            <button type="button" data-testid="handoff-browse-button" disabled={!desktopNative || Boolean(busy)} title={desktopNative ? t('Choose the handoff folder with the native folder dialog') : t('Native folder browsing requires desktop mode; enter the folder path manually')} onClick={() => void browseForDirectory()}>{busy === 'browse' ? t('Choosing…') : t('Browse…')}</button>
+            <button type="button" disabled={Boolean(busy) || (!directoryDraft.trim() && !(settings?.directory || ''))} onClick={() => void applyDirectory()}>{directoryDraft.trim() ? t('Use folder') : t('Clear folder')}</button>
+            {settings?.directory && desktopNative && <button type="button" title={settings.directory} onClick={() => void revealPathTruthfully(settings.directory)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
+          </div>
+          {status?.directory_error && <div className="handoff-error" role="alert">{status.directory_error}</div>}
+          {settings?.settings_error && <div className="handoff-error" role="alert">{settings.settings_error}</div>}
+
+          <div className="handoff-options-grid">
+            <DawCheckbox testId="handoff-auto-render-toggle" checked={Boolean(settings?.auto_mirror_renders)} disabled={!settings || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_renders: checked }))} label={t('Sync completed vocal renders to folder')} />
+            <DawCheckbox testId="handoff-auto-export-toggle" checked={Boolean(settings?.auto_mirror_exports)} disabled={!settings || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ auto_mirror_exports: checked }))} label={t('Sync WAV and stem exports to folder')} />
+            <DawCheckbox testId="handoff-watch-toggle" checked={Boolean(settings?.watch_enabled)} disabled={!handoffEnabled || (Boolean(busy) && busy !== 'directory')} onChange={checked => void updateSettings(patchWithPendingDirectory({ watch_enabled: checked }))} label={t('Notify when external audio arrives')} />
+          </div>
+
+          <div className="handoff-actions">
+            <button type="button" data-testid="handoff-package-button" disabled={!handoffReady || Boolean(busy)} title={disabledActionReason} onClick={() => void runArtifact('package')}>{busy === 'package' ? t('Writing…') : t('Handoff project package')}</button>
+            <button type="button" data-testid="handoff-stems-button" disabled={!handoffReady || Boolean(busy)} title={disabledActionReason} onClick={() => void runArtifact('stems')}>{busy === 'stems' ? t('Writing…') : t('Handoff stems ZIP')}</button>
+          </div>
+
+          <div className="handoff-target-row">
+            <DawSelect
+              compact
+              testId="handoff-vocal-track-select"
+              ariaLabel={t('Rendered vocal track')}
+              value={vocalTrackId}
+              onChange={setVocalTrackId}
+              options={vocalTracks.length === 0 ? [{ value: '', label: t('No vocal track') }] : vocalTracks.map(track => ({ value: track.id, label: track.name }))}
+            />
+            <button type="button" data-testid="handoff-rendered-vocal-button" disabled={!handoffReady || !vocalTrackId || Boolean(busy)} title={disabledActionReason || (!vocalTrackId ? t('No vocal track available') : undefined)} onClick={() => void runArtifact('vocal')}>{busy === 'vocal' ? t('Copying…') : t('Handoff rendered vocal')}</button>
+          </div>
+
+          <div className="handoff-target-row">
+            <DawSelect
+              compact
+              testId="handoff-clip-select"
+              ariaLabel={t('Clip for DAW handoff')}
+              value={clipChoice}
+              onChange={setClipChoice}
+              options={clipOptions.length === 0 ? [{ value: '', label: t('No clips in project') }] : clipOptions.map(option => ({ value: option.key, label: option.label }))}
+            />
+            <button type="button" data-testid="handoff-clip-button" disabled={!handoffReady || !clipChoice || Boolean(busy)} title={disabledActionReason || (!clipChoice ? t('No clips in project') : undefined)} onClick={() => void runArtifact('clip')}>{busy === 'clip' ? t('Writing…') : t('Handoff selected clip')}</button>
+          </div>
+
+          <div className="handoff-button-row">
+            <button type="button" data-testid="handoff-scan-button" disabled={!handoffReady || (Boolean(busy) && busy !== 'settings' && busy !== 'directory')} title={disabledActionReason} onClick={() => void scanNow()}><RefreshCw size={12} aria-hidden="true" /> {busy === 'scan' ? t('Scanning…') : t('Scan folder now')}</button>
+          </div>
+
+          {(handoffReady || settings?.watch_enabled || (status?.recent_hotfolder?.length || 0) > 0) && (
+            <div className="handoff-status" data-testid="handoff-status" aria-live="polite">
+              <span className={handoffReady ? 'ok' : 'warn'}>{handoffReady ? t('Ready') : t('Folder needed')}</span>
+              {settings?.watch_enabled && <span>{status?.watcher_running ? t('Monitoring active') : t('Monitoring paused')}</span>}
+              {status && status.recent_hotfolder.length > 0 && <span>{t('{count} incoming audio file(s)', { count: status.recent_hotfolder.length })}</span>}
             </div>
-          ))}
-        </div>
-      )}
-      {recentEvents.length > 0 && (
-        <div className="handoff-recent handoff-event-log">
-          <div className="panel-subtitle">{t('Recent handoff activity')}</div>
-          {recentEvents.map((event, index) => <div key={`${event.time}:${index}`} className="handoff-recent-row"><span>{t(event.type)}</span><em>{String(event.payload?.file_name || event.payload?.operation || '')}</em></div>)}
-        </div>
-      )}
-      {status?.truth_boundary && (
-        <DawDisclosure className="handoff-truth-details" summary={t('Handoff notes')}>
-          <p className="handoff-truth">{t(status.truth_boundary)}</p>
-        </DawDisclosure>
+          )}
+          {notice && <div className="handoff-notice">{notice}</div>}
+          {error && <div className="handoff-error" role="alert">{error}</div>}
+
+          {artifact && (
+            <div className="handoff-artifact" data-testid="handoff-artifact-result">
+              <strong>{fileStem(artifact.primary_path)}</strong>
+              <code className="handoff-real-path" data-testid="handoff-real-path">{artifact.primary_path}</code>
+              <span>{artifact.files.length} {t('file(s)')}</span>
+              <button type="button" data-testid="handoff-copy-path-button" onClick={() => void copyArtifactPath()}>{t('Copy path')}</button>
+              <a
+                data-testid="handoff-drag-out"
+                href={api.handoffFileUrl(artifactPrimaryFile(artifact))}
+                download={fileStem(artifactPrimaryFile(artifact))}
+                draggable
+                onDragStart={beginArtifactDrag}
+                title={t('Drag into your DAW or click to save')}
+              ><Download size={12} aria-hidden="true" /> {t('Download / drag out')}</a>
+              {desktopNative && <button type="button" onClick={() => void revealPathTruthfully(artifact.primary_path)}><FolderOpen size={12} aria-hidden="true" /> {t('Reveal')}</button>}
+            </div>
+          )}
+
+          {recentHotfolder.length > 0 && (
+            <div className="handoff-recent" data-testid="handoff-hotfolder-list">
+              <div className="panel-subtitle">{t('Detected external audio')}</div>
+              {recentHotfolder.map(item => (
+                <div key={`${item.path}:${item.detected_at || item.size}`} className="handoff-recent-row">
+                  <span title={item.path}>{item.file_name}</span>
+                  <button type="button" data-testid="handoff-import-incoming-button" disabled={Boolean(busy)} onClick={() => void importIncomingAudio(item)}>{busy === `import:${item.path}` ? t('Importing…') : t('Import at playhead')}</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {recentEvents.length > 0 && (
+            <div className="handoff-recent handoff-event-log">
+              <div className="panel-subtitle">{t('Recent handoff activity')}</div>
+              {recentEvents.map((event, index) => <div key={`${event.time}:${index}`} className="handoff-recent-row"><span>{t(event.type)}</span><em>{String(event.payload?.file_name || event.payload?.operation || '')}</em></div>)}
+            </div>
+          )}
+        </>
       )}
     </section>
   )

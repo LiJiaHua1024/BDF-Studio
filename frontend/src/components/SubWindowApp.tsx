@@ -1106,7 +1106,7 @@ export default function SubWindowApp(props: Props) {
     const end = job.finished_at || clockNow / 1000
     const seconds = Math.max(0, end - job.created_at)
     const formatted = seconds < 10 ? seconds.toFixed(1) : Math.round(seconds).toString()
-    if (job.status === 'queued') return t('Queued · {seconds}s waiting', { seconds: formatted })
+    if (job.status === 'queued') return t('Queued ({seconds}s waiting)', { seconds: formatted })
     if (job.status === 'running') return t('{seconds}s elapsed', { seconds: formatted })
     return t('{seconds}s total', { seconds: formatted })
   }
@@ -1225,8 +1225,8 @@ export default function SubWindowApp(props: Props) {
               return (
               <div key={job.id} className={`job-card ${job.status}`}>
                 <div className="job-row">
-                  <strong>{t(job.mode)}{job.fixture ? ` · ${t('CI FIXTURE')}` : ''}{queuedOrder > 0 ? ` · #${queuedOrder}` : ''}</strong>
-                  <span>{tStatus(job.status, locale)} · {pct}%</span>
+                  <strong>{t(job.mode)}{job.fixture ? ` [${t('CI FIXTURE')}]` : ''}{queuedOrder > 0 ? ` #${queuedOrder}` : ''}</strong>
+                  <span>{tStatus(job.status, locale)}{job.status === 'failed' ? '' : ` ${pct}%`}</span>
                 </div>
                 <div className="progress"><div style={{ width: `${pct}%` }} /></div>
                 <div className="job-message">{formatRuntimeMessage(job.error || job.message, locale)}</div>
@@ -1347,6 +1347,7 @@ export default function SubWindowApp(props: Props) {
         project.video_track?.clip ? (
           <VideoMonitor
             isSubWindow
+            showComposer={false}
             project={project}
             playing={transport.playing}
             playheadTicks={transport.playheadTicks}

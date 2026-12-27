@@ -1412,13 +1412,14 @@ test('VideoMonitor resets localSessions and activeSessionId on project switch', 
         playing: false,
         playheadTicks: 0,
         jobs: [],
+        showComposer: true,
         onClose: () => {},
       }),
     )
     await flushMicrotasks()
     act(() => { mounted.host.querySelector('.video-composer-new').click() })
     await flushMicrotasks()
-    assert.match(mounted.host.querySelector('.video-composer-toolbar strong').textContent, /Session p1/)
+    assert.match(mounted.host.querySelector('.video-composer-session-title').textContent, /Session p1/)
 
     // Switch project to p2 -> must reset localSessions & activeSessionId (never send sess_p1 to p2!)
     await mounted.rerender(
@@ -1427,11 +1428,12 @@ test('VideoMonitor resets localSessions and activeSessionId on project switch', 
         playing: false,
         playheadTicks: 0,
         jobs: [],
+        showComposer: true,
         onClose: () => {},
       }),
     )
     await flushMicrotasks()
-    assert.equal(mounted.host.querySelector('.video-composer-toolbar strong').textContent, 'New session')
+    assert.equal(mounted.host.querySelector('.video-composer-session-title').textContent, 'Scoring session')
 
     setInputValue(mounted.host.querySelector('.video-composer-prompt'), 'score for p2')
     act(() => { mounted.host.querySelector('.video-composer-generate').click() })
@@ -1464,9 +1466,7 @@ test('VideoPictureControls allows typing negative and decimal values smoothly an
   act(() => { offsetXInput.focus() })
   setInputValue(offsetXInput, '-')
   assert.equal(offsetXInput.value, '-')
-  setInputValue(offsetXInput, '-0.')
-  assert.equal(offsetXInput.value, '-0.')
-  setInputValue(offsetXInput, '-0.25')
+  setInputValue(offsetXInput, '-320')
   assert.deepEqual(patches[patches.length - 1], { offset_x: -0.25 })
 
   act(() => { scaleInput.focus() })
@@ -1750,65 +1750,91 @@ test('RenderPanel Apply Vocal Polish FX flushes dirty state and applies returned
     await flushMicrotasks()
     assert.deepEqual(callOrder, ['save:p_rp', 'applyFx:p_rp:bdf_vocal_polish:vt1'])
     assert.equal(liveProject.tracks[0].effects[0].id, 'fx_polish_1')
-
-    // Trigger DiffSinger catalog install and confirm polling waits past voicebank installed until vocoder fails and surfaces error
-    const installBtn = mounted.host.querySelectorAll('button').find(b => b.getAttribute('data-catalog-install-id') || b.textContent.includes('One-Click Install'))
-    assert.ok(installBtn)
-    act(() => { installBtn.click() })
-    await waitMs(2300)
-    await flushMicrotasks()
-    assert.ok(catalogPollCount >= 3)
-    assert.match(mounted.host.textContent, /vocoder download 404/)
-
-    const countAfterSettled = catalogPollCount
-    await waitMs(1200)
-    assert.equal(catalogPollCount, countAfterSettled, 'poll interval must stop after vocoder failure')
     await mounted.unmount()
 
-    // Also verify unmounting / closing RenderPanel mid-poll clears the DiffSinger poll interval cleanly
+    // Per PD-19, Open DiffSinger Catalog lives in SystemDiagnosticsPanel (Setup tab).
+    // Trigger DiffSinger catalog install and confirm polling waits past voicebank installed until vocoder fails and surfaces error.
+    const origDiag = api.systemDiagnostics
+    const origFlash = api.flashStatus
+    const origWorker = api.soulxWorkerStatus
+    const origSf = api.listSystemSoundFonts
+    const origInstStatus = api.systemInstallStatus
+    const origUpdStatus = api.systemUpdateCheckStatus
+    api.systemDiagnostics = async () => ({
+      overall_status: 'ready',
+      fixture_mode: true,
+      gpu: { status: 'ok', name: 'RTX', free_gb: 8, total_gb: 12, vram_budget_gb: 8, torch_installed: true },
+      ffmpeg: { status: 'ok', ffmpeg_path: '/usr/bin/ffmpeg', ffprobe_path: '/usr/bin/ffprobe', has_rubberband: true, has_subtitles: true },
+      memory: { status: 'ok', physical_total_gb: 32, is_windows: false, pagefile_headroom_gb: null },
+      platform: { system: 'Linux', machine: 'x86_64', python_version: '3.10' },
+      models: [],
+      diffsinger: { ready: false, voicebanks_count: 0, vocoders_count: 0 },
+      warnings: [],
+      setup_commands: { official: 'cmd', china_mirror: 'cmd', ffmpeg_install: 'cmd' },
+    })
+    api.flashStatus = async () => ({ available: false, readiness: 'offline' })
+    api.soulxWorkerStatus = async () => ({ alive: false, enabled: false, warm_hits: 0, renders_completed: 0 })
+    api.listSystemSoundFonts = async () => ({ fluidsynth: { available: false }, catalog: [] })
+    api.systemInstallStatus = async () => ({ status: 'idle', progress: 0, logs: [] })
+    api.systemUpdateCheckStatus = async () => ({ status: 'current', current_version: '0.5.0' })
     catalogPollCount = 0
-    api.listDiffSingerCatalog = async () => {
-      catalogPollCount += 1
-      return {
-        items: [{
-          id: 'vb1',
-          category: 'diffsinger_voicebank',
-          name: 'VB1',
-          name_zh: 'VB1',
-          size_bytes: 1024,
-          license: 'MIT',
-          installed: false,
-          job: catalogPollCount === 1
-            ? { state: 'idle', progress: 0 }
-            : { state: 'downloading', progress: 0.2 },
-        }],
+    try {
+      const mountedSys = await mountComponent(
+        React.createElement(SystemDiagnosticsPanel, { installState: { status: 'idle', progress: 0, logs: [] } }),
+      )
+      await flushMicrotasks()
+      const installBtn = mountedSys.host.querySelectorAll('button').find(b => b.getAttribute('data-catalog-install-id') === 'vb1')
+      assert.ok(installBtn)
+      act(() => { installBtn.click() })
+      await waitMs(2300)
+      await flushMicrotasks()
+      assert.ok(catalogPollCount >= 3)
+      assert.match(mountedSys.host.textContent, /vocoder download 404/)
+
+      const countAfterSettled = catalogPollCount
+      await waitMs(1200)
+      assert.equal(catalogPollCount, countAfterSettled, 'poll interval must stop after vocoder failure')
+      await mountedSys.unmount()
+
+      // Also verify unmounting / closing SystemDiagnosticsPanel mid-poll clears the DiffSinger poll interval cleanly
+      catalogPollCount = 0
+      api.listDiffSingerCatalog = async () => {
+        catalogPollCount += 1
+        return {
+          items: [{
+            id: 'vb1',
+            category: 'diffsinger_voicebank',
+            name: 'VB1',
+            name_zh: 'VB1',
+            size_bytes: 1024,
+            license: 'MIT',
+            installed: false,
+            job: catalogPollCount === 1
+              ? { state: 'idle', progress: 0 }
+              : { state: 'downloading', progress: 0.2 },
+          }],
+        }
       }
+      const mounted2 = await mountComponent(
+        React.createElement(SystemDiagnosticsPanel, { installState: { status: 'idle', progress: 0, logs: [] } }),
+      )
+      await flushMicrotasks()
+      const installBtn2 = mounted2.host.querySelectorAll('button').find(b => b.getAttribute('data-catalog-install-id') === 'vb1')
+      act(() => { installBtn2.click() })
+      await waitMs(1100)
+      await mounted2.unmount()
+      const countOnClose = catalogPollCount
+      assert.ok(countOnClose >= 2, 'poll should have ticked at least once while open')
+      await waitMs(1200)
+      assert.equal(catalogPollCount, countOnClose, 'DiffSinger poll interval must stop on drawer close/unmount')
+    } finally {
+      api.systemDiagnostics = origDiag
+      api.flashStatus = origFlash
+      api.soulxWorkerStatus = origWorker
+      api.listSystemSoundFonts = origSf
+      api.systemInstallStatus = origInstStatus
+      api.systemUpdateCheckStatus = origUpdStatus
     }
-    const mounted2 = await mountComponent(
-      React.createElement(RenderPanel, {
-        project: liveProject,
-        track: liveProject.tracks[0],
-        playheadTicks: 0,
-        jobs: [],
-        repaintRange: { start: 0, end: 0 },
-        onRepaintRange: () => {},
-        onPatchTrack: () => {},
-        updateProject: () => {},
-        onJobCreated: () => {},
-        sourceAudio: '',
-        onSourceAudioChange: () => {},
-        activeTab: 'voice',
-      }),
-    )
-    await flushMicrotasks()
-    const installBtn2 = mounted2.host.querySelectorAll('button').find(b => b.getAttribute('data-catalog-install-id') || b.textContent.includes('One-Click Install'))
-    act(() => { installBtn2.click() })
-    await waitMs(1100)
-    await mounted2.unmount()
-    const countOnClose = catalogPollCount
-    assert.ok(countOnClose >= 2, 'poll should have ticked at least once while open')
-    await waitMs(1200)
-    assert.equal(catalogPollCount, countOnClose, 'DiffSinger poll interval must stop on drawer close/unmount')
   } finally {
     api.saveProject = origSave
     api.applyFxChain = origApplyFx

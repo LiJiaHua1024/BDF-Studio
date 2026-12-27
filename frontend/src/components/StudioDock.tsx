@@ -2,13 +2,13 @@ import { memo } from 'react'
 import {
   AudioWaveform,
   Film,
-  Layers,
   LayersPlus,
   Library,
   Mic,
   Music2,
   Piano,
-  SlidersHorizontal, SlidersVertical,
+  SlidersHorizontal,
+  SlidersVertical,
   Sparkles,
   Wand2,
   Zap,
@@ -24,6 +24,7 @@ interface Props {
   clipEditorOpen: boolean
   mixerOpen: boolean
   videoTrackVisible: boolean
+  showFlashEntry?: boolean
   onAddTrack(type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument'): void
   onToggleStudioTab(tab: StudioDrawerTab): void
   addLayerOpen: boolean
@@ -38,7 +39,8 @@ interface Props {
 }
 
 /**
- * Clean-room floating glass capsule dock anchored at the bottom of the arrangement workspace.
+ * Clean-room floating dark obsidian dual-capsule dock anchored above the bottom edge.
+ * Keeps pure-icon floating aesthetics while removing duplicate Studio entry and hiding Flash by default.
  */
 function StudioDock(props: Props) {
   const { t } = useI18n()
@@ -73,10 +75,14 @@ function StudioDock(props: Props) {
         >
           <AudioWaveform size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
+
+        <span className="bdf-dock-sep" aria-hidden="true" />
+
         <button
           type="button"
-          className={`bdf-dock-icon-btn ${props.studioDrawerTab === 'ai' ? 'active' : ''}`} aria-pressed={props.studioDrawerTab === 'ai'}
-          title={t('AI Tools (Vocal2BGM, Repaint, Sound, Speech)')}
+          className={`bdf-dock-icon-btn ${props.studioDrawerTab === 'ai' ? 'active' : ''}`}
+          aria-pressed={props.studioDrawerTab === 'ai'}
+          title={t('AI Workshop')}
           aria-label={t('AI Tools')}
           onClick={() => props.onToggleStudioTab('ai')}
         >
@@ -84,7 +90,8 @@ function StudioDock(props: Props) {
         </button>
         <button
           type="button"
-          className={`bdf-dock-icon-btn add-layer-dock-button ${props.addLayerOpen ? 'active' : ''}`} aria-pressed={props.addLayerOpen}
+          className={`bdf-dock-icon-btn add-layer-dock-button ${props.addLayerOpen ? 'active' : ''}`}
+          aria-pressed={props.addLayerOpen}
           title={t('Add a Layer')}
           aria-label={t('Add a Layer')}
           onClick={props.onOpenAddLayer}
@@ -93,25 +100,30 @@ function StudioDock(props: Props) {
         </button>
         <button
           type="button"
-          className={`bdf-dock-icon-btn enhancer-dock-button ${props.enhancerOpen ? 'active' : ''}`} aria-pressed={props.enhancerOpen}
+          className={`bdf-dock-icon-btn enhancer-dock-button ${props.enhancerOpen ? 'active' : ''}`}
+          aria-pressed={props.enhancerOpen}
           title={t('Music Enhancer')}
           aria-label={t('Music Enhancer')}
           onClick={props.onOpenEnhancer}
         >
           <SlidersHorizontal size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
+        {props.showFlashEntry && (
+          <button
+            type="button"
+            className={`bdf-dock-icon-btn flash-dock-button ${props.flashOpen ? 'active' : ''}`}
+            aria-pressed={props.flashOpen}
+            title={t('ACE Music Flash Score to Song')}
+            aria-label={t('Flash Score')}
+            onClick={props.onOpenFlash}
+          >
+            <Zap size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
-          className={`bdf-dock-icon-btn flash-dock-button ${props.flashOpen ? 'active' : ''}`} aria-pressed={props.flashOpen}
-          title={t('ACE Music Flash · Score to Song')}
-          aria-label={t('Flash Score')}
-          onClick={props.onOpenFlash}
-        >
-          <Zap size={16} strokeWidth={1.75} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className={`bdf-dock-icon-btn ${props.studioDrawerTab === 'library' ? 'active' : ''}`} aria-pressed={props.studioDrawerTab === 'library'}
+          className={`bdf-dock-icon-btn ${props.studioDrawerTab === 'library' ? 'active' : ''}`}
+          aria-pressed={props.studioDrawerTab === 'library'}
           title={t('Sample & Media Library')}
           aria-label={t('Sample & Media Library')}
           onClick={() => props.onToggleStudioTab('library')}
@@ -123,7 +135,8 @@ function StudioDock(props: Props) {
 
         <button
           type="button"
-          className={`bdf-dock-icon-btn ${props.studioDrawerTab === 'voice' ? 'active' : ''}`} aria-pressed={props.studioDrawerTab === 'voice'}
+          className={`bdf-dock-icon-btn ${props.studioDrawerTab === 'voice' ? 'active' : ''}`}
+          aria-pressed={props.studioDrawerTab === 'voice'}
           title={t('Voice & Vocal Render')}
           aria-label={t('Voice & Render')}
           onClick={() => props.onToggleStudioTab('voice')}
@@ -132,7 +145,8 @@ function StudioDock(props: Props) {
         </button>
         <button
           type="button"
-          className={`bdf-dock-icon-btn ${props.clipEditorOpen ? 'active' : ''}`} aria-pressed={props.clipEditorOpen}
+          className={`bdf-dock-icon-btn ${props.clipEditorOpen ? 'active' : ''}`}
+          aria-pressed={props.clipEditorOpen}
           title={t('Clip Editor (Shift+Tab)').split('Shift+Tab').join(shortcutBindings('app.toggle-clip-editor').map(formatChord).join(' / '))}
           aria-label={t('Toggle Clip Editor')}
           onClick={props.onToggleClipEditor}
@@ -144,7 +158,8 @@ function StudioDock(props: Props) {
       <div className="bdf-studio-dock-capsule bdf-studio-dock-right">
         <button
           type="button"
-          className={`bdf-dock-icon-btn ${props.mixerOpen ? 'active' : ''}`} aria-pressed={props.mixerOpen}
+          className={`bdf-dock-icon-btn ${props.mixerOpen ? 'active' : ''}`}
+          aria-pressed={props.mixerOpen}
           title={t('Mixer (M)').split('(M)').join(`(${shortcutBindings('mixer.toggle').map(formatChord).join(' / ')})`)}
           aria-label={t('Dock Mixer')}
           onClick={props.onToggleMixer}
@@ -153,23 +168,13 @@ function StudioDock(props: Props) {
         </button>
         <button
           type="button"
-          className={`bdf-dock-icon-btn ${props.videoTrackVisible ? 'active' : ''}`} aria-pressed={props.videoTrackVisible}
+          className={`bdf-dock-icon-btn ${props.videoTrackVisible ? 'active' : ''}`}
+          aria-pressed={props.videoTrackVisible}
           title={t('Video Track')}
           aria-label={t('Dock Video Track')}
           onClick={props.onToggleVideo}
         >
           <Film size={15} strokeWidth={1.75} aria-hidden="true" />
-        </button>
-        <span className="bdf-dock-sep" aria-hidden="true" />
-        <button
-          type="button"
-          className={`bdf-dock-pill ${props.studioDrawerTab !== null ? 'active' : ''}`} aria-pressed={props.studioDrawerTab !== null}
-          title={t('Open/close Studio Inspector drawer')}
-          aria-label={t('Toggle Studio Drawer')}
-          onClick={() => props.onToggleStudioTab(props.studioDrawerTab || 'voice')}
-        >
-          <Layers size={14} strokeWidth={1.8} aria-hidden="true" />
-          <span>{t('Studio')}</span>
         </button>
       </div>
     </div>

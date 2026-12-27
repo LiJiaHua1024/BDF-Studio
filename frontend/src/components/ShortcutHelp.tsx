@@ -7,6 +7,7 @@ import {
   findResetShortcutConflict,
   findShortcutConflict,
   formatChord,
+  formatPlatformChord,
   getShortcutOverrides,
   isImeComposing,
   resetAllShortcutOverrides,
@@ -183,7 +184,7 @@ export default function ShortcutHelp(props: Props) {
       onClose={props.onClose}
       footer={
         <div className="shortcut-help-footer">
-          <span>{t('Custom shortcuts are stored locally in this browser or desktop profile. Browser or operating-system reserved shortcuts may still take precedence.')}</span>
+          <span />
           <button
             type="button"
             className="shortcut-reset-all"
@@ -231,12 +232,11 @@ export default function ShortcutHelp(props: Props) {
             <div className={`shortcut-row${customized ? ' customized' : ''}`} data-action-id={definition.id} key={definition.id}>
               <div className="shortcut-row-main">
                 <strong><Keyboard size={12} aria-hidden="true" />{t(definition.label)}</strong>
-                <small>{t(categories.find(item => item.id === definition.category)?.label || definition.category)}{definition.referenceNote ? ` · ${t(definition.referenceNote)}` : ''}</small>
+                {definition.referenceNote && <small>{t(definition.referenceNote)}</small>}
               </div>
               <div className="shortcut-bindings" aria-label={t('Current shortcut')}>
-                {bindings.map(binding => <kbd key={binding}>{formatChord(binding)}</kbd>)}
+                {bindings.map(binding => <kbd key={binding}>{formatPlatformChord(binding)}</kbd>)}
                 {customized && <em>{t('Custom')}</em>}
-                {!definition.customizable && <em>{t('Reference only')}</em>}
               </div>
               <div className="shortcut-actions">
                 {recording ? (
@@ -248,33 +248,34 @@ export default function ShortcutHelp(props: Props) {
                     aria-label={t('Press a new shortcut')}
                     onKeyDown={event => onCaptureKey(definition.id, event)}
                   >
-                    <span>{capturedChord ? formatChord(capturedChord) : t('Press keys…')}</span>
+                    <span>{capturedChord ? formatPlatformChord(capturedChord) : t('Press keys…')}</span>
                     <button type="button" disabled={!capturedChord || Boolean(conflict)} onClick={() => finishRecording(definition.id)}>{t('Apply')}</button>
                     <button type="button" onClick={() => cancelRecording(definition.id)}>{t('Cancel')}</button>
                   </div>
-                ) : (
+                ) : definition.customizable ? (
                   <>
-                    <button type="button" className="shortcut-customize" disabled={!definition.customizable} onClick={() => beginRecording(definition.id)}>{t('Customize')}</button>
-                    <button
-                      type="button"
-                      className="shortcut-reset"
-                      disabled={!customized}
-                      onClick={() => {
-                        try {
-                          setResetConflict(null)
-                          setStorageError('')
-                          resetShortcutOverride(definition.id)
-                        } catch (error) {
-                          const conflictDef = findResetShortcutConflict(definition.id)
-                          if (conflictDef) setResetConflict({ id: definition.id, label: conflictDef.label })
-                          else setStorageError(error instanceof Error ? error.message : t('Unable to reset custom shortcut in local storage.'))
-                        }
-                      }}
-                    >
-                      {t('Reset')}
-                    </button>
+                    <button type="button" className="shortcut-customize" onClick={() => beginRecording(definition.id)}>{t('Customize')}</button>
+                    {customized && (
+                      <button
+                        type="button"
+                        className="shortcut-reset"
+                        onClick={() => {
+                          try {
+                            setResetConflict(null)
+                            setStorageError('')
+                            resetShortcutOverride(definition.id)
+                          } catch (error) {
+                            const conflictDef = findResetShortcutConflict(definition.id)
+                            if (conflictDef) setResetConflict({ id: definition.id, label: conflictDef.label })
+                            else setStorageError(error instanceof Error ? error.message : t('Unable to reset custom shortcut in local storage.'))
+                          }
+                        }}
+                      >
+                        {t('Reset')}
+                      </button>
+                    )}
                   </>
-                )}
+                ) : null}
               </div>
               {recording && conflict && <div className="shortcut-conflict" role="alert">{t('Conflicts with {action}', { action: t(conflict.label) })}</div>}
               {!recording && resetConflict?.id === definition.id && <div className="shortcut-conflict" role="alert">{t('Conflicts with {action}', { action: t(resetConflict.label) })}</div>}

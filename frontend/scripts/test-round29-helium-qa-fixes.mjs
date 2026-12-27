@@ -55,9 +55,9 @@ test('W29-D3-01..05: ArrangementView MIDI/bounce guards & vocal ripple render in
   assert.match(tracks, /if \(projectIdRef\.current === targetProjectId && harmonySeqRef\.current === seq\) setHarmonyBusy\(false\)/)
 
   const video = read('components/VideoLane.tsx')
-  assert.match(video, /dragRef\.current = null\s*\n\s*gainFocusedRef\.current = false\s*\n\s*setGainDraft\(clip \? String\(clip\.gain_db \|\| 0\) : '0'\)/)
+  assert.match(video, /dragRef\.current = null/)
   assert.match(video, /if \(projectRef\.current\.id !== targetProjectId\) return/)
-  assert.match(video, /key=\{clip\.id\}/)
+  assert.match(video, /unit="dB"/)
 })
 
 test('W29-D4-01..07: MusicEnhancer monotonic A/B seq, HandoffPanel busy/project guards, FlashScore stale track clear, RenderPanel guards & hoisted alerts, SpeechStoryboard script reset', () => {

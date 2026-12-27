@@ -38,7 +38,7 @@ test('W30-D3-01..07: AddLayerPanel project/seq guards, ArrangementView focus/MID
   assert.match(tracks, /if \(projectIdRef\.current === targetProjectId && harmonySeqRef\.current === seq\) setHarmonyBusy\(false\)/)
 
   const video = read('components/VideoLane.tsx')
-  assert.match(video, /useEffect\(\(\) => \{\s*\n\s*gainFocusedRef\.current = false\s*\n\s*\}, \[clip\?\.id\]\)/)
+  assert.match(video, /<DraftNumberInput[\s\S]{0,360}unit="dB"/)
 })
 
 test('W30-D4-01..05: RenderPanel busy reset & live addClipLyric, HandoffPanel busy reset/seq, FlashScore per-action seqs, TransportBar recordingSessionSeqRef', () => {

@@ -3,21 +3,38 @@
 :root {
   color-scheme: dark;
 
-  /* 1. BDF Studio Midnight-Navy Elevation Ladder (harmonized with brand emblem) */
-  --bdf-bg-void:          #070b12;
+  /* 1. BDF Studio Exact a3599da4 Elevation Ladder + Dedicated Deep Slate-Blue Input Controls */
+  --bdf-bg-void:          #080c14;
   --bdf-bg-canvas:        #0b111b;
   --bdf-bg-row-alt:       #0e1623;
-  --bdf-bg-surface:       #111b2a;
-  --bdf-bg-elevated:      #172336;
-  --bdf-bg-control:       #1e2d44;
-  --bdf-bg-control-hover: #263956;
+  --bdf-bg-surface:       #131417;
+  --bdf-bg-elevated:      #16181c;
+  --bdf-bg-control:       #1d2028;
+  --bdf-bg-control-hover: #262a34;
   --bdf-bg-hover:         var(--bdf-bg-control-hover);
   --bdf-bg-row-select:    rgba(0, 200, 255, 0.14);
 
+  /* Stage 4A Unified 3-step Obsidian Surface & Deep Slate-Blue Input Tokens */
+  --bdf-surface-0:        #0b111b;
+  --bdf-surface-1:        #131417;
+  --bdf-surface-2:        #16181c;
+  --bdf-surface-3:        #1e2129;
+  --bdf-surface-3-hover:  #272b36;
+  --bdf-input-bg:         #111b2b;
+  --bdf-input-bg-hover:   #152236;
+  --bdf-input-bg-focus:   #132033;
+  --bdf-input-border:     rgba(125, 211, 252, 0.16);
+  --bdf-input-border-hover: rgba(125, 211, 252, 0.28);
+  --bdf-space-label:      6px;
+  --bdf-space-item:       8px;
+  --bdf-space-group:      16px;
+  --bdf-control-h:        30px;
+  --bdf-control-h-sm:     26px;
+
   /* 2. Hairline Borders & Grid Lines */
-  --bdf-border-subtle:    rgba(232, 243, 255, 0.07);
-  --bdf-border-default:   rgba(232, 243, 255, 0.12);
-  --bdf-border-strong:    rgba(232, 243, 255, 0.21);
+  --bdf-border-subtle:    rgba(255, 255, 255, 0.07);
+  --bdf-border-default:   rgba(255, 255, 255, 0.12);
+  --bdf-border-strong:    rgba(255, 255, 255, 0.21);
 
   /* 3. Ice-White Text & Numeric Hierarchy */
   --bdf-text-primary:     #e8f3ff;
@@ -91,6 +108,12 @@ body,
   overflow: hidden;
   background: var(--bdf-bg-void);
   color: var(--bdf-text-primary);
+  font-size: 12.5px;
+}
+
+p {
+  font-size: 12px;
+  line-height: 1.48;
 }
 
 button,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Pause, Play, RefreshCw, Scissors, Sparkles, Square, Zap } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, Pause, Play, RefreshCw, Scissors, Square, Zap } from 'lucide-react'
 import { api } from '../api'
 import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import type { FlashAbcExport, FlashStatus, Project, RenderJob } from '../types'
@@ -11,7 +11,7 @@ import {
   shouldPollFlashStatus,
   validateFlashForm,
 } from '../vocalAssist'
-import { DawCheckbox, DawModal, DawSelect, dawConfirm } from './daw'
+import { DawCheckbox, DawDisclosure, DawModal, DawSelect, dawConfirm } from './daw'
 
 function isSafeHttpsUrl(value: string | null | undefined): boolean {
   if (!value) return false
@@ -750,11 +750,14 @@ export default function FlashScorePanel(props: Props) {
   const combinedChars = caption.trim().length + lyricsDraft.trim().length
   const statusChipClass = status?.available
     ? (status.readiness === 'ready' ? 'is-ok' : 'is-warn')
-    : 'is-err'
+    : 'is-muted'
   const safeInstallUrl = isSafeHttpsUrl(status?.install_url) ? status!.install_url!.trim() : ''
-  const offlineMetaText = status?.error
+  const offlineSummaryText = status?.error
     ? formatRuntimeMessage(status.error, locale)
-    : t('Install and start local acemusic on 127.0.0.1:23765–23784 (use `acemusic service start --staged` on 16 GB GPUs for Demucs headroom).')
+    : t('Local ACE Music Flash service is not running.')
+  const techDetailText = status?.available
+    ? `${status.base_url || ''} (v${status.version || '?'}, ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')})`
+    : t('Default local service endpoint: 127.0.0.1:23765–23784. Start acemusic service locally (staged mode recommended on 16 GB GPUs).')
   const requestClose = useCallback(() => {
     if (abcDirtyRef.current || lyricsDirtyRef.current) {
       void dawConfirm(t('Discard unsaved Flash score or lyrics edits?'), { danger: true }).then(confirmed => {
@@ -768,7 +771,7 @@ export default function FlashScorePanel(props: Props) {
   return (
     <DawModal
       open={props.open}
-      title={t('ACE Music v1 Flash · Score to Song')}
+      title={t('ACE Music v1 Flash')}
       width={780}
       className="flash-score-modal"
       onClose={requestClose}
@@ -785,16 +788,9 @@ export default function FlashScorePanel(props: Props) {
                   ? t('Ready')
                   : tStatus(status.readiness || 'Cold', locale)}
             </span>
-            <span
-              className="flash-status-meta"
-              title={status?.available
-                ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
-                : offlineMetaText}
-            >
-              {status?.available
-                ? `${status.base_url || ''} · v${status.version || '?'} · ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')}`
-                : offlineMetaText}
-            </span>
+            {!status?.available && (
+              <span className="flash-status-meta">{offlineSummaryText}</span>
+            )}
           </div>
           <div className="flash-status-actions">
             <button type="button" className="add-layer-small-button" disabled={statusLoading} onClick={() => void refreshStatus()}>
@@ -820,14 +816,17 @@ export default function FlashScorePanel(props: Props) {
               </button>
             )}
             {safeInstallUrl && (
-              <a className="flash-install-link" href={safeInstallUrl} target="_blank" rel="noopener noreferrer">
+              <a className="add-layer-small-button flash-install-link" href={safeInstallUrl} target="_blank" rel="noopener noreferrer">
                 {t('Install / Releases')}
                 <ExternalLink size={11} aria-hidden="true" />
               </a>
             )}
           </div>
         </div>
-        {status?.license_notice && <div className="flash-license-note">{formatRuntimeMessage(status.license_notice, locale)}</div>}
+        <DawDisclosure className="flash-tech-details" summary={t('Technical details')}>
+          <div className="flash-tech-detail-text">{techDetailText}</div>
+          {status?.license_notice && <div className="flash-license-note">{formatRuntimeMessage(status.license_notice, locale)}</div>}
+        </DawDisclosure>
       </section>
 
       <section className="add-layer-form-section" aria-label={t('Flash generation settings')}>
@@ -898,8 +897,8 @@ export default function FlashScorePanel(props: Props) {
                     <div className="flash-abc-header-left">
                       <span className="flash-abc-badge">ABC</span>
                       {abcMeta ? (
-                        <span className="flash-abc-meta">
-                          {t('{bars} bars · {notes} vocal notes · {chords} chords · {bpm} BPM · {key}', {
+                        <span className="flash-abc-meta mono">
+                          {t('{bars} bars, {notes} vocal notes, {chords} chords, {bpm} BPM, {key}', {
                             bars: abcMeta.bar_count,
                             notes: abcMeta.note_count,
                             chords: abcMeta.chord_count,
@@ -908,7 +907,7 @@ export default function FlashScorePanel(props: Props) {
                           })}
                         </span>
                       ) : (
-                        <span className="flash-abc-meta">{t('L:1/16 · Score Notation')}</span>
+                        <span className="flash-abc-meta">{t('Score Notation (L:1/16)')}</span>
                       )}
                     </div>
                     <div className="flash-abc-header-actions">
@@ -916,7 +915,7 @@ export default function FlashScorePanel(props: Props) {
                         <RefreshCw size={11} className={abcLoading ? 'spin' : ''} aria-hidden="true" />
                         {abcLoading ? t('Exporting…') : t('Sync ABC')}
                       </button>
-                      <button type="button" className="flash-install-link flash-abc-action-btn" onClick={() => void downloadAbc()}>
+                      <button type="button" className="add-layer-small-button flash-abc-action-btn flash-install-link" onClick={() => void downloadAbc()}>
                         <Download size={11} aria-hidden="true" />
                         {t('Download .abc')}
                       </button>
@@ -960,14 +959,18 @@ export default function FlashScorePanel(props: Props) {
           <label>{t('Advanced')}</label>
           <div className="flash-advanced-row">
             <label className="flash-inline-input">
-              <span>{t('Duration (s)')}</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={durationOverride}
-                placeholder={abcMeta && Number.isFinite(abcMeta.duration_seconds) ? String(Math.round(abcMeta.duration_seconds)) : t('auto')}
-                onChange={event => setDurationOverride(event.target.value)}
-              />
+              <span>{t('Duration')}</span>
+              <span className="bdf-unit-input">
+                <input
+                  className="bdf-unit-input-field"
+                  type="text"
+                  inputMode="decimal"
+                  value={durationOverride}
+                  placeholder={abcMeta && Number.isFinite(abcMeta.duration_seconds) ? String(Math.round(abcMeta.duration_seconds)) : t('auto')}
+                  onChange={event => setDurationOverride(event.target.value)}
+                />
+                <span className="bdf-unit-suffix" aria-hidden="true">{t('sec')}</span>
+              </span>
             </label>
             <label className="flash-inline-input">
               <span>{t('Seed')}</span>
@@ -986,11 +989,10 @@ export default function FlashScorePanel(props: Props) {
         <div className="flash-primary-actions">
           <button
             type="button"
-            className="add-layer-commit-button"
+            className="bdf-btn primary add-layer-commit-button"
             disabled={Boolean(status && !status.available) || submitting || retaking || importing || sessionStatus === 'queued' || sessionStatus === 'running'}
             onClick={() => void startGeneration()}
           >
-            <Sparkles size={13} aria-hidden="true" />
             {submitting ? t('Starting Flash…') : sessionStatus === 'queued' ? t('Queued…') : sessionStatus === 'running' ? t('Streaming…') : t('Generate Song')}
           </button>
           {sessionId && (
@@ -1065,8 +1067,8 @@ export default function FlashScorePanel(props: Props) {
         {sessionId && (
           <div className="flash-session-bar">
             <div className="flash-session-progress-meta">
-              <span>{t('Session: {id}', { id: sessionId.slice(0, 10) })} · {tStatus(sessionStatus, locale)}</span>
-              <span>
+              <span>{t('Session: {id}', { id: sessionId.slice(0, 10) })} ({tStatus(sessionStatus, locale)})</span>
+              <span className="mono">
                 {renderedSeconds.toFixed(1)}s
                 {Number.isFinite(totalSeconds) && totalSeconds > 0 ? ` / ${totalSeconds.toFixed(1)}s` : ''}
               </span>

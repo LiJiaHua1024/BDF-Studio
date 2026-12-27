@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { MoreHorizontal } from 'lucide-react'
 import { api } from '../api'
 import type { Project, SoundPoolEntry } from '../types'
 import { useI18n } from '../i18n'
 import { isImeComposing } from '../shortcuts'
+import { dawConfirm } from './daw'
 
 interface Props {
   project: Project
@@ -21,6 +23,7 @@ export default function SoundPool(props: Props) {
   const [playingId, setPlayingId] = useState('')
   const [renamingId, setRenamingId] = useState('')
   const [renameValue, setRenameValue] = useState('')
+  const [menuEntryId, setMenuEntryId] = useState('')
   const [busyKey, setBusyKey] = useState('')
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const mountedRef = useRef(true)
@@ -173,6 +176,7 @@ export default function SoundPool(props: Props) {
 
   const remove = useCallback(async (entry: SoundPoolEntry) => {
     if (busyKey) return
+    if (!await dawConfirm(t('Delete sound "{name}" from history pool?', { name: entry.name }), { danger: true })) return
     const projectId = props.project.id
     const seq = ++actionSeqRef.current
     setBusyKey(`delete-${entry.id}`)
@@ -192,12 +196,11 @@ export default function SoundPool(props: Props) {
         setBusyKey('')
       }
     }
-  }, [busyKey, props.project.id, refresh, stopAudition])
+  }, [busyKey, props.project.id, refresh, stopAudition, t])
 
   return (
     <div className="sound-pool" data-testid="sound-pool">
       <div className="panel-title">{t('Sound history pool')}</div>
-      <div className="hint">{t('Every completed sound generation is kept here as an immutable local copy. Audition, reuse without regenerating, or drag a row into the arrangement. Reused copies live in the media library, so deleting pool history never breaks placed clips.')}</div>
       {error && <div className="hint sound-pool-error" role="alert">{error}</div>}
       <div className="sound-pool-list">
         {entries.map(entry => (
@@ -210,7 +213,7 @@ export default function SoundPool(props: Props) {
               event.dataTransfer.setData('application/x-bdf-studio-soundpool', entry.id)
               event.dataTransfer.effectAllowed = 'copy'
             }}
-            title={t('drag into the arrangement to place without regenerating')}
+            title={t('Drag into the arrangement to place')}
           >
             <div className="sound-pool-summary">
               {renamingId === entry.id ? (
@@ -230,17 +233,34 @@ export default function SoundPool(props: Props) {
               ) : (
                 <strong onDoubleClick={() => { renameCommittedRef.current = ''; setRenamingId(entry.id); setRenameValue(entry.name) }}>{entry.name}</strong>
               )}
-              <span>
-                {entry.duration_seconds.toFixed(2)}s
-                {entry.loop_ready ? ` · ${t('loop-ready {beats} beats', { beats: entry.loop_beats })}` : ''}
-                {entry.pitch ? ` · ${entry.pitch > 0 ? '+' : ''}${entry.pitch}st` : ''}
-                {entry.reference_used ? ` · ${t('reference')}` : ''}
+              <span className="sound-pool-meta-tags">
+                <span className="mono">{entry.duration_seconds.toFixed(1)}s</span>
+                {entry.loop_ready && <span>{t('Loop {beats} beats', { beats: entry.loop_beats })}</span>}
+                {entry.pitch !== 0 && <span className="mono">{entry.pitch > 0 ? `+${entry.pitch}` : entry.pitch} {t('st')}</span>}
+                {entry.reference_used && <span>{t('Ref')}</span>}
               </span>
             </div>
-            <button type="button" className={`sound-pool-audition ${playingId === entry.id ? 'active' : ''}`} onClick={() => audition(entry)}>{playingId === entry.id ? t('Stop') : t('Play')}</button>
-            <button type="button" className="sound-pool-place" disabled={busyKey === `place-${entry.id}`} onClick={() => void place(entry)}>{t('Reuse')}</button>
-            <button type="button" className="sound-pool-rename" disabled={Boolean(busyKey)} onClick={() => { renameCommittedRef.current = ''; setRenamingId(entry.id); setRenameValue(entry.name) }}>{t('Rename')}</button>
-            <button type="button" className="danger sound-pool-delete" disabled={busyKey === `delete-${entry.id}`} onClick={() => void remove(entry)}>{t('Delete')}</button>
+            <div className="sound-pool-row-actions">
+              <button type="button" className={`sound-pool-audition ${playingId === entry.id ? 'active' : ''}`} onClick={() => audition(entry)}>{playingId === entry.id ? t('Stop') : t('Play')}</button>
+              <button type="button" className="sound-pool-place" disabled={busyKey === `place-${entry.id}`} onClick={() => void place(entry)}>{t('Use')}</button>
+              <div className="sound-pool-more-wrap">
+                <button
+                  type="button"
+                  className="sound-pool-more-btn"
+                  aria-label={t('More actions')}
+                  aria-expanded={menuEntryId === entry.id}
+                  onClick={() => setMenuEntryId(cur => (cur === entry.id ? '' : entry.id))}
+                >
+                  <MoreHorizontal size={13} aria-hidden="true" />
+                </button>
+                {menuEntryId === entry.id && (
+                  <div className="sound-pool-more-menu" role="menu">
+                    <button type="button" role="menuitem" className="sound-pool-rename" disabled={Boolean(busyKey)} onClick={() => { setMenuEntryId(''); renameCommittedRef.current = ''; setRenamingId(entry.id); setRenameValue(entry.name) }}>{t('Rename')}</button>
+                    <button type="button" role="menuitem" className="danger sound-pool-delete" disabled={busyKey === `delete-${entry.id}`} onClick={() => { setMenuEntryId(''); void remove(entry) }}>{t('Delete')}</button>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         ))}
         {!entries.length && <div className="empty-state">{t('No generated sounds yet')}</div>}

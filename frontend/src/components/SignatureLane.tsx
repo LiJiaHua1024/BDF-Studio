@@ -8,16 +8,16 @@ import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shor
 import { hasActiveTextSelection } from '../clipboard'
 import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 
-const HEIGHT = 42
-const LABEL_WIDTH = 64
+const HEIGHT = 34
 const CARD_WIDTH = 46
-const CARD_HEIGHT = 24
-const CARD_TOP = 14
+const CARD_HEIGHT = 22
+const CARD_TOP = 6
 
 interface Props {
   project: Project
   timeline: TimelineState
   playheadTicks: number
+  labelWidth?: number
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
@@ -56,6 +56,9 @@ function writeMarker(project: Project, originalBar: number | null, target: { bar
 
 export default function SignatureLane(props: Props) {
   const { locale, t } = useI18n()
+  const LABEL_WIDTH = props.labelWidth ?? 64
+  const labelWidthRef = useRef(LABEL_WIDTH)
+  labelWidthRef.current = LABEL_WIDTH
   const laneRef = useRef<HTMLDivElement | null>(null)
   const laneHoverRef = useRef(false)
   const signatureScopeActiveRef = useRef(false)
@@ -153,6 +156,7 @@ export default function SignatureLane(props: Props) {
       for (let bar = Math.max(0, barForTick(props.project, liveScroll) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const tick = ticksForBar(props.project, bar)
         const x = Math.floor(xForTick(tick)) + 0.5
+        if (x < LABEL_WIDTH) continue
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
       }
@@ -169,8 +173,8 @@ export default function SignatureLane(props: Props) {
         ctx.roundRect(x + 1, CARD_TOP, CARD_WIDTH, CARD_HEIGHT, 4)
         ctx.fill(); ctx.stroke()
         ctx.fillStyle = selected ? '#ffffff' : '#d6dae2'
-        ctx.font = '600 10.5px Inter, system-ui, sans-serif'
-        ctx.fillText(`${point.numerator}/${point.denominator}`, x + 9, CARD_TOP + 16)
+        ctx.font = '600 10.5px ui-monospace, Consolas, monospace'
+        ctx.fillText(`${point.numerator}/${point.denominator}`, x + 10, CARD_TOP + 15)
         ctx.lineWidth = 1
       }
       if (hoverBar !== null && !markerBars.has(hoverBar)) {
@@ -178,21 +182,24 @@ export default function SignatureLane(props: Props) {
         if (x >= LABEL_WIDTH && x < width) {
           ctx.fillStyle = 'rgba(59, 130, 246, 0.16)'
           ctx.strokeStyle = 'rgba(96, 165, 250, 0.45)'
-          ctx.beginPath(); ctx.roundRect(x + 5, CARD_TOP + 1, 22, 22, 4); ctx.fill(); ctx.stroke()
+          ctx.beginPath(); ctx.roundRect(x + 5, CARD_TOP + 1, 20, 20, 4); ctx.fill(); ctx.stroke()
           ctx.fillStyle = '#dbeafe'
-          ctx.font = '600 14px Inter, system-ui, sans-serif'
-          ctx.fillText('+', x + 11, CARD_TOP + 17)
+          ctx.font = '600 13px Inter, system-ui, sans-serif'
+          ctx.fillText('+', x + 11, CARD_TOP + 15)
         }
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9px Inter, system-ui, sans-serif'; ctx.fillText(t('Signature'), 5, 17)
-      ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(`${props.project.time_signature?.numerator ?? 4}/${props.project.time_signature?.denominator ?? 4}`, 5, 30)
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 10.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Signature'), 10, 21)
+      ctx.save()
+      ctx.fillStyle = '#6c7280'; ctx.font = '600 10px ui-monospace, Consolas, monospace'; ctx.textAlign = 'right'
+      ctx.fillText(`${props.project.time_signature?.numerator ?? 4}/${props.project.time_signature?.denominator ?? 4}`, LABEL_WIDTH - 10, 21)
+      ctx.restore()
       ctx.restore()
     }
     drawRef.current = draw
     draw()
-  }, [props.project, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq, wrapResizeVersion, locale, t])
+  }, [props.project, pxPerBeat, selectedBar, hoverBar, markers, markerBars, ppq, wrapResizeVersion, locale, t, LABEL_WIDTH])
 
   useDevicePixelRatioChange(() => {
     drawRef.current()
@@ -205,9 +212,10 @@ export default function SignatureLane(props: Props) {
       drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
-        const px = Math.floor(LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
+        const lw = labelWidthRef.current
+        const px = Math.floor(lw + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
         el.style.transform = `translateX(${px}px)`
-        el.style.display = px >= LABEL_WIDTH ? '' : 'none'
+        el.style.display = px >= lw ? '' : 'none'
       }
     })
   }, [])

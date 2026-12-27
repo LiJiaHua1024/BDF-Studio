@@ -29,6 +29,9 @@ def test_studio_demo_project_is_valid_f_major_score_controlled_ballad():
     app_module.validate_project_editing_invariants(project)
 
     vocal = project.tracks[0]
+    assert vocal.name == "主唱人声"
+    assert "SoulX" not in vocal.name
+    assert project.metadata.get("key_signature") == {"root": 5, "scale": "major"}
     assert len(vocal.vocal_clips) == NUM_CLIPS
     assert [clip.start_ticks for clip in vocal.vocal_clips] == [
         BAR + CLIP_TICKS * index for index in range(NUM_CLIPS)

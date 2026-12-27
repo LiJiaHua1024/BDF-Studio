@@ -18,6 +18,11 @@ interface Props {
   project: Project
   jobs: RenderJob[]
   selection: { start: number; end: number }
+  showFlashEntry?: boolean
+  loopRangeSeconds?: { start: number; end: number } | null
+  selectedClipRangeSeconds?: { start: number; end: number } | null
+  projectDurationSeconds?: number
+  onSetSelection?(range: { start: number; end: number }): void
   onClose(): void
   onJobCreated(job: RenderJob): void
   onFlushSave?: () => Promise<boolean>
@@ -330,38 +335,66 @@ export default function MusicEnhancerPanel(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enhancerJobIds])
 
+  const fullProjectEnd = Math.min(180, Math.max(8, Math.round((props.projectDurationSeconds || 30) * 10) / 10))
+  const loopValid = Boolean(props.loopRangeSeconds && props.loopRangeSeconds.end - props.loopRangeSeconds.start >= 1)
+  const clipValid = Boolean(props.selectedClipRangeSeconds && props.selectedClipRangeSeconds.end - props.selectedClipRangeSeconds.start >= 1)
+
   return (
-    <DawModal open={props.open} title={t('Music Enhancer')} width={740} className="music-enhancer-modal" onClose={props.onClose}>
-      <section className="add-layer-selection-summary" aria-label={t('Arrangement selection')}>
-        <div>
-          <strong>{t('Arrangement selection')}</strong>
-          <span>{selectionValid ? `${formatEnhancerSeconds(selectionStart)} – ${formatEnhancerSeconds(selectionEnd)} · ${formatEnhancerSeconds(selectionSeconds)}` : t('No valid selection')}</span>
+    <DawModal open={props.open} title={t('Music Enhancer')} width={700} className="music-enhancer-modal" onClose={props.onClose}>
+      <div className="add-layer-selection-bar" aria-label={t('Arrangement selection')}>
+        <div className="add-layer-selection-info">
+          <strong>{t('Target range')}</strong>
+          <span className="mono" title={t('Supports 1–180s selection')}>{selectionValid ? `${formatEnhancerSeconds(selectionStart)} – ${formatEnhancerSeconds(selectionEnd)} (${formatEnhancerSeconds(selectionSeconds)})` : t('No selection')}</span>
         </div>
-        {!selectionValid && (
-          <p className="add-layer-warning"><AlertTriangle size={13} aria-hidden="true" />{t('Alt-drag on the arrangement to select a range before enhancing.')}</p>
+        {props.onSetSelection && (
+          <div className="add-layer-range-shortcuts">
+            <button
+              type="button"
+              className="add-layer-small-button"
+              disabled={!loopValid}
+              onClick={() => props.loopRangeSeconds && props.onSetSelection!({ start: props.loopRangeSeconds.start, end: Math.min(props.loopRangeSeconds.start + 180, props.loopRangeSeconds.end) })}
+            >
+              {t('Use loop range')}
+            </button>
+            <button
+              type="button"
+              className="add-layer-small-button"
+              disabled={!clipValid}
+              onClick={() => props.selectedClipRangeSeconds && props.onSetSelection!({ start: props.selectedClipRangeSeconds.start, end: Math.min(props.selectedClipRangeSeconds.start + 180, props.selectedClipRangeSeconds.end) })}
+            >
+              {t('Use selected clip')}
+            </button>
+            <button
+              type="button"
+              className="add-layer-small-button"
+              onClick={() => props.onSetSelection!({ start: 0, end: fullProjectEnd })}
+            >
+              {t('Use full project')}
+            </button>
+          </div>
         )}
-        <p className="hint enhancer-truth-hint">{t('Local ACE-Step audio remix & cover generation across the audible selection range.')}</p>
-      </section>
+      </div>
 
       <section className="add-layer-form-section" aria-label={t('Enhancement settings')}>
         <div className="bdf-form-grid enhancer-form-grid">
-          <label htmlFor="enhancer-backend">{t('Enhancement backend')}</label>
-          <div>
-            <DawSelect
-              id="enhancer-backend"
-              selectClassName="enhancer-key-input"
-              ariaLabel={t('Enhancement backend')}
-              value={musicBackend}
-              onChange={value => setMusicBackend((value === 'flash' || value === 'auto') ? value : 'acestep')}
-              options={[
-                { value: 'acestep', label: t('ACE-Step 1.5 (audio cover)') },
-                { value: 'flash', label: t('ACE Music v1 Flash (ABC / prompt rearrange)') },
-              ]}
-            />
-            {musicBackend === 'flash' && (
-              <div className="hint enhancer-analysis-line">{t('Flash re-arranges from your ABC score & style prompt and aligns length to the selection for A/B compare (not raw audio-to-audio).')}</div>
-            )}
-          </div>
+          {props.showFlashEntry && (
+            <>
+              <label htmlFor="enhancer-backend">{t('Enhancement backend')}</label>
+              <div>
+                <DawSelect
+                  id="enhancer-backend"
+                  selectClassName="enhancer-key-input"
+                  ariaLabel={t('Enhancement backend')}
+                  value={musicBackend}
+                  onChange={value => setMusicBackend((value === 'flash' || value === 'auto') ? value : 'acestep')}
+                  options={[
+                    { value: 'acestep', label: t('ACE-Step 1.5 (audio cover)') },
+                    { value: 'flash', label: t('ACE Music v1 Flash (ABC / prompt rearrange)') },
+                  ]}
+                />
+              </div>
+            </>
+          )}
 
           <label htmlFor="enhancer-caption">{t('Target style')}</label>
           <div>
@@ -370,7 +403,7 @@ export default function MusicEnhancerPanel(props: Props) {
               className="enhancer-caption-input"
               value={caption}
               rows={2}
-              placeholder={t('Describe the production style you want the selection enhanced toward')}
+              placeholder={t('Describe target style and production feel (English tags work best)')}
               onChange={event => setCaption(event.target.value)}
             />
             <div className="enhancer-preset-row">
@@ -380,12 +413,12 @@ export default function MusicEnhancerPanel(props: Props) {
             </div>
           </div>
 
-          <label htmlFor="enhancer-consistency">{t('Consistency with original')}</label>
+          <label htmlFor="enhancer-consistency">{t('Original similarity')}</label>
           <div>
             <DawSlider
               id="enhancer-consistency"
               inputClassName="enhancer-consistency-slider"
-              ariaLabel={t('Consistency with original')}
+              ariaLabel={t('Original similarity')}
               min={0}
               max={1}
               step={0.05}
@@ -396,7 +429,7 @@ export default function MusicEnhancerPanel(props: Props) {
             />
             <div className="enhancer-consistency-labels">
               <span>{t('Strongest transformation')}</span>
-              <span className="hint-inline">{Math.round(consistency * 100)}%</span>
+              <span className="hint-inline mono">{Math.round(consistency * 100)}%</span>
               <span>{t('Closest to original')}</span>
             </div>
           </div>
@@ -407,44 +440,47 @@ export default function MusicEnhancerPanel(props: Props) {
               id="enhancer-key"
               className="enhancer-key-input"
               value={keyOverride}
-              placeholder={analysis?.key ? t('auto: {key}', { key: analysis.key }) : t('auto-detect when confident')}
+              placeholder={analysis?.key ? t('Auto: {key}', { key: analysis.key }) : t('Leave blank to auto-detect key')}
               onChange={event => setKeyOverride(event.target.value)}
             />
-            <div className="hint enhancer-analysis-line" data-testid="enhancer-analysis">
-              {analysis
-                ? analysis.key
-                  ? t('Detected {key} ({confidence}%) · project {bpm} BPM — injected into generation', { key: analysis.key, confidence: Math.round(analysis.key_confidence * 100), bpm: analysis.bpm })
-                  : t('No confident key detected · project {bpm} BPM injected', { bpm: analysis.bpm })
-                : analysisError
-                  ? <span className="add-layer-warning"><AlertTriangle size={12} aria-hidden="true" />{t('Analysis failed: {error}', { error: analysisError })}</span>
-                  : selectionValid ? t('Analyzing selection…') : t('Select a range to analyze')}
-            </div>
+            {(analysis || analysisError || selectionValid) && (
+              <div className="hint enhancer-analysis-line" data-testid="enhancer-analysis">
+                {analysis
+                  ? analysis.key
+                    ? t('Detected {key} ({confidence}%) / {bpm} BPM', { key: analysis.key, confidence: Math.round(analysis.key_confidence * 100), bpm: analysis.bpm })
+                    : t('Project {bpm} BPM (auto key)', { bpm: analysis.bpm })
+                  : analysisError
+                    ? <span className="add-layer-warning"><AlertTriangle size={12} aria-hidden="true" />{t('Analysis failed: {error}', { error: analysisError })}</span>
+                    : t('Analyzing selection…')}
+              </div>
+            )}
           </div>
 
-          <label htmlFor="enhancer-lyrics">{t('Lyrics (optional)')}</label>
+          <label htmlFor="enhancer-lyrics">{t('Lyrics guidance')}</label>
           <textarea
             id="enhancer-lyrics"
             className="enhancer-lyrics-input"
             value={lyrics}
             maxLength={4096}
             rows={2}
-            placeholder={t('blank keeps instrumental enhancement')}
+            placeholder={t('Leave blank for instrumental enhancement')}
             onChange={event => setLyrics(event.target.value)}
           />
         </div>
         {formError && <div className="add-layer-error" role="alert"><AlertTriangle size={13} aria-hidden="true" />{formError}</div>}
-        <button type="button" className="render-button enhancer-generate-button" disabled={generating || !selectionValid} onClick={() => void generate()}>
-          {generating ? t('Creating enhancement…') : t('Generate enhancement')}
-        </button>
+        <div className="modal-primary-action-row">
+          <button type="button" className="bdf-btn primary enhancer-generate-button" disabled={generating || !selectionValid} onClick={() => void generate()}>
+            {generating ? t('Creating enhancement…') : t('Generate enhancement')}
+          </button>
+        </div>
       </section>
 
+      {versions.length > 0 && (
       <section className="add-layer-candidates-section" aria-label={t('Enhancement versions')}>
         <div className="add-layer-candidates-heading">
           <Music4 size={14} aria-hidden="true" />
           <strong>{t('Enhancement versions')}</strong>
-          <span>{t('Versions stay off the arrangement until you place one.')}</span>
         </div>
-        {versions.length === 0 && <div className="add-layer-empty">{t('No enhancement versions yet.')}</div>}
         {versions.map(({ job, committed }) => {
           const comparing = abState?.jobId === job.id
           const rangeText = `${formatEnhancerSeconds(Number(job.start_s || 0))} – ${formatEnhancerSeconds(Number(job.end_s || 0))}`
@@ -496,8 +532,8 @@ export default function MusicEnhancerPanel(props: Props) {
                           {abState.playing ? <Pause size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
                         </button>
                         <div className="enhancer-ab-toggle" role="group" aria-label={t('A/B source toggle')}>
-                          <button type="button" className={`enhancer-ab-side enhancer-ab-a ${abState.side === 'A' ? 'active' : ''}`} onClick={() => switchSide('A')}>{t('A · original')}</button>
-                          <button type="button" className={`enhancer-ab-side enhancer-ab-b ${abState.side === 'B' ? 'active' : ''}`} onClick={() => switchSide('B')}>{t('B · enhanced')}</button>
+                          <button type="button" className={`enhancer-ab-side enhancer-ab-a ${abState.side === 'A' ? 'active' : ''}`} onClick={() => switchSide('A')}>{t('A Original')}</button>
+                          <button type="button" className={`enhancer-ab-side enhancer-ab-b ${abState.side === 'B' ? 'active' : ''}`} onClick={() => switchSide('B')}>{t('B Enhanced')}</button>
                         </div>
                         <DawSlider
                           className="enhancer-ab-seek"
@@ -582,6 +618,7 @@ export default function MusicEnhancerPanel(props: Props) {
           )
         })}
       </section>
+      )}
     </DawModal>
   )
 }

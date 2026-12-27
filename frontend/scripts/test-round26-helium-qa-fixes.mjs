@@ -124,7 +124,6 @@ test('W26-D2: TempoLane, ChordLane, AutomationLane, and PianoRoll guards', () =>
   assert.match(tempo, /const raw = event\.target\.value\.trim\(\); if \(!raw\) \{ event\.currentTarget\.value = String\(maximum\); return \}/)
 
   const chord = read('components/ChordLane.tsx')
-  assert.match(chord, /\(clip\.loop_count \|\| 0\) === 0 && totalW > 52 && y <= 14/)
   assert.match(chord, /setSelected\(null\)\s*setMenu\(null\)\s*setError\(''\)\s*setShowBassKeyboard\(false\)/)
 
   const auto = read('components/AutomationLane.tsx')

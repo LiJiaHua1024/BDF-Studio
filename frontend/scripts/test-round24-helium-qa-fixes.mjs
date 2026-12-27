@@ -48,9 +48,9 @@ test('W24-D3: ArrangementView FX badge reserve, rippleDelete selection; MixerPan
 
   const video = read('components/VideoLane.tsx')
   assert.match(video, /function onPointerDown[\s\S]{0,260}if \(x < LABEL_WIDTH\) return/)
-  assert.match(video, /const labelX = Math\.max\(LABEL_WIDTH \+ 8, x \+ 8\)/)
-  assert.match(video, /if \(!clip\) \{\s*ctx\.fillStyle = '#9da3b0'/)
-  assert.match(video, /title=\{t\('Video volume'\)\}[\s\S]{0,120}defaultValue=\{0\.8\}/)
+  assert.match(video, /const labelX = Math\.max\(LABEL_WIDTH \+ (?:8|10), x \+ (?:8|10)\)/)
+  assert.match(video, /else \{\s*ctx\.fillStyle = '#(?:9da3b0|7c93b0)'/)
+  assert.match(video, /t\('Video volume'\)[\s\S]{0,160}defaultValue=\{0\.8\}/)
 
   const sig = read('components/SignatureLane.tsx')
   assert.match(sig, /function onDoubleClick[\s\S]{0,200}if \(pos\.x < LABEL_WIDTH\) return/)
@@ -59,7 +59,7 @@ test('W24-D3: ArrangementView FX badge reserve, rippleDelete selection; MixerPan
   assert.match(trackList, /ariaLabel=\{t\('Track volume'\)\} min=\{0\} max=\{2\}/)
 
   const chord = read('components/ChordLane.tsx')
-  assert.match(chord, /title=\{t\('Chord volume'\)\}[\s\S]{0,120}defaultValue=\{0\.8\}/)
+  assert.match(chord, /t\('Chord volume'\)[\s\S]{0,160}defaultValue=\{0\.8\}/)
 })
 
 test('W24-D4: Popover z-index/positioning CSS, SubWindow diagnostic guard, FlashScore/Handoff zh-CN i18n', () => {
@@ -74,7 +74,7 @@ test('W24-D4: Popover z-index/positioning CSS, SubWindow diagnostic guard, Flash
   assert.match(sub, /const diagnosticUrl = diagnosticPath \? renderFileUrl\(diagnosticPath\) : null\s*if \(!diagnosticUrl\) return null/)
 
   const flash = read('components/FlashScorePanel.tsx')
-  assert.match(flash, /t\('L:1\/16 · Score Notation'\)/)
+  assert.match(flash, /t\('Score Notation \(L:1\/16\)'\)/)
   assert.match(flash, /tStatus\(sessionStatus, locale\)/)
 
   const handoff = read('components/HandoffPanel.tsx')

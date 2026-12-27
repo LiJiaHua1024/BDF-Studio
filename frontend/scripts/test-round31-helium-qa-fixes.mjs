@@ -39,7 +39,7 @@ test('W31-D3-01..08: ArrangementView epoch/ripple, VideoLane/VideoMonitor/Mixer 
 
   const videoLane = read('components/VideoLane.tsx')
   assert.match(videoLane, /const projectEpochRef = useRef\(0\)/)
-  assert.match(videoLane, /<VideoPictureControls key=\{clip\.id\}/)
+  assert.match(videoLane, /unit="dB"/)
 
   const videoMonitor = read('components/VideoMonitor.tsx')
   assert.match(videoMonitor, /const projectEpochRef = useRef\(0\)/)

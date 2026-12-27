@@ -11,6 +11,10 @@ interface Props {
   project: Project
   jobs: RenderJob[]
   selection: { start: number; end: number }
+  loopRangeSeconds?: { start: number; end: number } | null
+  selectedClipRangeSeconds?: { start: number; end: number } | null
+  projectDurationSeconds?: number
+  onSetSelection?(range: { start: number; end: number }): void
   auditionJobId?: string | null
   onClose(): void
   onJobCreated(job: RenderJob): void
@@ -171,18 +175,45 @@ export default function AddLayerPanel(props: Props) {
 
   const auditioning = (job: RenderJob) => props.auditionJobId === job.id
   const canAudition = (job: RenderJob) => job.status === 'completed' && Boolean(job.output_path) && !addLayerCandidateCommitted(job, props.project)
+  const fullProjectEnd = Math.min(120, Math.max(8, Math.round((props.projectDurationSeconds || 30) * 10) / 10))
+  const loopValid = Boolean(props.loopRangeSeconds && props.loopRangeSeconds.end - props.loopRangeSeconds.start >= 1)
+  const clipValid = Boolean(props.selectedClipRangeSeconds && props.selectedClipRangeSeconds.end - props.selectedClipRangeSeconds.start >= 1)
 
   return (
-    <DawModal open={props.open} title={t('Add a Layer')} width={720} className="add-layer-modal" onClose={props.onClose}>
-      <section className="add-layer-selection-summary" aria-label={t('Arrangement selection')}>
-        <div>
-          <strong>{t('Arrangement selection')}</strong>
-          <span>{selectionValid ? `${formatAddLayerSeconds(selectionStart)} – ${formatAddLayerSeconds(selectionEnd)} · ${formatAddLayerSeconds(selectionSeconds)}` : t('No valid selection')}</span>
+    <DawModal open={props.open} title={t('Add a Layer')} width={680} className="add-layer-modal" onClose={props.onClose}>
+      <div className="add-layer-selection-bar" aria-label={t('Arrangement selection')}>
+        <div className="add-layer-selection-info">
+          <strong>{t('Target range')}</strong>
+          <span className="mono" title={t('Supports 1–120s selection')}>{selectionValid ? `${formatAddLayerSeconds(selectionStart)} – ${formatAddLayerSeconds(selectionEnd)} (${formatAddLayerSeconds(selectionSeconds)})` : t('No selection')}</span>
         </div>
-        {!selectionValid && (
-          <p className="add-layer-warning"><AlertTriangle size={13} aria-hidden="true" />{t('Alt-drag on the arrangement to select 1–120 seconds before generating.')}</p>
+        {props.onSetSelection && (
+          <div className="add-layer-range-shortcuts">
+            <button
+              type="button"
+              className="add-layer-small-button"
+              disabled={!loopValid}
+              onClick={() => props.loopRangeSeconds && props.onSetSelection!({ start: props.loopRangeSeconds.start, end: Math.min(props.loopRangeSeconds.start + 120, props.loopRangeSeconds.end) })}
+            >
+              {t('Use loop range')}
+            </button>
+            <button
+              type="button"
+              className="add-layer-small-button"
+              disabled={!clipValid}
+              onClick={() => props.selectedClipRangeSeconds && props.onSetSelection!({ start: props.selectedClipRangeSeconds.start, end: Math.min(props.selectedClipRangeSeconds.start + 120, props.selectedClipRangeSeconds.end) })}
+            >
+              {t('Use selected clip')}
+            </button>
+            <button
+              type="button"
+              className="add-layer-small-button"
+              onClick={() => props.onSetSelection!({ start: 0, end: fullProjectEnd })}
+            >
+              {t('Use full project')}
+            </button>
+          </div>
         )}
-      </section>
+      </div>
 
       <section className="add-layer-form-section" aria-label={t('Layer generation settings')}>
         <div className="bdf-form-grid add-layer-form-grid">
@@ -217,7 +248,7 @@ export default function AddLayerPanel(props: Props) {
             value={caption}
             maxLength={512}
             rows={3}
-            placeholder={t('Describe the musical style, texture, register, and playing feel')}
+            placeholder={t('Describe style, instrumentation, and feel (English tags work best)')}
             onChange={event => setCaption(event.target.value)}
           />
 
@@ -230,7 +261,7 @@ export default function AddLayerPanel(props: Props) {
                 value={lyrics}
                 maxLength={4096}
                 rows={3}
-                placeholder={t('Optional. Blank uses lyrics from vocal notes overlapping the selection.')}
+                placeholder={t('Optional. Blank uses vocal notes overlapping the selection.')}
                 onChange={event => setLyrics(event.target.value)}
               />
             </>
@@ -251,27 +282,23 @@ export default function AddLayerPanel(props: Props) {
             className="add-layer-context-toggle"
             checked={useFullProjectContext}
             onChange={setUseFullProjectContext}
-            label={t('Inject full-song context mix')}
+            label={t('Include full-song context mix')}
           />
         </div>
-        <p className="add-layer-context-hint">
-          {useFullProjectContext
-            ? t('Full context hears the whole project and generates only the selected range; it is slower because model duration follows the full context.')
-            : t('Local context hears only the exact selected range.')}
-        </p>
         {formError && <div className="add-layer-error" role="alert"><AlertTriangle size={13} aria-hidden="true" />{formError}</div>}
-        <button type="button" className="render-button add-layer-generate-button" disabled={generating || !selectionValid} onClick={() => void generate()}>
-          {generating ? t('Creating candidates…') : candidateCount > 1 ? t('Generate {count} candidates', { count: candidateCount }) : t('Generate candidate')}
-        </button>
+        <div className="modal-primary-action-row">
+          <button type="button" className="bdf-btn primary add-layer-generate-button" disabled={generating || !selectionValid} onClick={() => void generate()}>
+            {generating ? t('Creating candidates…') : candidateCount > 1 ? t('Generate {count} candidates', { count: candidateCount }) : t('Generate candidate')}
+          </button>
+        </div>
       </section>
 
+      {groups.length > 0 && (
       <section className="add-layer-candidates-section" aria-label={t('Generated candidates')}>
         <div className="add-layer-candidates-heading">
           <Music4 size={14} aria-hidden="true" />
           <strong>{t('Generated candidates')}</strong>
-          <span>{t('Candidates stay off the arrangement until you commit one.')}</span>
         </div>
-        {groups.length === 0 && <div className="add-layer-empty">{t('No Add a Layer candidates yet.')}</div>}
         {groups.map(group => (
           <div className="add-layer-group" key={group.groupId} data-group-id={group.groupId}>
             {group.jobs.map(job => {
@@ -339,6 +366,7 @@ export default function AddLayerPanel(props: Props) {
           </div>
         ))}
       </section>
+      )}
     </DawModal>
   )
 }

@@ -15,7 +15,14 @@ const activeAudioElements = new Set<HTMLAudioElement>()
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
-  const total = Math.floor(seconds)
+  if (seconds > 0 && seconds < 60) {
+    const rounded = Math.round(seconds * 10) / 10
+    if (rounded >= 60) return '1:00'
+    const whole = Math.floor(rounded)
+    const tenths = Math.round((rounded - whole) * 10)
+    return `0:${whole.toString().padStart(2, '0')}.${tenths}`
+  }
+  const total = Math.round(seconds)
   const mins = Math.floor(total / 60)
   const secs = total % 60
   return `${mins}:${secs.toString().padStart(2, '0')}`

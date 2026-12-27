@@ -10,15 +10,29 @@ export const CHORD_QUALITY_INTERVALS: Record<string, number[]> = {
   dominant9: [0, 4, 7, 10, 14], major9: [0, 4, 7, 11, 14], minor9: [0, 3, 7, 10, 14],
 }
 export const CHORD_ROOT_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+const CHORD_FLAT_ROOT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B']
+const CHORD_MAJOR_FLAT_ROOTS = new Set([5, 10, 3, 8, 1, 6])
+const CHORD_MINOR_FLAT_ROOTS = new Set([2, 7, 0, 5, 10, 3])
+
+function chordRootNamesForKey(root: number, scaleType = 'major'): string[] {
+  const norm = ((Math.round(root) % 12) + 12) % 12
+  const lower = (scaleType || 'major').toLowerCase()
+  const isMinor = lower.includes('minor') || lower === 'dorian' || lower === 'phrygian' || lower === 'locrian' || lower === 'blues'
+  return (isMinor ? CHORD_MINOR_FLAT_ROOTS.has(norm) : CHORD_MAJOR_FLAT_ROOTS.has(norm))
+    ? CHORD_FLAT_ROOT_NAMES
+    : CHORD_ROOT_NAMES
+}
 
 export function chordPitchClasses(chord: ChordEvent): number[] {
   return Array.from(new Set((CHORD_QUALITY_INTERVALS[chord.quality] || CHORD_QUALITY_INTERVALS.major).map(interval => (((chord.root + interval) % 12) + 12) % 12))).sort((a, b) => a - b)
 }
 
-export function chordLabel(chord: ChordEvent): string {
+export function chordLabel(chord: ChordEvent, keyRoot?: number, keyScale = 'major'): string {
   const suffix: Record<string, string> = { major: '', minor: 'm', dominant7: '7', major7: 'maj7', minor7: 'm7', diminished: 'dim', augmented: 'aug', sus2: 'sus2', sus4: 'sus4', major6: '6', minor6: 'm6', half_diminished7: 'm7♭5', diminished7: 'dim7', dominant7sus4: '7sus4', add9: 'add9', minor_add9: 'madd9', dominant9: '9', major9: 'maj9', minor9: 'm9' }
-  const label = `${CHORD_ROOT_NAMES[chord.root]}${suffix[chord.quality] ?? chord.quality}`
-  return chord.bass_pc !== null && chord.bass_pc !== undefined && chord.bass_pc !== chord.root ? `${label}/${CHORD_ROOT_NAMES[chord.bass_pc]}` : label
+  const names = keyRoot !== undefined ? chordRootNamesForKey(keyRoot, keyScale) : CHORD_ROOT_NAMES
+  const rootName = names[((chord.root % 12) + 12) % 12]
+  const label = `${rootName}${suffix[chord.quality] ?? chord.quality}`
+  return chord.bass_pc !== null && chord.bass_pc !== undefined && chord.bass_pc !== chord.root ? `${label}/${names[((chord.bass_pc % 12) + 12) % 12]}` : label
 }
 
 export function chordVoicing(chord: ChordEvent): number[] {

@@ -130,12 +130,12 @@ def test_round10_desktop_splash_layout_numeric_inputs_and_handoff_blur_race(tmp_
                     message="Tempo BPM decimal typing '128.5' did not persist",
                 )
 
-                # W10-09: Mixer EQ3 Freq & mid Q accept clearing and multi-digit / fractional entry
+                # W10-09: Mixer unified Parametric EQ Freq & mid Q accept clearing and multi-digit / fractional entry
                 page.get_by_label("Toggle mixer", exact=True).click()
                 page.wait_for_selector(".mixer-panel", timeout=4000)
                 page.get_by_title("Master insert effects", exact=True).click()
                 page.wait_for_selector(".mixer-fx-drawer", timeout=4000)
-                page.get_by_title("Add EQ 3", exact=True).click()
+                page.locator(".mixer-fx-drawer .fx-eq-expand-btn").click()
                 freq_input = page.get_by_label("mid frequency", exact=True)
                 freq_input.dblclick()
                 freq_input.select_text()
@@ -157,10 +157,12 @@ def test_round10_desktop_splash_layout_numeric_inputs_and_handoff_blur_race(tmp_
                 )
 
                 # W10-13: Editing Handoff folder and immediately clicking Enable toggle preserves both
-                page.locator(".bdf-dock-pill").click()
+                page.locator(".studio-drawer-toggle").click()
                 page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
                 page.locator(".v2-drawer-tabs button", has_text="Export").click()
                 page.wait_for_selector("[data-testid='handoff-panel']", timeout=5000)
+                page.locator("[data-testid='handoff-expand-toggle']").click()
+                page.wait_for_selector("[data-testid='handoff-directory-input']", timeout=4000)
                 folder_input = page.locator("[data-testid='handoff-directory-input']")
                 folder_input.fill(str(handoff_dir))
                 page.locator("[data-testid='handoff-enabled-toggle']").click()

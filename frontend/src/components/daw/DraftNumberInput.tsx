@@ -4,6 +4,8 @@ import { isImeComposing } from '../../shortcuts'
 export interface DraftNumberInputProps {
   ariaLabel?: string
   className?: string
+  wrapperClassName?: string
+  unit?: string
   title?: string
   placeholder?: string
   value: number | null
@@ -23,6 +25,8 @@ export interface DraftNumberInputProps {
 export function DraftNumberInput({
   ariaLabel,
   className,
+  wrapperClassName,
+  unit,
   title,
   placeholder,
   value,
@@ -86,10 +90,10 @@ export function DraftNumberInput({
     onCommit(clamped)
   }
 
-  return (
+  const inputEl = (
     <input
       aria-label={ariaLabel}
-      className={className}
+      className={unit ? ['bdf-unit-input-field', className].filter(Boolean).join(' ') : className}
       title={title}
       placeholder={placeholder}
       type="text"
@@ -153,5 +157,13 @@ export function DraftNumberInput({
         setDraft(event.target.value)
       }}
     />
+  )
+
+  if (!unit) return inputEl
+  return (
+    <span className={`bdf-unit-input ${disabled ? 'is-disabled' : ''} ${wrapperClassName || ''}`.trim()}>
+      {inputEl}
+      <span className="bdf-unit-suffix" aria-hidden="true">{unit}</span>
+    </span>
   )
 }

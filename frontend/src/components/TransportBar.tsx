@@ -15,6 +15,7 @@ import {
   Languages,
   Layers,
   Mic,
+  MoreHorizontal,
   Pause,
   Piano,
   Play,
@@ -25,7 +26,6 @@ import {
   SkipBack,
   SlidersHorizontal,
   SlidersVertical,
-  Sparkles,
   Square,
   Star,
   Tag,
@@ -324,6 +324,10 @@ export default function TransportBar(props: Props) {
   const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
   const framelessDesktopChrome = isFramelessDesktopChrome()
   const [managerOpen, setManagerOpen] = useState(false)
+  const [managerTab, setManagerTab] = useState<'projects' | 'templates'>('projects')
+  const [projectSort, setProjectSort] = useState<'updated' | 'title'>('updated')
+  const [pinnedOnly, setPinnedOnly] = useState(false)
+  const [projectRowMenuId, setProjectRowMenuId] = useState<string | null>(null)
   const [templates, setTemplates] = useState<any[]>([])
   const [templateName, setTemplateName] = useState('')
   const [templateDescription, setTemplateDescription] = useState('')
@@ -1000,7 +1004,7 @@ export default function TransportBar(props: Props) {
     }
     try {
       await api.saveProject(props.project)
-      const saved = await api.saveTemplate(props.project.id, { name, description: templateDescription, tags: templateTags.split(',').map(tag => tag.trim()).filter(Boolean) })
+      const saved = await api.saveTemplate(props.project.id, { name, description: templateDescription, tags: templateTags.split(/[,\uFF0C]/).map(tag => tag.trim()).filter(Boolean) })
       await refreshTemplateList()
       setTemplateName(''); setTemplateDescription(''); setTemplateTags('')
       setTemplateMessage(t('Saved local template “{name}”', { name: saved.name }))
@@ -1112,11 +1116,18 @@ export default function TransportBar(props: Props) {
   const projectSelectOptions = selectableProjects.some(item => item.id === props.project.id)
     ? selectableProjects
     : [{ id: props.project.id, title: props.project.title }, ...selectableProjects]
-  const visibleProjects = props.projects.filter(item => {
-    const query = search.trim().toLowerCase()
-    const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
-    return matchesFolder && (!query || item.title.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
-  })
+  const visibleProjects = props.projects
+    .filter(item => {
+      const query = search.trim().toLowerCase()
+      const matchesFolder = !folderFilter || (item.folders || []).includes(folderFilter)
+      const matchesPinned = !pinnedOnly || Boolean(item.pinned)
+      return matchesFolder && matchesPinned && (!query || item.title.toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)) || (item.folders || []).some(folder => folder.toLowerCase().includes(query)))
+    })
+    .sort((a, b) => {
+      if (projectSort === 'title') return a.title.localeCompare(b.title)
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1
+      return (b.updated_at || 0) - (a.updated_at || 0)
+    })
   const midiClockEnabled = Boolean(props.midiClockEnabled)
   const midiClockState = props.midiClockStatus
   const midiClockSummary = !midiClockEnabled
@@ -1323,11 +1334,20 @@ export default function TransportBar(props: Props) {
 
       {managerOpen && typeof document !== 'undefined' && createPortal(
         <>
-          <div className="project-manager-backdrop" onClick={() => setManagerOpen(false)} />
-          <div ref={managerPopoverRef} className="project-manager-popover" role="dialog" aria-label={t('Project manager')}>
+          <div className="project-manager-backdrop" onClick={() => { setProjectRowMenuId(null); setManagerOpen(false) }} />
+          <div ref={managerPopoverRef} className="project-manager-popover" role="dialog" aria-label={t('Project manager')} onClick={() => setProjectRowMenuId(null)}>
             <div className="popover-header">
               <strong>{t('Project Library')}</strong>
               <div className="popover-header-actions">
+                <button
+                  type="button"
+                  className="project-manager-new-btn"
+                  title={t('New project')}
+                  onClick={() => { props.onNewProject(); setManagerOpen(false) }}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  <span>{t('New project')}</span>
+                </button>
                 {props.onOpenStudioDemo && (
                   <button
                     type="button"
@@ -1336,7 +1356,6 @@ export default function TransportBar(props: Props) {
                     title={t('Create the built-in F-major Mandarin ballad demo project')}
                     onClick={() => { props.onOpenStudioDemo?.(); setManagerOpen(false) }}
                   >
-                    <Sparkles size={12} aria-hidden="true" />
                     <span>{t('Open Studio Demo')}</span>
                   </button>
                 )}
@@ -1345,122 +1364,231 @@ export default function TransportBar(props: Props) {
                 </button>
               </div>
             </div>
-            <div className="project-manager-toolbar">
-              <div className="search-input-wrap">
-                <Search size={12} className="search-icon" aria-hidden="true" />
-                <input className="project-manager-search" autoFocus placeholder={t('Search projects…')} value={search} onChange={event => setSearch(event.target.value)} />
-              </div>
-              <DawSelect
-                compact
-                className="project-folder-filter-wrap"
-                selectClassName="project-folder-filter"
-                ariaLabel={t('Filter by folder')}
-                title={t('Filter by folder')}
-                value={folderFilter}
-                onChange={setFolderFilter}
-                options={[{ value: '', label: t('All folders') }, ...allFolders.map(folder => ({ value: folder, label: folder }))]}
-              />
+            <div className="project-manager-tabs" role="tablist" aria-label={t('Project Library')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={managerTab === 'projects'}
+                className={`project-manager-tab ${managerTab === 'projects' ? 'active' : ''}`}
+                onClick={() => setManagerTab('projects')}
+              >
+                {t('Projects')}
+                <span className="project-manager-tab-count">{props.projects.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={managerTab === 'templates'}
+                className={`project-manager-tab ${managerTab === 'templates' ? 'active' : ''}`}
+                onClick={() => setManagerTab('templates')}
+              >
+                {t('Templates')}
+                <span className="project-manager-tab-count">{templates.length}</span>
+              </button>
             </div>
-            <div className="project-manager-list">
-              {visibleProjects.map(item => (
-                <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''} ${item.corrupt ? 'corrupt' : ''}`.trim()} key={item.id}>
-                  <button type="button" className="project-open-button" disabled={Boolean(item.corrupt)} title={item.corrupt ? item.error : undefined} onClick={() => { if (!item.corrupt) { props.onOpenProject(item.id); setManagerOpen(false) } }}>
-                    <strong>{item.pinned ? '★ ' : ''}{item.title}</strong>
-                    <span>{item.corrupt ? `${t('Unreadable or invalid project file')} · ${item.file_name || item.id}` : `${item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : t('recent')} · ${item.track_count ?? '?'} ${t('tracks')} · ${item.bpm ?? props.project.bpm} BPM${(item.tags || []).length ? ' · ' + (item.tags || []).map(tag => `#${tag}`).join(' ') : ''}${(item.folders || []).length ? ' · ' + (item.folders || []).map(folder => `▸${folder}`).join(' ') : ''}`}</span>
-                  </button>
-                  {!item.corrupt && (
-                  <button type="button" className={item.pinned ? 'pin active' : 'pin'} title={item.pinned ? t('Unpin project') : t('Pin project')} onClick={() => props.onUpdateProjectOrganization(item.id, { pinned: !item.pinned })}>
-                    <Star size={11} fill={item.pinned ? 'currentColor' : 'none'} aria-hidden="true" />
-                  </button>
-                  )}
-                  {!item.corrupt && (
-                  <button type="button" className={tagEditor?.projectId === item.id ? 'active' : ''} title={t('Edit tags')} onClick={() => setTagEditor(tagEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.tags || []).join(', ') })}>
-                    <Tag size={10} aria-hidden="true" /><span>{t('Tags')}</span>
-                  </button>
-                  )}
-                  {!item.corrupt && (
-                  <button type="button" className={folderEditor?.projectId === item.id ? 'active' : ''} title={t('Edit folders')} onClick={() => setFolderEditor(folderEditor?.projectId === item.id ? null : { projectId: item.id, value: (item.folders || []).join(', ') })}>
-                    <Folder size={10} aria-hidden="true" /><span>{t('Folders')}</span>
-                  </button>
-                  )}
-                  {!item.corrupt && (
-                  <button type="button" title={t('Duplicate project')} onClick={() => { props.onDuplicateProject(item.id); setManagerOpen(false) }}>
-                    <Copy size={10} aria-hidden="true" /><span>{t('Copy')}</span>
-                  </button>
-                  )}
-                  <button type="button" className="danger" title={t('Delete project')} onClick={() => props.onDeleteProject(item.id)}>
-                    <Trash2 size={10} aria-hidden="true" /><span>{t('Delete')}</span>
-                  </button>
-                  {!item.corrupt && tagEditor?.projectId === item.id && (
-                    <div className="project-tag-editor">
-                      <input
-                        autoFocus
-                        value={tagEditor.value}
-                        placeholder={t('comma-separated tags')}
-                        onChange={event => setTagEditor({ projectId: item.id, value: event.target.value })}
-                        onKeyDown={event => {
-                          if (isImeComposing(event)) return
-                          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setTagEditor(null) }
-                          if (event.key === 'Enter') {
-                            props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(',').map(tag => tag.trim()).filter(Boolean) })
-                            setTagEditor(null)
-                          }
-                        }}
-                      />
-                      <button type="button" onClick={() => {
-                        props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(',').map(tag => tag.trim()).filter(Boolean) })
-                        setTagEditor(null)
-                      }}>{t('Save')}</button>
-                    </div>
-                  )}
-                  {!item.corrupt && folderEditor?.projectId === item.id && (
-                    <div className="project-tag-editor project-folder-editor">
-                      <input
-                        autoFocus
-                        value={folderEditor.value}
-                        placeholder={t('comma-separated folders')}
-                        onChange={event => setFolderEditor({ projectId: item.id, value: event.target.value })}
-                        onKeyDown={event => {
-                          if (isImeComposing(event)) return
-                          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFolderEditor(null) }
-                          if (event.key === 'Enter') {
-                            props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(',').map(folder => folder.trim()).filter(Boolean) })
-                            setFolderEditor(null)
-                          }
-                        }}
-                      />
-                      <button type="button" onClick={() => {
-                        props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(',').map(folder => folder.trim()).filter(Boolean) })
-                        setFolderEditor(null)
-                      }}>{t('Save')}</button>
-                    </div>
-                  )}
-                </div>
-              ))}
-              {!visibleProjects.length && <div className="empty-state">{t('No projects')}</div>}
-            </div>
-            <div className="template-library-panel">
-              <div className="template-library-title">{t('Local song templates')} <span>{t('user-defined · no community/cloud parity')}</span></div>
-              <input className="template-name-input" placeholder={t('Template name')} value={templateName} onChange={event => setTemplateName(event.target.value)} />
-              <input className="template-description-input" placeholder={t('Description (optional)')} value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
-              <input className="template-tags-input" placeholder={t('tags, comma-separated')} value={templateTags} onChange={event => setTemplateTags(event.target.value)} />
-              <div className="template-package-actions">
-                <button type="button" className="template-save-button" onClick={() => void saveCurrentTemplate()}>{t('Save current as template')}</button>
-                <button type="button" className="template-import-button" disabled={Boolean(templatePackageBusy)} onClick={() => void chooseTemplatePackageImport()}>{templatePackageBusy === 'import' ? t('Working…') : t('Import package')}</button>
-              </div>
-              {templateMessage && <div className="template-message">{templateMessage}</div>}
-              <div className="template-library-list">
-                {templates.map(item => (
-                  <div className="template-library-row" key={item.id}>
-                    <div className="template-summary"><strong>{item.name}</strong><span>{item.track_count ?? '?'} {t('tracks')} · {Math.round((item.asset_bytes || 0) / 1024)} KB {t('assets')}{(item.tags || []).length ? ' · ' + item.tags.map((tag: string) => `#${tag}`).join(' ') : ''}</span>{item.description && <span>{item.description}</span>}</div>
-                    <button type="button" className="template-export-button" disabled={Boolean(templatePackageBusy)} title={t('Export as .bdf-template.zip')} onClick={() => void exportTemplatePackage(item)}>{templatePackageBusy === item.id ? t('Working…') : t('Export')}</button>
-                    <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>{t('Use')}</button>
-                    <button type="button" className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>{t('Delete')}</button>
+            {managerTab === 'projects' ? (
+              <>
+                <div className="project-manager-toolbar">
+                  <div className="search-input-wrap">
+                    <Search size={12} className="search-icon" aria-hidden="true" />
+                    <input className="project-manager-search" autoFocus placeholder={t('Search projects…')} value={search} onChange={event => setSearch(event.target.value)} />
                   </div>
-                ))}
-                {!templates.length && <div className="empty-state">{t('No local templates')}</div>}
+                  <DawSelect
+                    compact
+                    className="project-folder-filter-wrap"
+                    selectClassName="project-folder-filter"
+                    ariaLabel={t('Filter by folder')}
+                    title={t('Filter by folder')}
+                    value={folderFilter}
+                    onChange={setFolderFilter}
+                    options={[{ value: '', label: t('All folders') }, ...allFolders.map(folder => ({ value: folder, label: folder }))]}
+                  />
+                  <DawSelect
+                    compact
+                    className="project-sort-wrap"
+                    ariaLabel={t('Sort projects')}
+                    title={t('Sort projects')}
+                    value={projectSort}
+                    onChange={val => setProjectSort(val === 'title' ? 'title' : 'updated')}
+                    options={[
+                      { value: 'updated', label: t('Sort by recent') },
+                      { value: 'title', label: t('Sort by name') },
+                    ]}
+                  />
+                  <button
+                    type="button"
+                    className={`project-starred-filter ${pinnedOnly ? 'active' : ''}`}
+                    aria-pressed={pinnedOnly}
+                    title={t('Show starred projects only')}
+                    onClick={() => setPinnedOnly(value => !value)}
+                  >
+                    <Star size={12} fill={pinnedOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+                    <span>{t('Starred only')}</span>
+                  </button>
+                </div>
+                <div className="project-manager-list">
+                  {visibleProjects.map(item => (
+                    <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''} ${item.corrupt ? 'corrupt' : ''}`.trim()} key={item.id}>
+                      <button type="button" className="project-open-button" disabled={Boolean(item.corrupt)} title={item.corrupt ? item.error : undefined} onClick={() => { if (!item.corrupt) { props.onOpenProject(item.id); setManagerOpen(false) } }}>
+                        <strong>{item.title}</strong>
+                        <span className="project-row-meta">
+                          {item.corrupt ? (
+                            <>
+                              <span>{t('Unreadable or invalid project file')}</span>
+                              <span>{item.file_name || item.id}</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="mono">{item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : t('recent')}</span>
+                              <span>{item.track_count ?? '?'} {t('tracks')}</span>
+                              <span className="mono">{Math.round(Number(item.bpm ?? props.project.bpm))} BPM</span>
+                              {(item.tags || []).map(tag => <em key={tag} className="project-meta-chip">#{tag}</em>)}
+                              {(item.folders || []).map(folder => <em key={folder} className="project-meta-chip">{folder}</em>)}
+                            </>
+                          )}
+                        </span>
+                      </button>
+                      <div className="project-row-actions" onClick={event => event.stopPropagation()}>
+                        {!item.corrupt && (
+                          <button
+                            type="button"
+                            className={`project-star-btn ${item.pinned ? 'active' : ''}`}
+                            aria-label={item.pinned ? t('Unpin project') : t('Pin project')}
+                            title={item.pinned ? t('Unpin project') : t('Pin project')}
+                            onClick={() => props.onUpdateProjectOrganization(item.id, { pinned: !item.pinned })}
+                          >
+                            <Star size={13} fill={item.pinned ? 'currentColor' : 'none'} aria-hidden="true" />
+                          </button>
+                        )}
+                        <div className="project-row-more-wrap">
+                          <button
+                            type="button"
+                            className={`project-more-btn ${projectRowMenuId === item.id ? 'active' : ''}`}
+                            aria-label={t('More actions')}
+                            title={t('More actions')}
+                            onClick={() => setProjectRowMenuId(cur => cur === item.id ? null : item.id)}
+                          >
+                            <MoreHorizontal size={14} aria-hidden="true" />
+                          </button>
+                          {projectRowMenuId === item.id && (
+                            <div className="project-row-menu" role="menu">
+                              {!item.corrupt && (
+                                <button type="button" role="menuitem" onClick={() => { setTagEditor({ projectId: item.id, value: (item.tags || []).join(', ') }); setFolderEditor(null); setProjectRowMenuId(null) }}>
+                                  <Tag size={12} aria-hidden="true" />
+                                  <span>{t('Edit tags')}</span>
+                                </button>
+                              )}
+                              {!item.corrupt && (
+                                <button type="button" role="menuitem" onClick={() => { setFolderEditor({ projectId: item.id, value: (item.folders || []).join(', ') }); setTagEditor(null); setProjectRowMenuId(null) }}>
+                                  <Folder size={12} aria-hidden="true" />
+                                  <span>{t('Edit folders')}</span>
+                                </button>
+                              )}
+                              {!item.corrupt && (
+                                <button type="button" role="menuitem" onClick={() => { props.onDuplicateProject(item.id); setProjectRowMenuId(null); setManagerOpen(false) }}>
+                                  <Copy size={12} aria-hidden="true" />
+                                  <span>{t('Duplicate project')}</span>
+                                </button>
+                              )}
+                              <div className="project-row-menu-sep" aria-hidden="true" />
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="danger"
+                                onClick={() => {
+                                  setProjectRowMenuId(null)
+                                  props.onDeleteProject(item.id)
+                                }}
+                              >
+                                <Trash2 size={12} aria-hidden="true" />
+                                <span>{t('Delete')}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {!item.corrupt && tagEditor?.projectId === item.id && (
+                        <div className="project-tag-editor" onClick={event => event.stopPropagation()}>
+                          <input
+                            autoFocus
+                            value={tagEditor.value}
+                            placeholder={t('comma-separated tags')}
+                            onChange={event => setTagEditor({ projectId: item.id, value: event.target.value })}
+                            onKeyDown={event => {
+                              if (isImeComposing(event)) return
+                              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setTagEditor(null) }
+                              if (event.key === 'Enter') {
+                                props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(/[,\uFF0C]/).map(tag => tag.trim()).filter(Boolean) })
+                                setTagEditor(null)
+                              }
+                            }}
+                          />
+                          <button type="button" onClick={() => {
+                            props.onUpdateProjectOrganization(item.id, { tags: tagEditor.value.split(/[,\uFF0C]/).map(tag => tag.trim()).filter(Boolean) })
+                            setTagEditor(null)
+                          }}>{t('Save')}</button>
+                        </div>
+                      )}
+                      {!item.corrupt && folderEditor?.projectId === item.id && (
+                        <div className="project-tag-editor project-folder-editor" onClick={event => event.stopPropagation()}>
+                          <input
+                            autoFocus
+                            value={folderEditor.value}
+                            placeholder={t('comma-separated folders')}
+                            onChange={event => setFolderEditor({ projectId: item.id, value: event.target.value })}
+                            onKeyDown={event => {
+                              if (isImeComposing(event)) return
+                              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFolderEditor(null) }
+                              if (event.key === 'Enter') {
+                                props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(/[,\uFF0C]/).map(folder => folder.trim()).filter(Boolean) })
+                                setFolderEditor(null)
+                              }
+                            }}
+                          />
+                          <button type="button" onClick={() => {
+                            props.onUpdateProjectOrganization(item.id, { folders: folderEditor.value.split(/[,\uFF0C]/).map(folder => folder.trim()).filter(Boolean) })
+                            setFolderEditor(null)
+                          }}>{t('Save')}</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {!visibleProjects.length && <div className="empty-state">{t('No projects')}</div>}
+                </div>
+              </>
+            ) : (
+              <div className="template-library-panel">
+                <div className="template-library-form">
+                  <input className="template-name-input" placeholder={t('Template name')} value={templateName} onChange={event => setTemplateName(event.target.value)} />
+                  <input className="template-description-input" placeholder={t('Description (optional)')} value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
+                  <input className="template-tags-input" placeholder={t('tags, comma-separated')} value={templateTags} onChange={event => setTemplateTags(event.target.value)} />
+                  <div className="template-package-actions">
+                    <button type="button" className="template-save-button" onClick={() => void saveCurrentTemplate()}>{t('Save current as template')}</button>
+                    <button type="button" className="template-import-button" disabled={Boolean(templatePackageBusy)} onClick={() => void chooseTemplatePackageImport()}>{templatePackageBusy === 'import' ? t('Working…') : t('Import package')}</button>
+                  </div>
+                </div>
+                {templateMessage && <div className="template-message">{templateMessage}</div>}
+                <div className="template-library-list">
+                  {templates.map(item => (
+                    <div className="template-library-row" key={item.id}>
+                      <div className="template-summary">
+                        <strong>{item.name}</strong>
+                        <span className="project-row-meta">
+                          <span>{item.track_count ?? '?'} {t('tracks')}</span>
+                          <span className="mono">{Math.round((item.asset_bytes || 0) / 1024)} KB</span>
+                          {(item.tags || []).map((tag: string) => <em key={tag} className="project-meta-chip">#{tag}</em>)}
+                        </span>
+                        {item.description && <span className="template-desc">{item.description}</span>}
+                      </div>
+                      <button type="button" className="template-export-button" disabled={Boolean(templatePackageBusy)} title={t('Export as .bdf-template.zip')} onClick={() => void exportTemplatePackage(item)}>{templatePackageBusy === item.id ? t('Working…') : t('Export')}</button>
+                      <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>{t('Use')}</button>
+                      <button type="button" className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>{t('Delete')}</button>
+                    </div>
+                  ))}
+                  {!templates.length && <div className="empty-state">{t('No local templates')}</div>}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </>,
         document.body,
@@ -1616,7 +1744,7 @@ export default function TransportBar(props: Props) {
               setMidiClockOpen(open => !open)
             }}
           >
-            <span className="midi-clock-label">CLK</span>
+            <span className="midi-clock-label">{t('Clock')}</span>
             <span className="midi-clock-summary">{midiClockSummary}</span>
           </button>
 
@@ -1722,22 +1850,21 @@ export default function TransportBar(props: Props) {
                 </div>
                 <label className="prefs-row">
                   <span>{t('Latency comp')}</span>
-                  <div className="prefs-input-unit">
-                    <DraftNumberInput
-                      ariaLabel={t('Recording latency compensation milliseconds')}
-                      min={0}
-                      max={500}
-                      integer
-                      allowEmpty
-                      emptyValue={0}
-                      value={latencyCompMs}
-                      onCommit={value => {
-                        setLatencyCompMs(value)
-                        safeStorageSet('bdf_studio_record_latency_comp_ms', String(value))
-                      }}
-                    />
-                    <span>ms</span>
-                  </div>
+                  <DraftNumberInput
+                    wrapperClassName="compact prefs-unit-input"
+                    ariaLabel={t('Recording latency compensation milliseconds')}
+                    min={0}
+                    max={500}
+                    integer
+                    allowEmpty
+                    emptyValue={0}
+                    unit="ms"
+                    value={latencyCompMs}
+                    onCommit={value => {
+                      setLatencyCompMs(value)
+                      safeStorageSet('bdf_studio_record_latency_comp_ms', String(value))
+                    }}
+                  />
                 </label>
                 <button type="button" className="latency-estimate-button" disabled={latencyEstimateBusy} onClick={() => void estimateRecordingLatency()}>{latencyEstimateBusy ? t('Estimating…') : t('Auto-estimate')}</button>
                 <button type="button" className="latency-calibration-button" onClick={() => { setRecordPrefsOpen(false); setLatencyCalibrationOpen(true) }}>{t('Measure acoustically…')}</button>

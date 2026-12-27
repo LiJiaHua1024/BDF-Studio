@@ -46,7 +46,7 @@ test('W23-D3: ArrangementView sample drop, placeVoiceAt, resize undo, overlays, 
 
   const mixer = read('src/components/MixerPanel.tsx')
   assert.match(mixer, /if \(vendor !== 'all' && chain\.vendor !== vendor\) return false/)
-  assert.match(mixer, /\.\.\.\(nextActive \? \{ bypassed: false \} : \{\}\)/)
+  assert.match(mixer, /eqOn \? \{ active: false \} : \{ active: true, bypassed: false \}/)
 })
 
 test('W23-D4: DawAudioPlayer, DawSlider, HandoffPanel, VideoMonitor, clipboard, CSS & zh-CN i18n', () => {

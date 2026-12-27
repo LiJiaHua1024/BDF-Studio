@@ -2233,6 +2233,14 @@ class RenderService:
             return "soulx", None
         if vb_id:
             return "diffsinger", vb_id
+        if not self.fixture_mode and isinstance(self.vocal_engine, SoulXSingerEngine):
+            # Production runtime auto mode prefers installed DiffSinger (ONNX) first;
+            # SoulX-Singer is reserved for explicit zero-shot voice cloning / SVC or fallback.
+            if (
+                self.diffsinger_engine.availability_error(language=ds_lang) is None
+                or self.diffsinger_engine.availability_error() is None
+            ):
+                return "diffsinger", None
         if not self.fixture_mode and ds_lang in {"ja", "jp", "japanese"}:
             if self.diffsinger_engine.availability_error(language="ja") is None:
                 return "diffsinger", None

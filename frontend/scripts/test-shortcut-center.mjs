@@ -170,8 +170,8 @@ test('shortcut center and remappable handlers are structurally wired without rep
   assert.match(read('../src/components/TempoLane.tsx'), /fixedPasteChord/)
   assert.match(read('../src/components/SignatureLane.tsx'), /fixedPasteChord/)
 
-  const trackList = read('../src/components/TrackList.tsx')
-  assert.match(trackList, /bindingHint\('mixer\.toggle'\)/)
+  const studioDock = read('../src/components/StudioDock.tsx')
+  assert.match(studioDock, /shortcutBindings\('mixer\.toggle'\)/)
 
   const modal = read('../src/components/ShortcutHelp.tsx')
   assert.match(modal, /findShortcutConflict/)

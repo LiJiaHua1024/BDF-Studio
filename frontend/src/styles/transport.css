@@ -658,24 +658,57 @@
   gap: 6px;
 }
 
-.studio-demo-button {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 5px;
-  border: 1px solid rgba(0, 200, 255, 0.45);
-  background: rgba(0, 200, 255, 0.16);
-  color: #dce5ff;
+.project-manager-new-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--bdf-border-default);
+  background: var(--bdf-surface-3);
+  color: var(--bdf-text-primary);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: 4px;
   font-size: 11px;
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.project-manager-new-btn:hover {
+  background: var(--bdf-surface-3-hover);
+  border-color: var(--bdf-border-strong);
+}
+
+.project-manager-new-btn svg {
+  flex: none;
+  display: block;
+}
+
+.studio-demo-button {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 200, 255, 0.42);
+  background: rgba(0, 200, 255, 0.14);
+  color: #dceeff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .studio-demo-button:hover {
-  background: rgba(0, 200, 255, 0.28);
-  border-color: rgba(110, 140, 255, 0.72);
+  background: rgba(0, 200, 255, 0.24);
+  border-color: rgba(56, 189, 248, 0.68);
 }
 
 .popover-close {
@@ -721,9 +754,10 @@
 
 .project-manager-toolbar {
   display: grid;
-  grid-template-columns: 1fr 132px;
+  grid-template-columns: minmax(0, 1fr) 136px;
   gap: 6px;
   align-items: center;
+  margin-top: 8px;
 }
 
 .search-input-wrap {
@@ -741,34 +775,197 @@
 
 .project-manager-search {
   width: 100%;
-  height: 26px;
-  border: 1px solid var(--bdf-border-default);
+  height: 28px;
+  border: 1px solid var(--bdf-input-border);
   border-radius: var(--bdf-radius-md);
-  background: var(--bdf-bg-void);
+  background: var(--bdf-input-bg);
   color: var(--bdf-text-primary);
   padding: 0 8px 0 26px;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
-.project-folder-filter-wrap {
+.project-manager-search:focus {
+  border-color: var(--bdf-accent);
+  background: var(--bdf-input-bg-focus);
+  outline: none;
+}
+
+.project-folder-filter-wrap,
+.project-sort-wrap {
   width: 100%;
+  height: 28px;
+  border-radius: var(--bdf-radius-md);
+}
+
+.project-starred-filter {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--bdf-radius-md);
+  border: 1px solid var(--bdf-input-border);
+  background: var(--bdf-input-bg);
+  color: var(--bdf-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.project-starred-filter:hover {
+  background: var(--bdf-input-bg-hover);
+  border-color: var(--bdf-input-border-hover);
+  color: var(--bdf-text-primary);
+}
+
+.project-starred-filter.active {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.48);
+  color: #fde68a;
+}
+
+.project-manager-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  margin-top: 8px;
+  border-radius: var(--bdf-radius-md);
+  background: var(--bdf-surface-0);
+  border: 1px solid var(--bdf-border-subtle);
+}
+
+.project-manager-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: calc(var(--bdf-radius-md) - 2px);
+  background: transparent;
+  color: var(--bdf-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.project-manager-tab:hover {
+  color: var(--bdf-text-primary);
+}
+
+.project-manager-tab.active {
+  background: var(--bdf-surface-2);
+  color: var(--bdf-text-primary);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--bdf-border-default);
+}
+
+.project-manager-tab-count {
+  font-size: 10px;
+  font-family: var(--bdf-font-mono);
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--bdf-text-muted);
+}
+
+.project-manager-tab.active .project-manager-tab-count {
+  background: rgba(56, 189, 248, 0.18);
+  color: #bae6fd;
 }
 
 .project-manager-list {
-  max-height: 250px;
+  max-height: 280px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .project-manager-row {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 26px 46px 56px 48px 54px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.project-manager-row .project-open-button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
-  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--bdf-radius-md);
+  border: 1px solid var(--bdf-border-subtle);
+  background: var(--bdf-surface-1);
+  color: var(--bdf-text-primary);
+  text-align: left;
+}
+
+.project-manager-row .project-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  font-size: 10.5px;
+  color: var(--bdf-text-muted);
+}
+
+.project-manager-row .project-row-meta > span,
+.project-manager-row .project-row-meta > em {
+  white-space: nowrap;
+  font-style: normal;
+}
+
+.project-manager-row .project-meta-chip {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--bdf-text-secondary);
+  font-size: 10px;
+}
+
+.project-manager-row .project-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.project-manager-row .project-row-actions > button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bdf-border-subtle);
+  border-radius: var(--bdf-radius-sm);
+  background: var(--bdf-surface-1);
+  color: var(--bdf-text-secondary);
+  cursor: pointer;
+}
+
+.project-manager-row .project-row-actions > button:hover {
+  background: var(--bdf-surface-3);
+  color: var(--bdf-text-primary);
+}
+
+.project-manager-row .project-row-actions > button.pin.active {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
 }
 
 .project-manager-row.current .project-open-button {
@@ -1341,8 +1538,7 @@
 }
 
 .latency-acoustic-detail {
-  border-left: 2px solid #4ade80;
-  padding-left: 6px;
+  color: #6ee7b7;
 }
 
 .midi-clock-toggle {
@@ -1438,8 +1634,8 @@
 
 /* Consolidated override rules for transport.css (deduplicated from later stylesheets in cascade order) */
 .project-manager-popover, .recording-prefs-popover {
-  background: #16181c;
+  background: #14161b;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.80);
 }

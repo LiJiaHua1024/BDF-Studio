@@ -11,6 +11,7 @@ interface Props {
   templates: BuiltinProjectTemplate[]
   busy: string
   error: string
+  showFlashEntry?: boolean
   onBlank(): void
   onDemo(): void
   onFlashScore?: () => void
@@ -19,9 +20,8 @@ interface Props {
 }
 
 /**
- * First-run onboarding welcome card.
- * Uses the shared dismissible layer stack so Escape respects top-most modal priority
- * while keeping outside clicks non-dismissive during starter project selection.
+ * First-run onboarding welcome dialog centered with a dark backdrop so it never obscures
+ * the piano roll or bottom dock during starter selection.
  */
 export default function FirstRunWelcomeCard(props: Props) {
   const { t, locale } = useI18n()
@@ -39,35 +39,41 @@ export default function FirstRunWelcomeCard(props: Props) {
   )
   if (!props.open) return null
   const busy = Boolean(props.busy)
+  const showFlash = Boolean(props.showFlashEntry && props.onFlashScore)
   return (
-    <aside ref={cardRef} className="first-run-welcome" role="dialog" aria-modal="false" aria-labelledby="first-run-welcome-title">
-      <div className="first-run-welcome-head">
-        <div className="first-run-welcome-brand"><BdfStudioMark size={22} /><span>BDF Studio</span></div>
-        <button type="button" className="first-run-welcome-close" aria-label={t('Close welcome guide')} title={t('Close welcome guide')} onClick={props.onDismiss}><X size={14} /></button>
-      </div>
-      <h2 id="first-run-welcome-title">{t('Start your first BDF Studio project')}</h2>
-      <p>{t('Choose a clean starting point. These original starter templates stay local and fully editable.')}</p>
-      <div className="first-run-primary-actions">
-        <button type="button" className="bdf-btn primary" disabled={busy} onClick={props.onDemo}>{props.busy === 'demo' ? t('Working…') : t('Open Studio Demo')}</button>
-        <button type="button" className="bdf-btn" disabled={busy} onClick={props.onBlank}>{props.busy === 'blank' ? t('Working…') : t('Start blank project')}</button>
-        {props.onFlashScore && (
-          <button type="button" className="bdf-btn" disabled={busy} onClick={props.onFlashScore}>{props.busy === 'flash' ? t('Working…') : t('Flash Score')}</button>
-        )}
-      </div>
-      <div className="first-run-template-grid">
-        {props.templates.map(template => {
-          const name = builtinTemplateName(template, locale)
-          return (
-            <button type="button" className="first-run-template-card" key={template.id} disabled={busy} onClick={() => props.onTemplate(template.id)}>
-              <strong>{props.busy === template.id ? t('Working…') : name}</strong>
-              <span>{builtinTemplateDescription(template, locale)}</span>
-              <small>{template.duration_bars} {t('bars')} · {template.track_count} {t('tracks')} · {Math.round(template.bpm)} BPM</small>
-            </button>
-          )
-        })}
-      </div>
-      <div className="first-run-license">{t('Original starter templates · CC0-style BDF Studio content · offline local workflow')}</div>
-      {props.error && <div className="inline-error" role="alert">{props.error}</div>}
-    </aside>
+    <div className="first-run-welcome-backdrop" role="presentation">
+      <aside ref={cardRef} className="first-run-welcome" role="dialog" aria-modal="true" aria-labelledby="first-run-welcome-title">
+        <div className="first-run-welcome-head">
+          <div className="first-run-welcome-brand"><BdfStudioMark size={22} /><span>BDF Studio</span></div>
+          <button type="button" className="first-run-welcome-close" aria-label={t('Close welcome guide')} title={t('Close welcome guide')} onClick={props.onDismiss}><X size={14} /></button>
+        </div>
+        <h2 id="first-run-welcome-title">{t('Start your first BDF Studio project')}</h2>
+        <p>{t('Choose a clean starting point to begin arranging.')}</p>
+        <div className="first-run-primary-actions">
+          <button type="button" className="bdf-btn primary" disabled={busy} onClick={props.onDemo}>{props.busy === 'demo' ? t('Working…') : t('Open Studio Demo')}</button>
+          <button type="button" className="bdf-btn" disabled={busy} onClick={props.onBlank}>{props.busy === 'blank' ? t('Working…') : t('Start blank project')}</button>
+          {showFlash && (
+            <button type="button" className="bdf-btn" disabled={busy} onClick={props.onFlashScore}>{props.busy === 'flash' ? t('Working…') : t('Flash Score')}</button>
+          )}
+        </div>
+        <div className="first-run-template-grid">
+          {props.templates.map(template => {
+            const name = builtinTemplateName(template, locale)
+            return (
+              <button type="button" className="first-run-template-card" key={template.id} disabled={busy} onClick={() => props.onTemplate(template.id)}>
+                <strong>{props.busy === template.id ? t('Working…') : name}</strong>
+                <span>{builtinTemplateDescription(template, locale)}</span>
+                <small className="first-run-template-meta">
+                  <span>{template.duration_bars} {t('bars')}</span>
+                  <span>{template.track_count} {t('tracks')}</span>
+                  <span className="mono">{Math.round(template.bpm)} BPM</span>
+                </small>
+              </button>
+            )
+          })}
+        </div>
+        {props.error && <div className="inline-error" role="alert">{props.error}</div>}
+      </aside>
+    </div>
   )
 }

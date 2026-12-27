@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, Copy, Cpu, Download, FileText, Film, FolderOpen, HardDrive, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Cpu, Download, FileText, FolderOpen, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
@@ -72,6 +72,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [dsCatalog, setDsCatalog] = useState<import('../types').OpenCatalogItem[]>([])
   const [dsBusyIds, setDsBusyIds] = useState<string[]>([])
   const [dsError, setDsError] = useState('')
+  const [flashExperimental, setFlashExperimental] = useState<boolean>(() => safeStorageGet('bdf_studio_enable_flash') === 'on')
   const mirrorExplicitRef = useRef(false)
   const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
     const saved = safeStorageGet('bdf_studio.chinaMirror')
@@ -435,6 +436,14 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     safeStorageSet('bdf_studio.chinaMirror', next ? '1' : '0')
   }, [])
 
+  const handleToggleFlashExperimental = useCallback((next: boolean) => {
+    setFlashExperimental(next)
+    safeStorageSet('bdf_studio_enable_flash', next ? 'on' : 'off')
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bdf-flash-experimental-change'))
+    }
+  }, [])
+
   useEffect(() => {
     if (props.installState !== undefined) return
     let active = true
@@ -653,11 +662,16 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const musicReady = Boolean(data?.models.find(m => m.id === 'acestep_15')?.status === 'ready')
   const installRunning = effectiveInstall?.status === 'running'
   const installPercent = Math.round((effectiveInstall?.progress || 0) * 100)
+  const showFlashRow = Boolean(flashStatus?.available || flashExperimental)
+  const dsVoicebankItems = dsCatalog.filter(item => item.category === 'diffsinger_voicebank')
+  const dsVocoderById = new Map(dsCatalog.filter(item => item.category === 'diffsinger_vocoder').map(item => [item.id, item]))
+  const pairedVocoderIds = new Set(dsVoicebankItems.map(item => item.recommended_vocoder_id).filter(Boolean) as string[])
+  const standaloneVocoders = dsCatalog.filter(item => item.category === 'diffsinger_vocoder' && !pairedVocoderIds.has(item.id))
 
   return (
     <section id="inspector-system" className="side-section sys-diag-panel">
       <div className="panel-title sys-diag-title-row">
-        <span>{t('Runtime Diagnostics')}</span>
+        <span>{t('Setup & Diagnostics')}</span>
         <button
           type="button"
           className="sys-diag-refresh-btn"
@@ -670,26 +684,95 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         </button>
       </div>
 
-      {updateState && (
-        <div className="sys-update-card" aria-live="polite">
-          <span>{t('BDF Studio {version}', { version: updateState.current_version })}</span>
-          {updateState.status === 'checking' && <span className="sys-diag-muted">{t('Checking for updates…')}</span>}
-          {updateState.status === 'current' && <span className="sys-diag-muted">{t('You are up to date')}</span>}
-          {updateState.status === 'unavailable' && (
-            <span className="sys-diag-muted">
-              {updateState.error ? formatRuntimeMessage(updateState.error, locale) : t('Update check unavailable offline or network unreachable')}
+      {/* Section 1: General Preferences (Compact Unified Card) */}
+      <div className="sys-diag-group-heading">{t('General Preferences')}</div>
+
+      <div className="sys-diag-card sys-pref-unified-card">
+        <div className="sys-pref-row">
+          <strong>{t('UI scale')}</strong>
+          <div className="sys-diag-inline-actions">
+            <button
+              type="button"
+              className="sys-diag-copy-btn"
+              aria-label={t('Zoom out')}
+              onClick={() => {
+                const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
+                const cur = props.uiZoom ?? 1
+                const prev = [...steps].reverse().find(s => s < cur - 0.005) ?? steps[0]
+                props.onUiZoomChange?.(prev)
+              }}
+              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) <= 0.805}
+            >
+              -
+            </button>
+            <span className="sys-diag-status-chip is-info mono" data-testid="ui-zoom-percent">
+              {Math.round((props.uiZoom ?? 1) * 100)}%
             </span>
-          )}
-          {updateState.status === 'update_available' && updateState.html_url && /^https:\/\//i.test(updateState.html_url.trim()) && (
-            <a className="sys-update-link" href={updateState.html_url.trim()} target="_blank" rel="noopener noreferrer">
-              {t('Version {version} is available', { version: updateState.latest_version || updateState.tag_name || '' })}
-            </a>
-          )}
-          <button type="button" className="sys-update-check-btn" disabled={updateState.status === 'checking'} onClick={() => void runUpdateCheck(true)}>
-            {updateState.status === 'idle' ? t('Check for updates') : t('Check again')}
-          </button>
+            <button
+              type="button"
+              className="sys-diag-copy-btn"
+              aria-label={t('Zoom in')}
+              onClick={() => {
+                const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
+                const cur = props.uiZoom ?? 1
+                const next = steps.find(s => s > cur + 0.005) ?? steps[steps.length - 1]
+                props.onUiZoomChange?.(next)
+              }}
+              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) >= 1.595}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="sys-diag-copy-btn"
+              aria-label={t('Reset zoom')}
+              onClick={() => props.onUiZoomChange?.(1)}
+              disabled={!props.onUiZoomChange || Math.abs((props.uiZoom ?? 1) - 1) < 0.01}
+            >
+              {t('Reset')}
+            </button>
+          </div>
         </div>
-      )}
+
+        <div className="sys-pref-row">
+          <div className="sys-pref-label-stack">
+            <strong>{t('China mirror acceleration')}</strong>
+          </div>
+          <DawCheckbox
+            className="sys-install-mirror-toggle"
+            ariaLabel={t('Use China download mirror')}
+            checked={useChinaMirror}
+            disabled={installRunning}
+            onChange={handleToggleChinaMirror}
+          />
+        </div>
+
+        {updateState && (
+          <div className="sys-pref-row sys-update-card" aria-live="polite">
+            <span className="sys-pref-version-wrap">
+              <strong>{t('BDF Studio {version}', { version: updateState.current_version })}</strong>
+              {updateState.status === 'checking' && <span className="sys-diag-muted">{t('Checking for updates…')}</span>}
+              {updateState.status === 'current' && <span className="sys-diag-muted">{t('You are up to date')}</span>}
+              {updateState.status === 'unavailable' && (
+                <span className="sys-diag-muted">
+                  {updateState.error ? formatRuntimeMessage(updateState.error, locale) : t('Update check unavailable offline')}
+                </span>
+              )}
+              {updateState.status === 'update_available' && updateState.html_url && /^https:\/\//i.test(updateState.html_url.trim()) && (
+                <a className="sys-update-link" href={updateState.html_url.trim()} target="_blank" rel="noopener noreferrer">
+                  {t('Version {version} is available', { version: updateState.latest_version || updateState.tag_name || '' })}
+                </a>
+              )}
+            </span>
+            <button type="button" className="sys-update-check-btn" disabled={updateState.status === 'checking'} onClick={() => void runUpdateCheck(true)}>
+              {updateState.status === 'idle' ? t('Check for updates') : t('Check again')}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Section 2: Models & Diagnostics (PD-25) */}
+      <div className="sys-diag-group-heading">{t('Models & Diagnostics')}</div>
 
       <div className="sys-install-card">
         <div className="sys-install-head">
@@ -700,21 +783,6 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <span className="sys-diag-status-chip is-ready">{t('Vocal Engine Ready')}</span>
           ) : null}
         </div>
-        <div className="sys-install-desc">
-          {t('Install AI engines directly from the interface—no terminal commands needed.')}
-        </div>
-        <DawCheckbox
-          className="sys-install-mirror-toggle"
-          checked={useChinaMirror}
-          disabled={installRunning}
-          onChange={handleToggleChinaMirror}
-          label={t('Use China mirror (HF-Mirror + Tsinghua PyPI)')}
-        />
-        <div className="sys-install-mirror-note">
-          {useChinaMirror
-            ? t('Mirror active: Hugging Face weights use hf-mirror.com and Python packages use Tsinghua PyPI. GitHub releases and PyTorch wheels still fetch upstream.')
-            : t('Using official Hugging Face, PyPI, and GitHub upstream sources.')}
-        </div>
         <div className="sys-install-actions">
           <button
             type="button"
@@ -724,7 +792,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           >
             <Download size={12} aria-hidden="true" />
             <span>{t('Install Vocal Engine (Fast)')}</span>
-            <small>{t('SoulX-Singer + Python deps (~3 GB)')}</small>
+            <small>{t('DiffSinger / SoulX vocal runtime')}</small>
           </button>
           <button
             type="button"
@@ -734,7 +802,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           >
             <Download size={12} aria-hidden="true" />
             <span>{t('Install Full AI Suite')}</span>
-            <small>{t('SoulX-Singer + ACE-Step 1.5 (~12 GB+)')}</small>
+            <small>{t('Vocal + ACE-Step 1.5 music (~12 GB+)')}</small>
           </button>
         </div>
 
@@ -746,7 +814,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <div className="sys-install-progress-box">
             <div className="sys-install-progress-row">
               <span>{effectiveInstall.stage || t('Starting installation…')}</span>
-              <strong>{installPercent}%</strong>
+              <strong className="mono">{installPercent}%</strong>
             </div>
             <div
               className="sys-install-progress"
@@ -770,7 +838,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <div>{t('Installation complete! AI vocal rendering is now unlocked.')}</div>
             {effectiveInstall.restart_recommended && (
               <div className="sys-install-sub">
-                {t('PyTorch was newly installed—please restart BDF Studio before first render so GPU drivers load cleanly.')}
+                {t('Please restart BDF Studio before first render so GPU drivers load cleanly.')}
               </div>
             )}
           </div>
@@ -823,106 +891,6 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         )}
       </div>
 
-      <div className="sys-diag-card">
-        <div className="sys-diag-card-head">
-          <strong>{t('Interface Scale')}</strong>
-          <div className="sys-diag-inline-actions">
-            <button
-              type="button"
-              className="sys-diag-copy-btn"
-              aria-label={t('Zoom out')}
-              onClick={() => {
-                const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
-                const cur = props.uiZoom ?? 1
-                const prev = [...steps].reverse().find(s => s < cur - 0.005) ?? steps[0]
-                props.onUiZoomChange?.(prev)
-              }}
-              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) <= 0.805}
-            >
-              -
-            </button>
-            <span className="sys-diag-status-chip is-info" data-testid="ui-zoom-percent">
-              {Math.round((props.uiZoom ?? 1) * 100)}%
-            </span>
-            <button
-              type="button"
-              className="sys-diag-copy-btn"
-              aria-label={t('Zoom in')}
-              onClick={() => {
-                const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
-                const cur = props.uiZoom ?? 1
-                const next = steps.find(s => s > cur + 0.005) ?? steps[steps.length - 1]
-                props.onUiZoomChange?.(next)
-              }}
-              disabled={!props.onUiZoomChange || (props.uiZoom ?? 1) >= 1.595}
-            >
-              +
-            </button>
-            <button
-              type="button"
-              className="sys-diag-copy-btn"
-              aria-label={t('Reset zoom')}
-              onClick={() => props.onUiZoomChange?.(1)}
-              disabled={!props.onUiZoomChange || Math.abs((props.uiZoom ?? 1) - 1) < 0.01}
-            >
-              {t('Reset')}
-            </button>
-          </div>
-        </div>
-        <div className="sys-diag-sub">
-          {t('Adjust UI scale with Ctrl + + / - / 0 for 2K/4K desktop displays.')}
-        </div>
-      </div>
-
-      <div className="sys-log-card">
-        <div className="sys-log-head">
-          <strong>{t('Runtime Log')}</strong>
-          <div className="sys-log-actions">
-            <button
-              type="button"
-              className="sys-log-btn sys-log-view-btn"
-              disabled={runtimeLogLoading}
-              onClick={() => void loadRuntimeLog()}
-            >
-              <FileText size={12} aria-hidden="true" />
-              <span>{t('View runtime log')}</span>
-            </button>
-            {runtimeLogOpen && runtimeLog?.exists && Boolean(runtimeLog.content) && (
-              <button
-                type="button"
-                className="sys-diag-copy-btn sys-log-copy-btn"
-                onClick={() => void handleCopy('runtime_log', runtimeLog.content)}
-              >
-                {copiedKey === 'runtime_log' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                <span>{copiedKey === 'runtime_log' ? t('Copied') : t('Copy log')}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="sys-log-btn sys-log-open-dir-btn"
-              onClick={() => void openLogDirectory()}
-            >
-              <FolderOpen size={12} aria-hidden="true" />
-              <span>{t('Open log directory')}</span>
-            </button>
-          </div>
-        </div>
-        {runtimeLog?.path && <div className="sys-log-path">{runtimeLog.path}</div>}
-        {runtimeLogError && <div className="error-banner">{t('Runtime log action failed: {error}', { error: runtimeLogError })}</div>}
-        {runtimeLogOpen && runtimeLog && (
-          <div className="sys-log-view">
-            {!runtimeLog.exists ? (
-              <div className="sys-diag-muted">{t('Log file has not been created yet')}</div>
-            ) : (
-              <>
-                {runtimeLog.truncated && <div className="sys-diag-muted">{t('Showing the last 64 KB of the log')}</div>}
-                <pre className="sys-runtime-log-content">{runtimeLog.content || t('Log file is empty')}</pre>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
       {loading && !data && <div className="sys-diag-muted">{t('Checking environment…')}</div>}
       {error && (
         <div className="error-banner">{t('Failed to load runtime diagnostics: {error}', { error })}</div>
@@ -938,69 +906,75 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             {data.fixture_mode && <span className="sys-diag-pill is-info">{t('Fixture Mode')}</span>}
           </div>
 
-          <div className="sys-diag-grid">
-            <div className="sys-diag-card">
-              <div className="sys-diag-card-head">
-                <Cpu size={13} aria-hidden="true" />
-                <strong>{t('GPU & CUDA')}</strong>
-                <span className={`sys-diag-dot ${data.gpu.status === 'ok' ? 'is-ok' : data.gpu.status === 'warning' ? 'is-warn' : 'is-muted'}`} />
+          <div className="sys-diag-card sys-hw-unified-card">
+            <div className="sys-hw-row">
+              <div className="sys-hw-head">
+                <span className="sys-diag-model-name">
+                  <span className={`sys-diag-dot ${data.gpu.status === 'ok' ? 'is-ok' : data.gpu.status === 'warning' ? 'is-warn' : 'is-muted'}`} aria-hidden="true" />
+                  <strong>{t('GPU')}</strong>
+                </span>
+                <span className={`sys-diag-status-chip ${data.gpu.status === 'ok' ? 'is-ready' : data.gpu.status === 'warning' ? 'is-partial' : 'is-muted'}`}>
+                  {data.gpu.status === 'ok' ? t('Ready') : data.gpu.status === 'warning' ? t('Partial') : t('CPU')}
+                </span>
               </div>
-              <div className="sys-diag-kv">
-                <span>
-                  {data.gpu.name
-                    ? t('{name} · {free}/{total} GB free', {
-                        name: data.gpu.name,
+              <div className="sys-diag-tags">
+                {data.gpu.name ? (
+                  <>
+                    <span className="sys-diag-tag is-neutral">{data.gpu.name}</span>
+                    <span className="sys-diag-tag is-neutral mono">
+                      {t('Free {free} / {total} GB', {
                         free: (data.gpu.free_gb ?? 0).toFixed(1),
                         total: (data.gpu.total_gb ?? 0).toFixed(1),
-                      })
-                    : t('No NVIDIA GPU (CPU mode)')}
+                      })}
+                    </span>
+                  </>
+                ) : (
+                  <span className="sys-diag-tag is-neutral">{t('No NVIDIA GPU (CPU mode)')}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="sys-hw-row">
+              <div className="sys-hw-head">
+                <span className="sys-diag-model-name">
+                  <span className={`sys-diag-dot ${data.ffmpeg.status === 'ok' ? 'is-ok' : data.ffmpeg.status === 'warning' ? 'is-warn' : 'is-err'}`} aria-hidden="true" />
+                  <strong>{t('FFmpeg')}</strong>
                 </span>
-                <span className="sys-diag-sub">
-                  {t('VRAM Budget')}: {data.gpu.vram_budget_gb.toFixed(1)} GB · {t('Torch')}:{' '}
-                  {data.gpu.torch_installed
-                    ? `${data.gpu.torch_version || 'ok'}${data.gpu.torch_cuda_version ? ` (CUDA ${data.gpu.torch_cuda_version})` : ' (CPU)'}`
+                <span className={`sys-diag-status-chip ${data.ffmpeg.status === 'ok' ? 'is-ready' : data.ffmpeg.status === 'warning' ? 'is-partial' : 'is-missing'}`}>
+                  {data.ffmpeg.ffmpeg_path && data.ffmpeg.ffprobe_path
+                    ? data.ffmpeg.status === 'ok'
+                      ? t('Ready')
+                      : t('Partial')
                     : t('Not installed')}
                 </span>
               </div>
-            </div>
-
-            <div className="sys-diag-card">
-              <div className="sys-diag-card-head">
-                <Film size={13} aria-hidden="true" />
-                <strong>{t('FFmpeg')}</strong>
-                <span className={`sys-diag-dot ${data.ffmpeg.status === 'ok' ? 'is-ok' : data.ffmpeg.status === 'warning' ? 'is-warn' : 'is-err'}`} />
-              </div>
-              <div className="sys-diag-kv">
-                <span>
-                  {data.ffmpeg.ffmpeg_path && data.ffmpeg.ffprobe_path
-                    ? data.ffmpeg.status === 'ok'
-                      ? t('Found')
-                      : t('Missing librubberband or libass filter')
-                    : t('Missing required FFmpeg binary')}
-                </span>
-                <div className="sys-diag-tags">
-                  <span className={`sys-diag-tag ${data.ffmpeg.has_rubberband ? 'is-ok' : 'is-err'}`}>librubberband</span>
-                  <span className={`sys-diag-tag ${data.ffmpeg.has_subtitles ? 'is-ok' : 'is-err'}`}>libass</span>
-                </div>
+              <div className="sys-diag-tags">
+                <span className={`sys-diag-tag ${data.ffmpeg.has_rubberband ? 'is-ok' : 'is-err'}`}>librubberband</span>
+                <span className={`sys-diag-tag ${data.ffmpeg.has_subtitles ? 'is-ok' : 'is-err'}`}>libass</span>
               </div>
             </div>
 
-            <div className="sys-diag-card">
-              <div className="sys-diag-card-head">
-                <HardDrive size={13} aria-hidden="true" />
-                <strong>{t('Memory & Pagefile')}</strong>
-                <span className={`sys-diag-dot ${data.memory.status === 'ok' ? 'is-ok' : data.memory.status === 'warning' ? 'is-warn' : 'is-muted'}`} />
+            <div className="sys-hw-row">
+              <div className="sys-hw-head">
+                <span className="sys-diag-model-name">
+                  <span className={`sys-diag-dot ${data.memory.status === 'ok' ? 'is-ok' : data.memory.status === 'warning' ? 'is-warn' : 'is-muted'}`} aria-hidden="true" />
+                  <strong>{t('Memory')}</strong>
+                </span>
+                <span className={`sys-diag-status-chip ${data.memory.status === 'ok' ? 'is-ready' : data.memory.status === 'warning' ? 'is-partial' : 'is-muted'}`}>
+                  {data.memory.status === 'ok' ? t('Ready') : t('Partial')}
+                </span>
               </div>
-              <div className="sys-diag-kv">
-                <span>
-                  {t('System RAM')}: {data.memory.physical_total_gb !== null ? `${data.memory.physical_total_gb.toFixed(1)} GB` : '-'}
-                  {data.memory.is_windows && data.memory.pagefile_headroom_gb !== null
-                    ? ` · ${t('Pagefile Headroom')}: ${data.memory.pagefile_headroom_gb.toFixed(1)} GB`
-                    : ''}
+              <div className="sys-diag-tags">
+                <span className="sys-diag-tag is-neutral mono">
+                  {data.memory.physical_total_gb !== null
+                    ? t('Physical {gb} GB', { gb: data.memory.physical_total_gb.toFixed(1) })
+                    : '-'}
                 </span>
-                <span className="sys-diag-sub">
-                  {t('Platform')}: {data.platform.system} ({data.platform.machine}) · Python {data.platform.python_version}
-                </span>
+                {data.memory.is_windows && data.memory.pagefile_headroom_gb !== null && (
+                  <span className="sys-diag-tag is-neutral mono">
+                    {t('Virtual {gb} GB', { gb: data.memory.pagefile_headroom_gb.toFixed(1) })}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1017,14 +991,12 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                     </span>
                     <span className={`sys-diag-status-chip is-${model.status}`}>{modelBadgeText(model)}</span>
                   </div>
+                  {model.id === 'soulx_singer' && (
+                    <div className="sys-diag-sub">{t('Optional engine for zero-shot voice cloning and SVC conversion')}</div>
+                  )}
                   {model.installed_voices && model.installed_voices.length > 0 && (
                     <div className="sys-diag-sub">
                       {t('{count} cached voices', { count: model.installed_voices.length })}
-                    </div>
-                  )}
-                  {model.missing.length > 0 && (
-                    <div className="sys-diag-sub">
-                      {t('Missing: {items}', { items: model.missing.join(', ') })}
                     </div>
                   )}
                 </div>
@@ -1035,33 +1007,35 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <div className="sys-diag-section">
             <div className="sys-diag-section-title">
               <Zap size={12} aria-hidden="true" />
-              <span>{t('Open DiffSinger Voicebanks (CPU / GPU Ready)')}</span>
+              <span>{t('Open DiffSinger Voicebanks')}</span>
             </div>
             <div className="sys-diag-model-list">
               <div className="sys-diag-model-row">
                 <div className="sys-diag-model-top">
                   <span className="sys-diag-model-name">
                     <span className={`sys-diag-dot ${diffsingerReady ? 'is-ok' : 'is-warn'}`} aria-hidden="true" />
-                    {t('DiffSinger ONNX SVS')}
+                    {t('DiffSinger (ONNX) Default Engine')}
                   </span>
-                  <span className={`sys-diag-status-chip ${diffsingerReady ? 'is-ready' : 'is-partial'}`}>
+                  <span className={`sys-diag-status-chip ${diffsingerReady ? 'is-ready' : 'is-muted'}`}>
                     {diffsingerReady ? t('Ready') : t('Install Voicebank')}
                   </span>
                 </div>
                 <div className="sys-diag-sub">
                   {diffsingerReady
-                    ? t('{banks} voicebank(s) · {vocoders} vocoder(s) ready for CPU/GPU vocal synthesis.', {
+                    ? t('{banks} voicebank(s), {vocoders} vocoder(s) ready', {
                         banks: data.diffsinger?.voicebanks_count ?? 0,
                         vocoders: data.diffsinger?.vocoders_count ?? 0,
                       })
-                    : t('One-click install an open DiffSinger voicebank (and recommended vocoder) to synthesize vocals immediately on CPU or GPU.')}
+                    : t('Recommended default vocal engine. One-click install a voicebank and paired vocoder below.')}
                 </div>
               </div>
               {dsError && <div className="error-banner">{dsError}</div>}
-              {dsCatalog.filter(item => item.category === 'diffsinger_voicebank').map(item => {
+              {dsVoicebankItems.map(item => {
                 const running = dsBusyIds.includes(item.id) || item.job?.state === 'downloading' || item.job?.state === 'verifying' || item.job?.state === 'installing' || item.job?.state === 'queued'
                 const mb = Math.max(1, Math.round(item.size_bytes / (1024 * 1024)))
                 const displayName = locale === 'zh-CN' ? item.name_zh : item.name
+                const pairedVocoder = item.recommended_vocoder_id ? dsVocoderById.get(item.recommended_vocoder_id) : undefined
+                const vocRunning = pairedVocoder && (dsBusyIds.includes(pairedVocoder.id) || isActiveCatalogJobState(pairedVocoder.job?.state))
                 return (
                   <div key={item.id} className="sys-diag-model-row sys-catalog-row">
                     <div className="sys-diag-model-top">
@@ -1077,7 +1051,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                             className="sys-diag-copy-btn sys-catalog-install-btn"
                             data-catalog-install-id={item.id}
                             aria-label={t('One-Click Install')}
-                            title={t('One-Click Install')}
+                            title={pairedVocoder ? t('Installs voicebank and paired vocoder automatically') : t('One-Click Install')}
                             disabled={running}
                             onClick={() => void handleInstallDiffSinger(item.id)}
                           >
@@ -1088,8 +1062,60 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                     </div>
                     <div className="sys-diag-sub">{locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes}</div>
                     <div className="sys-catalog-meta">
-                      <span className="sys-catalog-meta-pill">{mb} MB</span>
+                      <span className="sys-catalog-meta-pill mono">{mb} MB</span>
                       <span className="sys-catalog-meta-pill" title={item.license}>{shortLicenseBadge(item.license, locale)}</span>
+                    </div>
+                    {pairedVocoder && (
+                      <div className="sys-catalog-paired-vocoder">
+                        <span className="sys-catalog-paired-label">
+                          {t('Paired vocoder')}: {locale === 'zh-CN' ? pairedVocoder.name_zh : pairedVocoder.name}
+                        </span>
+                        {pairedVocoder.installed ? (
+                          <span className="sys-diag-status-chip is-ready">{t('Installed')}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="sys-diag-copy-btn sys-catalog-install-btn"
+                            data-catalog-install-id={pairedVocoder.id}
+                            disabled={Boolean(vocRunning || running)}
+                            onClick={() => void handleInstallDiffSinger(pairedVocoder.id)}
+                          >
+                            {vocRunning ? `${Math.round((pairedVocoder.job?.progress ?? 0) * 100)}%` : t('Install')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+              {standaloneVocoders.map(voc => {
+                const running = dsBusyIds.includes(voc.id) || isActiveCatalogJobState(voc.job?.state)
+                const mb = Math.max(1, Math.round(voc.size_bytes / (1024 * 1024)))
+                const displayName = locale === 'zh-CN' ? voc.name_zh : voc.name
+                return (
+                  <div key={voc.id} className="sys-diag-model-row sys-catalog-row">
+                    <div className="sys-diag-model-top">
+                      <span className="sys-diag-model-name" title={displayName}>{displayName}</span>
+                      <div className="sys-diag-inline-actions">
+                        {voc.installed ? (
+                          <span className="sys-diag-status-chip is-ready">{t('Installed')}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="sys-diag-copy-btn sys-catalog-install-btn"
+                            data-catalog-install-id={voc.id}
+                            disabled={running}
+                            onClick={() => void handleInstallDiffSinger(voc.id)}
+                          >
+                            {running ? `${Math.round((voc.job?.progress ?? 0) * 100)}%` : t('Install')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="sys-diag-sub">{locale === 'zh-CN' ? (voc.notes_zh || voc.notes) : voc.notes}</div>
+                    <div className="sys-catalog-meta">
+                      <span className="sys-catalog-meta-pill mono">{mb} MB</span>
+                      <span className="sys-catalog-meta-pill" title={voc.license}>{shortLicenseBadge(voc.license, locale)}</span>
                     </div>
                   </div>
                 )
@@ -1109,14 +1135,14 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                     <span className={`sys-diag-dot ${soundfontsInfo?.fluidsynth?.available ? 'is-ok' : 'is-warn'}`} aria-hidden="true" />
                     {t('FluidSynth General MIDI')}
                   </span>
-                  <span className={`sys-diag-status-chip ${soundfontsInfo?.fluidsynth?.available ? 'is-ready' : 'is-partial'}`}>
+                  <span className={`sys-diag-status-chip ${soundfontsInfo?.fluidsynth?.available ? 'is-ready' : 'is-muted'}`}>
                     {soundfontsInfo?.fluidsynth?.available ? t('Ready') : t('Install SF2')}
                   </span>
                 </div>
                 <div className="sys-diag-sub">
                   {soundfontsInfo?.fluidsynth?.soundfont_path
-                    ? `${t('Active SoundFont')}: ${soundfontsInfo.fluidsynth.soundfont_path}`
-                    : (soundfontsInfo?.fluidsynth?.detail ? formatRuntimeMessage(soundfontsInfo.fluidsynth.detail, locale) : t('Install a lightweight open GM SoundFont (.sf2) for richer piano, guitar, and orchestral chord playback.'))}
+                    ? t('SoundFont loaded')
+                    : t('Install an open GM SoundFont (.sf2) below for richer piano, guitar, and orchestral playback.')}
                 </div>
               </div>
               {sfError && <div className="error-banner">{sfError}</div>}
@@ -1150,7 +1176,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                     </div>
                     <div className="sys-diag-sub">{locale === 'zh-CN' ? (item.notes_zh || item.notes) : item.notes}</div>
                     <div className="sys-catalog-meta">
-                      <span className="sys-catalog-meta-pill">{mb} MB</span>
+                      <span className="sys-catalog-meta-pill mono">{mb} MB</span>
                       <span className="sys-catalog-meta-pill" title={item.license}>{shortLicenseBadge(item.license, locale)}</span>
                     </div>
                   </div>
@@ -1165,35 +1191,37 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               <span>{t('Runtime Accelerators')}</span>
             </div>
             <div className="sys-diag-model-list">
-              <div className="sys-diag-model-row">
-                <div className="sys-diag-model-top">
-                  <span className="sys-diag-model-name">
-                    <span
-                      className={`sys-diag-dot ${flashStatus?.available ? (flashStatus.readiness === 'ready' ? 'is-ok' : 'is-warn') : 'is-muted'}`}
-                      aria-hidden="true"
-                    />
-                    {t('ACE Music v1 Flash')}
-                  </span>
-                  <div className="sys-diag-inline-actions">
-                    <span className={`sys-diag-status-chip ${flashStatus?.available ? (flashStatus.readiness === 'ready' ? 'is-ok' : 'is-warn') : 'is-muted'}`}>
-                      {!flashStatus?.available ? t('Offline') : flashStatus.readiness === 'ready' ? t('Ready') : tStatus(flashStatus.readiness || 'Cold', locale)}
+              {showFlashRow && (
+                <div className="sys-diag-model-row">
+                  <div className="sys-diag-model-top">
+                    <span className="sys-diag-model-name">
+                      <span
+                        className={`sys-diag-dot ${flashStatus?.available ? (flashStatus.readiness === 'ready' ? 'is-ok' : 'is-warn') : 'is-muted'}`}
+                        aria-hidden="true"
+                      />
+                      {t('ACE Music v1 Flash')}
                     </span>
-                    <button
-                      type="button"
-                      className="sys-diag-copy-btn"
-                      disabled={flashBusy || !flashStatus?.available}
-                      onClick={() => void handleWakeFlash()}
-                    >
-                      {flashBusy ? t('Waking…') : t('Wake')}
-                    </button>
+                    <div className="sys-diag-inline-actions">
+                      <span className={`sys-diag-status-chip ${flashStatus?.available ? (flashStatus.readiness === 'ready' ? 'is-ok' : 'is-warn') : 'is-muted'}`}>
+                        {!flashStatus?.available ? t('Offline') : flashStatus.readiness === 'ready' ? t('Ready') : tStatus(flashStatus.readiness || 'Cold', locale)}
+                      </span>
+                      <button
+                        type="button"
+                        className="sys-diag-copy-btn"
+                        disabled={flashBusy || !flashStatus?.available}
+                        onClick={() => void handleWakeFlash()}
+                      >
+                        {flashBusy ? t('Waking…') : t('Wake')}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="sys-diag-sub">
+                    {flashStatus?.available
+                      ? t('Local Flash service connected')
+                      : t('Local Flash service is not running')}
                   </div>
                 </div>
-                <div className="sys-diag-sub">
-                  {flashStatus?.available
-                    ? `${flashStatus.base_url || ''} · ${flashStatus.flash_precision || flashStatus.lm_backend || 'local'}`
-                    : t('Optional local acemusic daemon on 127.0.0.1:23765–23784')}
-                </div>
-              </div>
+              )}
 
               <div className="sys-diag-model-row">
                 <div className="sys-diag-model-top">
@@ -1222,12 +1250,9 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 </div>
                 <div className="sys-diag-sub">
                   {soulxWorker
-                    ? t('PID {pid} · {hits}/{renders} warm hits · idle {timeout}s', {
-                        pid: soulxWorker.pid ?? '—',
-                        hits: soulxWorker.warm_hits,
-                        renders: soulxWorker.renders_completed,
-                        timeout: Math.round(soulxWorker.idle_timeout_s || 0),
-                      })
+                    ? soulxWorker.alive
+                      ? t('Warm worker active ({hits}/{renders} cached hits)', { hits: soulxWorker.warm_hits, renders: soulxWorker.renders_completed })
+                      : t('Loaded on demand when using SoulX-Singer')
                     : t('Checking worker status…')}
                 </div>
               </div>
@@ -1238,28 +1263,116 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <div className="sys-diag-section">
               <div className="sys-diag-section-title">
                 <AlertTriangle size={12} aria-hidden="true" />
-                <span>{t('Warnings')}</span>
+                <span>{t('Notices')}</span>
               </div>
-              <ul className="sys-diag-warnings">
-                {data.warnings.map((warning, idx) => {
-                  const modelMatch = warning.match(/^Model checkpoints not ready for:\s*(.+?)\.\s*Local authoring works, but real neural synthesis requires running bootstrap_models\.py\.$/)
-                  if (modelMatch) {
-                    return <li key={idx}>{t('Model checkpoints not ready for: {models}. Local authoring works, but real neural synthesis requires running bootstrap_models.py.', { models: modelMatch[1] })}</li>
-                  }
-                  const pagefileMatch = warning.match(/^Windows pagefile headroom is\s*([0-9.]+)\s*GB \(< 8 GB\); enable a system-managed pagefile to prevent os error 1455 \/ CUDA commit OOM\.$/)
-                  if (pagefileMatch) {
-                    return <li key={idx}>{t('Windows pagefile headroom is {gb} GB (< 8 GB); enable a system-managed pagefile to prevent os error 1455 / CUDA commit OOM.', { gb: pagefileMatch[1] })}</li>
-                  }
-                  return <li key={idx}>{t(warning)}</li>
-                })}
-              </ul>
+              <div className="sys-diag-notice-box">
+                <ul className="sys-diag-warnings">
+                  {data.warnings.map((warning, idx) => {
+                    const modelMatch = warning.match(/^Model checkpoints not ready for:\s*(.+?)\.\s*Local authoring works, but real neural synthesis requires running bootstrap_models\.py\.$/)
+                    if (modelMatch) {
+                      return (
+                        <li key={idx}>
+                          <span>{t('Some AI engines are not installed yet ({models}). Install them with the one-click buttons above.', { models: modelMatch[1] })}</span>
+                        </li>
+                      )
+                    }
+                    const pagefileMatch = warning.match(/^Windows pagefile headroom is\s*([0-9.]+)\s*GB \(< 8 GB\); enable a system-managed pagefile to prevent os error 1455 \/ CUDA commit OOM\.$/)
+                    if (pagefileMatch) {
+                      return <li key={idx}>{t('Windows virtual memory headroom is low ({gb} GB). Enable system-managed pagefile to avoid out-of-memory errors.', { gb: pagefileMatch[1] })}</li>
+                    }
+                    return <li key={idx}>{t(warning)}</li>
+                  })}
+                </ul>
+                {!vocalReady && (
+                  <button
+                    type="button"
+                    className="sys-diag-copy-btn sys-notice-install-btn"
+                    disabled={installRunning || startingProfile !== null}
+                    onClick={() => void startInstall('vocal')}
+                  >
+                    {t('Install Vocal Engine')}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
           <DawDisclosure
             className="sys-diag-section sys-diag-details"
-            summaryClassName="sys-diag-section-title sys-diag-details-summary"
-            summary={<><Terminal size={12} aria-hidden="true" /><span>{t('Quick Setup Commands')}</span></>}
+            summaryClassName="sys-diag-row-btn"
+            summary={<><Cpu size={13} aria-hidden="true" /><span>{t('Technical details & runtime logs')}</span></>}
+          >
+            <div className="sys-tech-details-body">
+              <div className="sys-tech-kv-list">
+                <div><span>{t('Platform')}</span><span className="mono">{data.platform.system} ({data.platform.machine}) / Python {data.platform.python_version}</span></div>
+                <div><span>{t('Torch')}</span><span className="mono">{data.gpu.torch_installed ? `${data.gpu.torch_version || 'ok'}${data.gpu.torch_cuda_version ? ` (CUDA ${data.gpu.torch_cuda_version})` : ' (CPU)'}` : t('Not installed')}</span></div>
+                {soulxWorker && <div><span>{t('Worker PID')}</span><span className="mono">{soulxWorker.pid ?? '—'} (idle {Math.round(soulxWorker.idle_timeout_s || 0)}s)</span></div>}
+                {soundfontsInfo?.fluidsynth?.soundfont_path && <div><span>{t('Active SoundFont')}</span><span className="mono">{soundfontsInfo.fluidsynth.soundfont_path}</span></div>}
+                {data.models.filter(m => m.missing.length > 0).map(m => (
+                  <div key={m.id}><span>{t(m.name)}</span><span className="mono">{t('Missing: {items}', { items: m.missing.join(', ') })}</span></div>
+                ))}
+              </div>
+              <DawCheckbox
+                className="sys-flash-exp-toggle"
+                checked={flashExperimental}
+                onChange={handleToggleFlashExperimental}
+                label={t('Show ACE Music Flash experimental entry')}
+              />
+              <div className="sys-log-card">
+                <div className="sys-log-head">
+                  <strong>{t('Runtime Log')}</strong>
+                  <div className="sys-log-actions">
+                    <button
+                      type="button"
+                      className="sys-log-btn sys-log-view-btn"
+                      disabled={runtimeLogLoading}
+                      onClick={() => void loadRuntimeLog()}
+                    >
+                      <FileText size={12} aria-hidden="true" />
+                      <span>{t('View runtime log')}</span>
+                    </button>
+                    {runtimeLogOpen && runtimeLog?.exists && Boolean(runtimeLog.content) && (
+                      <button
+                        type="button"
+                        className="sys-diag-copy-btn sys-log-copy-btn"
+                        onClick={() => void handleCopy('runtime_log', runtimeLog.content)}
+                      >
+                        {copiedKey === 'runtime_log' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                        <span>{copiedKey === 'runtime_log' ? t('Copied') : t('Copy log')}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="sys-log-btn sys-log-open-dir-btn"
+                      onClick={() => void openLogDirectory()}
+                    >
+                      <FolderOpen size={12} aria-hidden="true" />
+                      <span>{t('Open log directory')}</span>
+                    </button>
+                  </div>
+                </div>
+                {runtimeLog?.path && <div className="sys-log-path mono">{runtimeLog.path}</div>}
+                {runtimeLogError && <div className="error-banner">{t('Runtime log action failed: {error}', { error: runtimeLogError })}</div>}
+                {runtimeLogOpen && runtimeLog && (
+                  <div className="sys-log-view">
+                    {!runtimeLog.exists ? (
+                      <div className="sys-diag-muted">{t('Log file has not been created yet')}</div>
+                    ) : (
+                      <>
+                        {runtimeLog.truncated && <div className="sys-diag-muted">{t('Showing the last 64 KB of the log')}</div>}
+                        <pre className="sys-runtime-log-content">{runtimeLog.content || t('Log file is empty')}</pre>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </DawDisclosure>
+
+          <DawDisclosure
+            className="sys-diag-section sys-diag-details"
+            summaryClassName="sys-diag-row-btn"
+            summary={<><Terminal size={13} aria-hidden="true" /><span>{t('Advanced Setup & Mirror Commands')}</span></>}
           >
             <div className="sys-diag-cmd-list">
               {setupEntries.map(entry => (
@@ -1292,8 +1405,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
 
           <DawDisclosure
             className="sys-diag-section sys-diag-details"
-            summaryClassName="sys-diag-section-title sys-diag-details-summary"
-            summary={<><FileText size={12} aria-hidden="true" /><span>{t('Open-Source Engines & Licenses')}</span></>}
+            summaryClassName="sys-diag-row-btn"
+            summary={<><FileText size={13} aria-hidden="true" /><span>{t('Open-Source Engines & Licenses')}</span></>}
           >
             <div className="sys-diag-cmd-list">
               <div className="sys-diag-cmd-card">
@@ -1301,7 +1414,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                   <span>{t('Vocal, Music, MIDI & Desktop Attribution')}</span>
                 </div>
                 <div className="sys-diag-sub">
-                  {t('SoulX-Singer (Apache-2.0) · VocalSet Dry Vocal WAVs (CC BY 4.0) · OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT) · CHiAKi DiffSinger (CHiAKi Terms) · Qixuan v2.7.0 · Keiro Revenant (LUNAI Project) · Nishiren DS · CHiAKi Vocoder (Apache-2.0) · OpenVPI NSF-HiFiGAN (CC BY-NC-SA 4.0) · ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0) · MIDI-DDSP (Apache-2.0) · FluidSynth (LGPL-2.1) & GeneralUser GS / FluidR3_GM · Demucs (MIT) · ONNX Runtime & Tauri v2 (MIT / Apache-2.0).')}
+                  {t('SoulX-Singer (Apache-2.0), VocalSet (CC BY 4.0), OpenUtau & DiffSinger ONNX / NSF-HiFiGAN (MIT), CHiAKi DiffSinger, Qixuan v2.7.0, Keiro Revenant, Nishiren DS, CHiAKi Vocoder (Apache-2.0), OpenVPI NSF-HiFiGAN (CC BY-NC-SA 4.0), ACE-Step 1.5 & ACE Music v1 Flash (Apache-2.0), MIDI-DDSP (Apache-2.0), FluidSynth (LGPL-2.1), GeneralUser GS / FluidR3_GM, Demucs (MIT), ONNX Runtime & Tauri v2.')}
                 </div>
               </div>
             </div>

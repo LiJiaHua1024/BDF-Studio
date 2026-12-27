@@ -24,6 +24,8 @@ interface Props {
   open: boolean
   inputDeviceId?: string
   inputChannel?: number
+  inputDeviceLabel?: string
+  outputDeviceLabel?: string
   onClose(): void
   onApply(milliseconds: number, measurement: LatencyCalibrationMeasurement): void
 }
@@ -57,9 +59,31 @@ export default function LatencyCalibrationWizard(props: Props) {
   const [error, setError] = useState('')
   const [progress, setProgress] = useState(0)
   const [applied, setApplied] = useState(false)
+  const [detectedInputLabel, setDetectedInputLabel] = useState('')
+  const [detectedOutputLabel, setDetectedOutputLabel] = useState('')
   const runRef = useRef(0)
   const cleanupRef = useRef<(() => void) | null>(null)
   const startedAtRef = useRef(0)
+
+  useEffect(() => {
+    if (!props.open) return
+    if (props.inputDeviceLabel) setDetectedInputLabel(props.inputDeviceLabel)
+    if (props.outputDeviceLabel) setDetectedOutputLabel(props.outputDeviceLabel)
+    if (!navigator.mediaDevices?.enumerateDevices) return
+    let cancelled = false
+    navigator.mediaDevices.enumerateDevices()
+      .then(devices => {
+        if (cancelled) return
+        const inputs = devices.filter(d => d.kind === 'audioinput')
+        const outputs = devices.filter(d => d.kind === 'audiooutput')
+        const matchedIn = (props.inputDeviceId ? inputs.find(d => d.deviceId === props.inputDeviceId) : null) || inputs.find(d => d.deviceId === 'default') || inputs[0]
+        const matchedOut = outputs.find(d => d.deviceId === 'default') || outputs[0]
+        if (!props.inputDeviceLabel && matchedIn?.label) setDetectedInputLabel(matchedIn.label)
+        if (!props.outputDeviceLabel && matchedOut?.label) setDetectedOutputLabel(matchedOut.label)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [props.open, props.inputDeviceId, props.inputDeviceLabel, props.outputDeviceLabel])
 
   const describeError = (captureError: any): string => {
     const name = String(captureError?.name || '')
@@ -326,13 +350,10 @@ export default function LatencyCalibrationWizard(props: Props) {
       className="latency-calibration-modal"
       onClose={close}
       footer={phase === 'prepare' ? (
-        <>
-          <span className="latency-calibration-footer-note">{t('No compensation value changes until you explicitly apply a successful result.')}</span>
-          <span className="latency-calibration-footer-actions">
-            <button type="button" className="bdf-btn" onClick={close}>{t('Cancel')}</button>
-            <button type="button" className="bdf-btn primary" onClick={() => void startMeasurement()}>{t('Start measurement')}</button>
-          </span>
-        </>
+        <span className="latency-calibration-footer-actions">
+          <button type="button" className="bdf-btn" onClick={close}>{t('Cancel')}</button>
+          <button type="button" className="bdf-btn primary" onClick={() => void startMeasurement()}>{t('Start measurement')}</button>
+        </span>
       ) : phase === 'measuring' ? (
         <>
           <span className="latency-calibration-footer-note">{t('Keep the room quiet while the chirps play.')}</span>
@@ -352,36 +373,53 @@ export default function LatencyCalibrationWizard(props: Props) {
     >
       {phase === 'prepare' && (
         <div className="latency-calibration-prepare">
+          <div className="latency-calibration-devices">
+            <div className="latency-device-pill">
+              <Mic size={13} aria-hidden="true" />
+              <span>{t('Input')}: <strong>{props.inputDeviceLabel || detectedInputLabel || t('System default microphone')}</strong>{props.inputChannel ? ` (CH ${props.inputChannel})` : ''}</span>
+              <span
+                className="latency-raw-chip"
+                title={props.inputChannel
+                  ? t('Raw audio from input channel {channel} will be captured without echo cancellation or noise suppression.', { channel: props.inputChannel })
+                  : t('Raw microphone audio will be captured without echo cancellation or noise suppression.')}
+              >
+                {t('Raw audio')}
+              </span>
+            </div>
+            <div className="latency-device-pill">
+              <Speaker size={13} aria-hidden="true" />
+              <span>{t('Output')}: <strong>{props.outputDeviceLabel || detectedOutputLabel || t('System default speakers')}</strong></span>
+            </div>
+          </div>
           <div className="latency-calibration-step">
             <Speaker size={16} aria-hidden="true" />
             <div>
-              <strong>{t('Use the real monitoring path')}</strong>
-              <p>{t('Use the same speakers/output path and microphone input you use while recording. Raise speaker volume and do not mute the output.')}</p>
+              <strong>{t('Use your recording playback path')}</strong>
+              <p>{t('Keep speakers unmuted at a moderate volume using the same audio output and microphone you record with.')}</p>
             </div>
           </div>
           <div className="latency-calibration-step">
             <Mic size={16} aria-hidden="true" />
             <div>
               <strong>{t('Place the microphone near the speakers')}</strong>
-              <p>{t('Keep the room quiet. BDF Studio will play several short chirps and record them through the selected input; the microphone is never audibly monitored.')}</p>
+              <p>{t('Keep the room quiet. BDF Studio plays short test tones and captures them to measure roundtrip recording delay.')}</p>
             </div>
           </div>
           <div className="latency-calibration-step">
             <Activity size={16} aria-hidden="true" />
             <div>
-              <strong>{t('Cross-correlation measures the roundtrip')}</strong>
-              <p>{t('The result includes output, input, driver, and short acoustic-path delay. Browser-only estimation remains available separately.')}</p>
+              <strong>{t('Automatic roundtrip delay measurement')}</strong>
+              <p>{t('Measures audio interface, driver, and acoustic path delay accurately without changing settings until you confirm.')}</p>
             </div>
           </div>
-          {props.inputChannel ? <p className="latency-calibration-route">{t('Input channel {channel} will be captured without echo cancellation, noise suppression, or automatic gain control.', { channel: props.inputChannel })}</p> : <p className="latency-calibration-route">{t('The selected input will be captured without echo cancellation, noise suppression, or automatic gain control.')}</p>}
           {error && <p className="latency-calibration-error" role="alert"><AlertTriangle size={13} aria-hidden="true" />{error}</p>}
         </div>
       )}
       {phase === 'measuring' && (
         <div className="latency-calibration-measuring" aria-live="polite">
-          <strong>{t('Playing calibration chirps and recording input…')}</strong>
+          <strong>{t('Playing test tones and recording input…')}</strong>
           <div className="latency-calibration-progress" aria-label={t('Calibration progress')}><span style={{ width: `${progress}%` }} /></div>
-          <p>{t('Do not move the microphone or change system volume during this short measurement.')}</p>
+          <p>{t('Keep the microphone still and system volume unchanged during measurement.')}</p>
         </div>
       )}
       {phase === 'result' && measurement && (
@@ -390,13 +428,13 @@ export default function LatencyCalibrationWizard(props: Props) {
           <div className="latency-calibration-result-grid">
             <span>{t('Measured roundtrip')}</span><strong>{showMeasuredValue ? `${measurement.latencyMs.toFixed(1)} ms` : '—'}</strong>
             <span>{t('Applied precision')}</span><strong>{measurement.applicable ? `${Math.round(measurement.latencyMs)} ms` : '—'}</strong>
-            <span>{t('Confidence')}</span><strong>{t(qualityLabelKey(measurement.quality))} · {measurement.confidence}/100</strong>
-            <span>{t('Correlation SNR')}</span><strong>{measurement.correlationSnrDb.toFixed(1)} dB</strong>
+            <span>{t('Confidence')}</span><strong>{t(qualityLabelKey(measurement.quality))} ({measurement.confidence}/100)</strong>
+            <span>{t('Signal clarity')}</span><strong>{measurement.correlationSnrDb.toFixed(1)} dB</strong>
             <span>{t('Peak ratio')}</span><strong>{measurement.peakRatio.toFixed(2)}×</strong>
             <span>{t('Sample rate')}</span><strong>{Math.round(measurement.sampleRate)} Hz</strong>
           </div>
           {!measurement.applicable && <p className="latency-calibration-error" role="alert">{failureText}</p>}
-          {measurement.applicable && measurement.quality === 'medium' && <p className="latency-calibration-warning">{t('Confidence is moderate. You may apply this result, but repeating the measurement in a quieter setup is recommended.')}</p>}
+          {measurement.applicable && measurement.quality === 'medium' && <p className="latency-calibration-warning">{t('Confidence is moderate. You may apply this result, or repeat in a quieter room.')}</p>}
           {applied && <p className="latency-calibration-success">{t('Compensation applied to future audio and MIDI recordings.')}</p>}
         </div>
       )}

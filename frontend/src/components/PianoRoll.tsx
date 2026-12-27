@@ -12,7 +12,7 @@ import { countBlankLyrics, defaultBeginnerLyric, fillBlankNoteLyrics, pitchComfo
 import { vocalAutomationPointsForLane, vocalClipAutomationBounds, writeVocalAutomationLanePoints } from '../vocalAutomation'
 import { noteHasSingableContent } from '../vocalGuidePreview'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
-import { SCALE_ROOT_NAMES, normalizeStoredScaleRoot, scalePitchClasses, validScaleType } from '../scales'
+import { SCALE_ROOT_NAMES, midiNoteName, normalizeStoredScaleRoot, projectKeySignature, scalePitchClasses, setProjectKeySignature, validScaleType } from '../scales'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
@@ -23,11 +23,11 @@ import { readSystemClipboardTextSafe } from '../clipboard'
 import AuditionKeyToggle from './AuditionKeyToggle'
 import ScaleKeyControls from './ScaleKeyControls'
 import { DawCheckbox, DawSelect, DawSlider, PitchCurveIcon, VibratoIcon } from './daw'
-import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { formatChord, formatPlatformChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { hasActiveTextSelection } from '../clipboard'
 import { useShortcutVersion } from '../shortcutHooks'
 
-const KEY_WIDTH = 64
+const KEY_WIDTH = 74
 const RULER_HEIGHT = 30
 const VELOCITY_HEIGHT = 54
 const MIN_PITCH = 24
@@ -505,8 +505,14 @@ export default function PianoRoll(props: Props) {
   const [auditionEnabled, setAuditionEnabled] = useState(() => safeStorageGet('bdf_studio_note_audition') !== 'off')
   const [scaleMode, setScaleMode] = useState(() => safeStorageGet('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => safeStorageGet('bdf_studio_scale_background') === 'on')
-  const [scaleRoot, setScaleRoot] = useState(() => normalizeStoredScaleRoot())
-  const [scaleType, setScaleType] = useState(() => validScaleType(safeStorageGet('bdf_studio_scale_type')))
+  const projectKey = projectKeySignature(props.project)
+  const [scaleRoot, setScaleRoot] = useState(() => projectKey.root)
+  const [scaleType, setScaleType] = useState(() => projectKey.scale)
+  useEffect(() => {
+    const next = projectKeySignature(props.project)
+    setScaleRoot(next.root)
+    setScaleType(next.scale)
+  }, [props.project.id, props.project.metadata?.key_signature?.root, props.project.metadata?.key_signature?.scale])
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => safeStorageGet('bdf_studio_scale_fold') === 'on')
   const [autoFillLyric, setAutoFillLyric] = useState(() => safeStorageGet('bdf_studio_auto_fill_lyric') !== 'off')
   const lastAuditionRef = useRef<{ pitch: number; at: number } | null>(null)
@@ -1399,41 +1405,6 @@ export default function PianoRoll(props: Props) {
               ctx.fill()
             }
           }
-          if (drawDenseLabels && w >= 18) {
-            if (note.lyric) {
-              ctx.save()
-              ctx.beginPath()
-              ctx.rect(x + 2, y + 1, Math.max(0, noteW - 4), noteH)
-              ctx.clip()
-              ctx.fillStyle = lyricColor
-              ctx.font = `600 ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, system-ui, sans-serif`
-              ctx.textAlign = 'center'
-              ctx.textBaseline = 'middle'
-              const maxLabelW = Math.max(10, noteW - (w >= 28 ? 8 : 4))
-              ctx.fillText(note.lyric, x + noteW / 2, y + 1 + noteH / 2, maxLabelW)
-              ctx.restore()
-            }
-            if (note.phonemes?.length && !showPhonemeStrip && w >= 44 && y > RULER_HEIGHT + 10) {
-              ctx.fillStyle = '#8c92a1'
-              ctx.font = '500 9px Inter, system-ui, sans-serif'
-              ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 2, y - 3, Math.max(16, noteW - 4))
-            }
-            const noteLang = note.language || props.track?.language || ''
-            const trimmedNoteLyric = note.lyric.trim()
-            const hasLyricLangIssue = Boolean(
-              props.track
-              && trimmedNoteLyric
-              && trimmedNoteLyric !== '-'
-              && trimmedNoteLyric !== '_'
-              && (lyricLanguageMismatch(note.lyric, noteLang) || Boolean(lyricLanguageProblem(note.lyric, noteLang)))
-            )
-            if (hasLyricLangIssue && w >= 22) {
-              ctx.fillStyle = '#ff596d'
-              ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
-              ctx.fillText('!', x + 4, Math.max(10, y - 3))
-            }
-          }
-
           if ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'fixedBrush' || tool === 'pitchEraser') && freshRenderedF0) {
             ctx.strokeStyle = '#101927e8'
             ctx.lineWidth = 2.4
@@ -1476,8 +1447,8 @@ export default function PianoRoll(props: Props) {
               ...ordered,
               { offset_ms: durationMs, cents: ordered[ordered.length - 1].cents },
             ]
-            ctx.strokeStyle = selected ? '#b8ffdfff' : '#68dfb5cc'
-            ctx.lineWidth = selected ? 1.6 : 1.1
+            ctx.strokeStyle = selected ? '#c4ffe6ff' : '#7ae8c5e0'
+            ctx.lineWidth = selected ? 1.8 : 1.35
             ctx.beginPath()
             linePoints.forEach((point, index) => {
               const pos = pitchPointPosition(note, point)
@@ -1487,7 +1458,7 @@ export default function PianoRoll(props: Props) {
             for (const point of ordered) {
               const pos = pitchPointPosition(note, point)
               const anchorSelected = selectedPitchAnchors.includes(pitchAnchorKey(note.id, point))
-              ctx.fillStyle = anchorSelected ? '#ffffff' : selected ? '#effff8' : '#68dfb5'
+              ctx.fillStyle = anchorSelected ? '#ffffff' : selected ? '#effff8' : '#7ae8c5'
               ctx.beginPath()
               ctx.arc(pos.x, pos.y, anchorSelected ? 4 : selected ? 3.2 : 2.6, 0, Math.PI * 2)
               ctx.fill()
@@ -1523,6 +1494,53 @@ export default function PianoRoll(props: Props) {
                 previousUserPoint = { x: sx, y: py, voiced }
               }
               ctx.setLineDash([])
+            }
+          }
+
+          // Render lyric and phoneme labels strictly on top layer so pitch lines never cut through characters (Curated #12)
+          if (drawDenseLabels && w >= 18) {
+            if (note.lyric) {
+              ctx.save()
+              ctx.beginPath()
+              ctx.rect(x + 2, y + 1, Math.max(0, noteW - 4), noteH)
+              ctx.clip()
+              const isSustain = note.lyric.trim() === '-'
+              const fontSize = isSustain ? Math.min(14, Math.max(11, view.rowHeight - 1)) : Math.min(12, Math.max(9.5, view.rowHeight - 3))
+              ctx.font = `${isSustain ? 700 : 600} ${fontSize}px Inter, system-ui, sans-serif`
+              const maxLabelW = Math.max(10, noteW - 10)
+              const labelX = x + 6
+              const labelY = y + 1 + noteH / 2
+              if (note.pitch_curve.length || ((tool === 'pitch' || tool === 'pitchBrush' || tool === 'fixedBrush' || tool === 'pitchEraser') && (editorTrack as Track).automation?.pitch_cents?.length)) {
+                const measuredW = Math.min(maxLabelW, ctx.measureText(note.lyric).width)
+                ctx.fillStyle = selected ? selectedNoteColor : trackNoteColor
+                ctx.beginPath()
+                ctx.roundRect(labelX - 2, y + 2, measuredW + 4, Math.max(4, noteH - 2), 2)
+                ctx.fill()
+              }
+              ctx.fillStyle = lyricColor
+              ctx.textAlign = 'left'
+              ctx.textBaseline = 'middle'
+              ctx.fillText(note.lyric, labelX, labelY + 0.5, maxLabelW)
+              ctx.restore()
+            }
+            if (note.phonemes?.length && !showPhonemeStrip && w >= 40 && y > RULER_HEIGHT + 10) {
+              ctx.fillStyle = '#c2d4ea'
+              ctx.font = '500 9.5px ui-monospace, Consolas, monospace'
+              ctx.fillText(note.phonemes.map(p => `[${p.symbol}]`).join(''), x + 3, y - 3, Math.max(16, noteW - 4))
+            }
+            const noteLang = note.language || props.track?.language || ''
+            const trimmedNoteLyric = note.lyric.trim()
+            const hasLyricLangIssue = Boolean(
+              props.track
+              && trimmedNoteLyric
+              && trimmedNoteLyric !== '-'
+              && trimmedNoteLyric !== '_'
+              && (lyricLanguageMismatch(note.lyric, noteLang) || Boolean(lyricLanguageProblem(note.lyric, noteLang)))
+            )
+            if (hasLyricLangIssue && w >= 22) {
+              ctx.fillStyle = '#ff596d'
+              ctx.font = `bold ${Math.min(12, Math.max(9, view.rowHeight - 3))}px Inter, sans-serif`
+              ctx.fillText('!', x + 4, Math.max(10, y - 3))
             }
           }
 
@@ -1709,7 +1727,7 @@ export default function PianoRoll(props: Props) {
           ctx.fillStyle = props.loopEnabled ? '#a8eaff' : '#6ba9bd'
           ctx.font = '9px Inter, sans-serif'
           const loopLabelX = Math.abs(sx - KEY_WIDTH) < 18 ? KEY_WIDTH + 18 : Math.max(KEY_WIDTH + 18, sx + 4)
-          ctx.fillText(props.loopEnabled ? t('loop') : t('loop off'), loopLabelX, 11)
+          if (props.loopEnabled) ctx.fillText(t('loop'), loopLabelX, 11)
         }
       }
       ctx.restore()
@@ -1740,6 +1758,13 @@ export default function PianoRoll(props: Props) {
         const velBarColor = colorAlpha(trackNoteColor, 0.50)
         const laneBottom = height - 5
         const maxBar = VELOCITY_HEIGHT - 15
+        // Reference gridlines for velocity lane (Curated #13)
+        ctx.strokeStyle = 'rgba(232, 243, 255, 0.06)'
+        ctx.lineWidth = 1
+        for (const frac of [0.25, 0.5, 0.75, 1]) {
+          const gy = Math.floor(laneBottom - frac * maxBar) + 0.5
+          ctx.beginPath(); ctx.moveTo(KEY_WIDTH, gy); ctx.lineTo(width, gy); ctx.stroke()
+        }
         if (siblingClipNotes.length) {
           ctx.save()
           ctx.globalAlpha = 0.28
@@ -1840,7 +1865,7 @@ export default function PianoRoll(props: Props) {
       if (y < RULER_HEIGHT - view.rowHeight || y > velocityTop) continue
       const rowY = Math.floor(y) + 0.5
       ctx.fillStyle = '#15161a'
-      ctx.fillRect(0, y, 32, view.rowHeight)
+      ctx.fillRect(0, y, 42, view.rowHeight)
       if (comfortBand && pitch >= Math.floor(comfortBand.lowMidi) && pitch <= Math.ceil(comfortBand.highMidi)) {
         ctx.fillStyle = 'rgba(56, 211, 153, 0.72)'
         ctx.fillRect(0, y, 3, view.rowHeight)
@@ -1850,13 +1875,13 @@ export default function PianoRoll(props: Props) {
         }
       }
       ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
-      ctx.font = '500 9.5px Inter, system-ui, sans-serif'
-      ctx.fillText(noteName(pitch), 8, y + view.rowHeight * 0.72)
+      ctx.font = pitch % 12 === 0 ? '600 10px Inter, system-ui, sans-serif' : '500 9px Inter, system-ui, sans-serif'
+      ctx.fillText(midiNoteName(pitch, scaleRoot, scaleType), 8, y + view.rowHeight * 0.72)
       if (blackKey(pitch)) {
         ctx.fillStyle = '#eceff4'
-        ctx.fillRect(51, y, 12, view.rowHeight)
+        ctx.fillRect(61, y, 12, view.rowHeight)
         ctx.fillStyle = '#15161a'
-        ctx.fillRect(32, y, 20, view.rowHeight)
+        ctx.fillRect(42, y, 20, view.rowHeight)
       } else {
         ctx.fillStyle = '#eceff4'
         ctx.fillRect(32, y, 31, view.rowHeight)
@@ -2059,8 +2084,8 @@ export default function PianoRoll(props: Props) {
       writeVocalAutomationLanePoints(track, props.clipId, 'pitch_cents', [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks))
     }, true)
     setPitchReadout(note
-      ? t('{ticks} ticks · {cents}¢ {voicing} pitch', { ticks, cents: `${cents > 0 ? '+' : ''}${cents}`, voicing: voiced ? t('voiced') : t('voiceless') })
-      : t('{ticks} ticks · absolute {pitch} {voicing} pitch', { ticks, pitch: drawnPitch.toFixed(2), voicing: voiced ? t('voiced') : t('voiceless') }))
+      ? t('{ticks} ticks, {cents}¢ {voicing} pitch', { ticks, cents: `${cents > 0 ? '+' : ''}${cents}`, voicing: voiced ? t('voiced') : t('voiceless') })
+      : t('{ticks} ticks, absolute {pitch} {voicing} pitch', { ticks, pitch: drawnPitch.toFixed(2), voicing: voiced ? t('voiced') : t('voiceless') }))
   }
 
   function finalizePitchStrokeVoicing() {
@@ -2183,7 +2208,7 @@ export default function PianoRoll(props: Props) {
       const rewritten = new Map(stroke.points.map(point => [point.ticks, point]))
       writeVocalAutomationLanePoints(track, props.clipId, 'pitch_cents', [...outside, ...rewritten.values()].sort((a, b) => a.ticks - b.ticks))
     }, true)
-    setPitchReadout(t('{ticks} ticks · fixed {source} pitch {cents}¢', { ticks, source: fixedSourceF0Ref.current ? t('rendered') : t('target'), cents: `${cents > 0 ? '+' : ''}${cents}` }))
+    setPitchReadout(t('{ticks} ticks, fixed {source} pitch {cents}¢', { ticks, source: fixedSourceF0Ref.current ? t('rendered') : t('target'), cents: `${cents > 0 ? '+' : ''}${cents}` }))
   }
 
   function erasePitchAutomationAt(x: number) {
@@ -2223,7 +2248,7 @@ export default function PianoRoll(props: Props) {
         })
       }
     }, true)
-    updatePitchReadout(t('{ticks} ticks · erased user pitch', { ticks }))
+    updatePitchReadout(t('{ticks} ticks, erased user pitch', { ticks }))
   }
 
   function mutateTrack(mutator: (track: Track) => void, transient = true, skipSave = false) {
@@ -2544,7 +2569,7 @@ export default function PianoRoll(props: Props) {
       const note = track.notes.find(item => item.id === gesture.noteId)
       if (note) note.vibrato = { ...next }
     }, true)
-    setPitchReadout(t('vibrato {depth}¢ · {freq}Hz · start {start}% · env {env}%', { depth: next.depth_cents.toFixed(0), freq: next.frequency_hz.toFixed(1), start: (next.start_ratio * 100).toFixed(0), env: (((next.attack_ratio || 0) + (next.release_ratio || 0)) * 100).toFixed(0) }))
+    setPitchReadout(t('Vibrato {depth}¢, {freq} Hz, start {start}%, env {env}%', { depth: next.depth_cents.toFixed(0), freq: next.frequency_hz.toFixed(1), start: (next.start_ratio * 100).toFixed(0), env: (((next.attack_ratio || 0) + (next.release_ratio || 0)) * 100).toFixed(0) }))
   }
 
   function pitchPointPosition(note: Note, point: { offset_ms: number; cents: number }) {
@@ -2865,7 +2890,7 @@ export default function PianoRoll(props: Props) {
             const note = track.notes.find(item => item.id === hit.id)
             if (note) note.pitch_curve.push(point)
           }, true)
-          setPitchReadout(`${point.offset_ms} ms · ${point.cents > 0 ? '+' : ''}${point.cents}¢`)
+          setPitchReadout(`${point.offset_ms} ms, ${point.cents > 0 ? '+' : ''}${point.cents}¢`)
         }
         return
       }
@@ -3200,7 +3225,7 @@ export default function PianoRoll(props: Props) {
           point.cents = Math.round(Math.max(-600, Math.min(600, original.cents + deltaCents)))
         }
       }, true)
-      setPitchReadout(`${Math.round(primary.offset_ms + deltaMs)} ms · ${Math.round(primary.cents + deltaCents) > 0 ? '+' : ''}${Math.round(primary.cents + deltaCents)}¢${pitchDrag.originals.length > 1 ? t(' · {count} anchors', { count: pitchDrag.originals.length }) : ''}`)
+      setPitchReadout(`${Math.round(primary.offset_ms + deltaMs)} ms, ${Math.round(primary.cents + deltaCents) > 0 ? '+' : ''}${Math.round(primary.cents + deltaCents)}¢${pitchDrag.originals.length > 1 ? t(' ({count} anchors)', { count: pitchDrag.originals.length }) : ''}`)
       return
     }
 
@@ -3240,7 +3265,7 @@ export default function PianoRoll(props: Props) {
           right.start_ms = boundary
           right.duration_ms = rightEnd - boundary
           touched.push(left, right)
-          updatePitchReadout(t('{left}/{right} · {ms} ms (locked)', { left: left.symbol, right: right.symbol, ms: Math.round(boundary) }))
+          updatePitchReadout(t('{left}/{right} {ms} ms (locked)', { left: left.symbol, right: right.symbol, ms: Math.round(boundary) }))
         } else if (pianoPhonemeDrag.edge === 'start') {
           const first = phonemes[0]
           if (!first) return
@@ -3254,7 +3279,7 @@ export default function PianoRoll(props: Props) {
           first.start_ms = start
           first.duration_ms = fixedEnd - start
           touched.push(first)
-          updatePitchReadout(t('{symbol} start · {ms} ms (locked)', { symbol: first.symbol, ms: Math.round(start) }))
+          updatePitchReadout(t('{symbol} start {ms} ms (locked)', { symbol: first.symbol, ms: Math.round(start) }))
         } else {
           const last = phonemes[pianoPhonemeDrag.index]
           if (!last) return
@@ -3263,7 +3288,7 @@ export default function PianoRoll(props: Props) {
           const end = Math.max(minEnd, Math.min(maxEnd, pianoPhonemeDrag.originalBoundary + deltaMs))
           last.duration_ms = end - last.start_ms
           touched.push(last)
-          updatePitchReadout(t('{symbol} end · {ms} ms (locked)', { symbol: last.symbol, ms: Math.round(end) }))
+          updatePitchReadout(t('{symbol} end {ms} ms (locked)', { symbol: last.symbol, ms: Math.round(end) }))
         }
         for (const ph of touched) ph.locked = true
         note.phonemes = phonemes
@@ -3629,7 +3654,7 @@ export default function PianoRoll(props: Props) {
           const note = track.notes.find(item => item.id === hit.id)
           if (note) note.pitch_curve.push(point)
         }, true)
-        setPitchReadout(`${point.offset_ms} ms · ${point.cents > 0 ? '+' : ''}${point.cents}¢`)
+        setPitchReadout(`${point.offset_ms} ms, ${point.cents > 0 ? '+' : ''}${point.cents}¢`)
       }
       anchorMarqueeRef.current = null
       setAnchorMarquee(null)
@@ -4917,7 +4942,8 @@ export default function PianoRoll(props: Props) {
             <>
               <button
                 type="button"
-                className={`tool v2-ghost-text-btn ${showPhonemeStrip ? 'active' : ''}`}
+                className={`tool v2-pill-toggle-btn ${showPhonemeStrip ? 'active' : ''}`}
+                aria-pressed={showPhonemeStrip}
                 onClick={() => {
                   const next = !showPhonemeStrip
                   setShowPhonemeStrip(next)
@@ -4925,45 +4951,48 @@ export default function PianoRoll(props: Props) {
                 }}
                 title={t('Toggle inline phoneme timing strip below vocal notes')}
               >
-                {t('Phonemes')}
+                {t('Show Phonemes')}
               </button>
-              <button
-                type="button"
-                className="tool v2-ghost-text-btn"
-                disabled={!editorNotes.length || syncingPhonemes}
-                onClick={() => void syncAiPhonemes()}
-                title={t('Populate per-phoneme boundaries from DiffSinger duration predictor')}
-              >
-                {syncingPhonemes ? t('Syncing…') : t('Sync AI Phonemes')}
-              </button>
-              <button
-                type="button"
-                className="tool v2-ghost-text-btn"
-                disabled={!editorNotes.length || bakingAiPitch}
-                onClick={() => void bakeOrRecalcAiPitch(false)}
-                title={t('Bake DiffSinger AI pitch into editable pitch curve points (scoped to selected notes if any)')}
-              >
-                {bakingAiPitch ? t('Baking…') : t('Bake AI Pitch')}
-              </button>
-              <button
-                type="button"
-                className="tool v2-ghost-text-btn"
-                disabled={!editorNotes.length || bakingAiPitch}
-                onClick={() => void bakeOrRecalcAiPitch(true)}
-                title={t('Recalculate DiffSinger AI pitch preview for selected notes or full track')}
-              >
-                {selectedNoteIds.length ? t('Recalc Selection') : t('AI Pitch')}
-              </button>
+              <span className="v2-toolbar-sep" aria-hidden="true" />
+              <div className="v2-action-btn-group">
+                <button
+                  type="button"
+                  className="tool v2-action-btn"
+                  disabled={!editorNotes.length || syncingPhonemes}
+                  onClick={() => void syncAiPhonemes()}
+                  title={t('Populate per-phoneme boundaries from DiffSinger duration predictor')}
+                >
+                  {syncingPhonemes ? t('Syncing…') : t('Sync AI Phonemes')}
+                </button>
+                <button
+                  type="button"
+                  className="tool v2-action-btn"
+                  disabled={!editorNotes.length || bakingAiPitch}
+                  onClick={() => void bakeOrRecalcAiPitch(false)}
+                  title={t('Bake DiffSinger AI pitch into editable pitch curve points (scoped to selected notes if any)')}
+                >
+                  {bakingAiPitch ? t('Baking…') : t('Bake AI Pitch')}
+                </button>
+                <button
+                  type="button"
+                  className="tool v2-action-btn"
+                  disabled={!editorNotes.length || bakingAiPitch}
+                  onClick={() => void bakeOrRecalcAiPitch(true)}
+                  title={selectedNoteIds.length ? t('Recalculate DiffSinger AI pitch preview for selected notes') : t('Recalculate DiffSinger AI pitch preview for full track')}
+                >
+                  {t('AI Pitch')}
+                </button>
+              </div>
             </>
           )}
-          <button className="tool v2-ghost-text-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={`${t('Lyrics…')} — ${bindingHint('piano.lyrics-panel')}`}>{t('Lyrics…')}</button>
+          <button className="tool v2-action-btn" onClick={openLyricsPanel} disabled={!editorNotes.length} title={`${t('Lyrics…')} (${formatPlatformChord(shortcutBindings('piano.lyrics-panel')[0] || 'Mod+E')})`}>{t('Lyrics…')}</button>
           <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
             <button
               type="button"
               className={`tool v2-actions-trigger ${actionsMenuOpen ? 'active' : ''}`}
               aria-label={t('Clip editor actions')}
               aria-expanded={actionsMenuOpen}
-              title={t('Edit actions & view zoom (Copy, Paste, Quantize, Split, Merge, Zoom, Row)')}
+              title={t('More edit actions')}
               onClick={() => {
                 setActionsMenuOpen(open => {
                   const next = !open
@@ -4972,8 +5001,8 @@ export default function PianoRoll(props: Props) {
                     const cssZoom = getCssZoom()
                     const viewW = window.innerWidth / cssZoom
                     const viewH = window.innerHeight / cssZoom
-                    const popW = 244
-                    const popH = 260
+                    const popW = 236
+                    const popH = 290
                     const left = Math.max(8, Math.min(viewW - popW - 8, rect.right / cssZoom - popW))
                     const top = rect.bottom / cssZoom + 6 + popH <= viewH
                       ? rect.bottom / cssZoom + 6
@@ -4989,34 +5018,65 @@ export default function PianoRoll(props: Props) {
             {actionsMenuOpen && typeof document !== 'undefined' && createPortal(
               <div
                 ref={actionsPopoverRef}
-                className="v2-editor-actions-popover"
+                className="v2-editor-actions-popover v2-single-col-popover"
                 role="menu"
                 style={actionsPopoverPos ? { position: 'fixed', top: actionsPopoverPos.top, left: actionsPopoverPos.left, right: 'auto' } : undefined}
                 onClick={event => event.stopPropagation()}
               >
-                <div className="v2-actions-grid">
-                  <button className="tool" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={`${t('Copy')} — ${bindingHint('piano.copy')}`}>{t('Copy')}</button>
-                  <button className="tool" onClick={() => { pasteClipboard(); setActionsMenuOpen(false) }} title={t('Paste at playhead (Ctrl+V)')}>{t('Paste')}</button>
-                  <button className="tool" onClick={() => { duplicateSelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length} title={`${t('Duplicate')} — ${bindingHint('piano.duplicate')}`}>{t('Duplicate')}</button>
-                  <button className="tool" onClick={() => { quantizeSelection(); setActionsMenuOpen(false) }} title={`${t('Quantize')} — ${bindingHint('piano.quantize')}`}>{t('Quantize')}</button>
-                  <button className="tool" onClick={() => { splitSelectedAtPlayhead(); setActionsMenuOpen(false) }} disabled={!selectedNoteContainsPlayhead()} title={`${t('Split note')} — ${bindingHint('piano.split-at-playhead')}`}>{t('Split note')}</button>
-                  <button className="tool" onClick={() => { void mergeSelectedNotes(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length < 2} title={`${t('Merge notes')} — ${bindingHint('piano.merge-notes')}`}>{t('Merge notes')}</button>
-                  <button className="tool" onClick={() => { openVibratoEditor(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length !== 1} title={t('Edit vibrato numerically for selected note')}>{t('Vibrato…')}</button>
+                <div className="v2-actions-list">
+                  <button type="button" role="menuitem" onClick={() => { copySelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length}><span>{t('Copy')}</span><span className="shortcut-hint">{formatPlatformChord(shortcutBindings('piano.copy')[0] || 'Mod+C')}</span></button>
+                  <button type="button" role="menuitem" onClick={() => { pasteClipboard(); setActionsMenuOpen(false) }}><span>{t('Paste')}</span><span className="shortcut-hint">{formatPlatformChord('Mod+V')}</span></button>
+                  <button type="button" role="menuitem" onClick={() => { duplicateSelection(); setActionsMenuOpen(false) }} disabled={!selectedNoteIds.length}><span>{t('Duplicate')}</span><span className="shortcut-hint">{formatPlatformChord(shortcutBindings('piano.duplicate')[0] || 'Mod+D')}</span></button>
+                  <div className="context-menu-sep" aria-hidden="true" />
+                  <button type="button" role="menuitem" onClick={() => { quantizeSelection(); setActionsMenuOpen(false) }}><span>{t('Quantize')}</span><span className="shortcut-hint">{formatPlatformChord(shortcutBindings('piano.quantize')[0] || 'Mod+U')}</span></button>
+                  <button type="button" role="menuitem" onClick={() => { splitSelectedAtPlayhead(); setActionsMenuOpen(false) }} disabled={!selectedNoteContainsPlayhead()}><span>{t('Split note')}</span><span className="shortcut-hint">{formatPlatformChord(shortcutBindings('piano.split-at-playhead')[0] || 'Mod+Shift+E')}</span></button>
+                  <button type="button" role="menuitem" onClick={() => { void mergeSelectedNotes(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length < 2}><span>{t('Merge notes')}</span><span className="shortcut-hint">{formatPlatformChord(shortcutBindings('piano.merge-notes')[0] || 'Mod+J')}</span></button>
+                  <button type="button" role="menuitem" onClick={() => { openVibratoEditor(); setActionsMenuOpen(false) }} disabled={selectedNoteIds.length !== 1}><span>{t('Vibrato…')}</span></button>
                 </div>
-                <div className="v2-actions-sliders">
-                  <label><span>{t('Zoom')}</span><DawSlider min={32} max={360} step={1} value={props.timeline.pxPerBeat} showValue={false} onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })} /></label>
-                  <label><span>{t('Row')}</span><DawSlider min={8} max={28} step={1} value={view.rowHeight} showValue={false} onChange={value => setView(v => withClampedRowHeight(v, value))} /></label>
-                  {props.track?.type === 'vocal' && (
-                    <DawCheckbox
-                      checked={autoFillLyric}
-                      onChange={checked => {
-                        setAutoFillLyric(checked)
-                        safeStorageSet('bdf_studio_auto_fill_lyric', checked ? 'on' : 'off')
-                      }}
-                      label={t('Auto-fill lyric on new notes')}
+                <div className="context-menu-sep" aria-hidden="true" />
+                <div className="v2-actions-zoom-group">
+                  <label className="v2-actions-zoom-row">
+                    <span>{t('Horizontal zoom')}</span>
+                    <DawSlider
+                      ariaLabel={t('Horizontal zoom')}
+                      min={28}
+                      max={360}
+                      step={4}
+                      defaultValue={110}
+                      value={props.timeline.pxPerBeat}
+                      showValue={false}
+                      onChange={value => props.onTimelineChange({ ...props.timeline, pxPerBeat: value })}
                     />
-                  )}
+                  </label>
+                  <label className="v2-actions-zoom-row">
+                    <span>{t('Row height')}</span>
+                    <DawSlider
+                      ariaLabel={t('Row height')}
+                      min={10}
+                      max={28}
+                      step={1}
+                      defaultValue={17}
+                      value={view.rowHeight}
+                      showValue={false}
+                      onChange={value => setView(v => withClampedRowHeight(v, value))}
+                    />
+                  </label>
                 </div>
+                {props.track?.type === 'vocal' && (
+                  <>
+                    <div className="context-menu-sep" aria-hidden="true" />
+                    <div className="v2-actions-checkbox-row">
+                      <DawCheckbox
+                        checked={autoFillLyric}
+                        onChange={checked => {
+                          setAutoFillLyric(checked)
+                          safeStorageSet('bdf_studio_auto_fill_lyric', checked ? 'on' : 'off')
+                        }}
+                        label={t('Auto-fill lyric on new notes')}
+                      />
+                    </div>
+                  </>
+                )}
               </div>,
               document.body,
             )}
@@ -5046,10 +5106,12 @@ export default function PianoRoll(props: Props) {
           onRootChange={value => {
             setScaleRoot(value)
             safeStorageSet('bdf_studio_scale_root', String(value))
+            props.updateProject(proj => { setProjectKeySignature(proj, value, scaleType) }, false)
           }}
           onScaleTypeChange={value => {
             setScaleType(value)
             safeStorageSet('bdf_studio_scale_type', value)
+            props.updateProject(proj => { setProjectKeySignature(proj, scaleRoot, value) }, false)
           }}
           foldEnabled={scaleFoldEnabled}
           foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}

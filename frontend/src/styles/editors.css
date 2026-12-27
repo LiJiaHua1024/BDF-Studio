@@ -226,7 +226,6 @@
   padding: 0 8px;
   border-top: 1px solid var(--bdf-border-strong);
   border-bottom: 1px solid var(--bdf-border-subtle);
-  border-left: 3px solid var(--bdf-clip-track-color, var(--bdf-accent));
   border-radius: 10px 10px 0 0;
   background: var(--bdf-bg-elevated);
   box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.34);

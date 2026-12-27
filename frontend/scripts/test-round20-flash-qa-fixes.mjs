@@ -66,7 +66,7 @@ test('PianoRoll, AutomationLane, and GeneralMidiEditor guard remaining frozen-tr
     assert.match(gm, fnPattern)
   }
   assert.match(gm, /disabled=\{!activeSelectedNoteIds\.length \|\| isTrackFrozen\}/)
-  assert.match(gm, /className="v2-gm-clip-name" disabled=\{isTrackFrozen\}/)
+  assert.match(gm, /disabled=\{isTrackFrozen \|\| !notes\.length\}/)
 })
 
 test('ArrangementView rippleDeleteAcrossTracks and TrackList OpenUtau host inputs respect frozen tracks (W20-D3-01, W20-D3-02)', () => {

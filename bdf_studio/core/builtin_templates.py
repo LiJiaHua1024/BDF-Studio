@@ -62,7 +62,7 @@ BUILTIN_PROJECT_TEMPLATE_CATALOG: list[dict[str, Any]] = [
         "Pop Ballad 4/4",
         "流行抒情 4/4",
         "An 8-bar C-major ballad skeleton with guide vocal, piano chords, bass, and a reusable chord track.",
-        "8 小节 C 大调抒情骨架，包含引导人声、钢琴和声、低音与可复用和弦轨。",
+        "8 小节 C 大调抒情骨架，含引导人声、钢琴和声、低音与和弦轨。",
         ["ballad", "vocal", "4/4"],
         3,
         8,
@@ -73,7 +73,7 @@ BUILTIN_PROJECT_TEMPLATE_CATALOG: list[dict[str, Any]] = [
         "Chinese Pentatonic Arrangement",
         "国风五声编配",
         "An 8-bar A-minor pentatonic sketch with vocal guide, flute-like lead, bass, and chord support.",
-        "8 小节 A 小调五声音阶草稿，包含人声引导、笛声旋律、低音与和弦支撑。",
+        "8 小节 A 小调五声音阶骨架，含人声引导、笛声旋律、低音与和弦。",
         ["pentatonic", "guofeng", "vocal"],
         3,
         8,
@@ -221,6 +221,7 @@ def _whole_bar_bass_clip(name: str, roots: list[int], loops: int = 1, octave: in
 
 def _build_pop_ballad(title: str | None = None) -> Project:
     project = _base_project("pop-ballad-4x4", title)
+    project.metadata["key_signature"] = {"root": 0, "scale": "major"}
     progression = [(0, "major"), (7, "major"), (9, "minor"), (5, "major")]
     _add_chord_progression(project, progression, loops=2)
 
@@ -250,6 +251,7 @@ def _build_pop_ballad(title: str | None = None) -> Project:
 
 def _build_guofeng(title: str | None = None) -> Project:
     project = _base_project("guofeng-pentatonic", title)
+    project.metadata["key_signature"] = {"root": 9, "scale": "minor_pentatonic"}
     progression = [(9, "minor"), (5, "major"), (0, "major"), (7, "major")]
     _add_chord_progression(project, progression, loops=2)
 
@@ -279,6 +281,7 @@ def _build_guofeng(title: str | None = None) -> Project:
 
 def _build_electronic(title: str | None = None) -> Project:
     project = _base_project("electronic-four-floor", title)
+    project.metadata["key_signature"] = {"root": 9, "scale": "minor"}
     progression = [(9, "minor"), (5, "major"), (0, "major"), (7, "major")]
     _add_chord_progression(project, progression, loops=2)
 
@@ -321,6 +324,7 @@ def _build_electronic(title: str | None = None) -> Project:
 
 def _build_satb(title: str | None = None) -> Project:
     project = _base_project("satb-a-cappella", title)
+    project.metadata["key_signature"] = {"root": 0, "scale": "major"}
     progression = [(0, "major"), (5, "major"), (7, "dominant7"), (0, "major")]
     _add_chord_progression(project, progression, loops=1)
     parts = [

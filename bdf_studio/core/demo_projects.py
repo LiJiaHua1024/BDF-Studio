@@ -250,6 +250,10 @@ def build_studio_demo_project(
         ],
         "room_size": "studio_8",
         "metadata": {
+            "key_signature": {
+                "root": 5,
+                "scale": "major",
+            },
             "karaoke_style": {
                 "background_theme": "midnight",
                 "background_effect": "aurora",
@@ -268,7 +272,7 @@ def build_studio_demo_project(
     project = Project(**project_kwargs)
 
     vocal = Track(
-        name="SoulX 自然独唱",
+        name="主唱人声",
         type=TrackType.VOCAL,
         language="zh",
         reference_voice_path=reference_voice_path,

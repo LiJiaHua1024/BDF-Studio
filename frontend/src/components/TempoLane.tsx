@@ -12,7 +12,6 @@ import { isImeComposing, isShortcutCaptureEvent, matchesShortcut } from '../shor
 import { hasActiveTextSelection } from '../clipboard'
 
 const HEIGHT = 42
-const LABEL_WIDTH = 64
 const MIN_BPM = 1
 const MAX_BPM = 360
 const DEFAULT_MIN_DISPLAY = 60
@@ -24,6 +23,7 @@ interface Props {
   project: Project
   timeline: TimelineState
   playheadTicks: number
+  labelWidth?: number
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
@@ -142,6 +142,9 @@ function displayLimits(project: Project, points: LanePoint[]): { minimum: number
 
 export default function TempoLane(props: Props) {
   const { locale, t } = useI18n()
+  const LABEL_WIDTH = props.labelWidth ?? 64
+  const labelWidthRef = useRef(LABEL_WIDTH)
+  labelWidthRef.current = LABEL_WIDTH
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
@@ -404,16 +407,16 @@ export default function TempoLane(props: Props) {
 
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Tempo'), 5, 13)
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 10.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Tempo'), 10, 15)
       ctx.save()
-      ctx.fillStyle = '#6c7280'; ctx.font = '500 8.5px Inter, system-ui, sans-serif'; ctx.textAlign = 'right'
-      ctx.fillText(props.project.bpm.toFixed(0), LABEL_WIDTH - 5, 13)
+      ctx.fillStyle = '#6c7280'; ctx.font = '600 10px ui-monospace, Consolas, monospace'; ctx.textAlign = 'right'
+      ctx.fillText(`${props.project.bpm.toFixed(0)} BPM`, LABEL_WIDTH - 10, 15)
       ctx.restore()
       ctx.restore()
     }
     drawRef.current = draw
     draw()
-  }, [props.project, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive, wrapResizeVersion, locale, t])
+  }, [props.project, pxPerBeat, selectedTicks, ppq, grid, points, minimum, maximum, hoverHandleTick, brushActive, wrapResizeVersion, locale, t, LABEL_WIDTH])
 
   useDevicePixelRatioChange(() => {
     drawRef.current()
@@ -426,9 +429,10 @@ export default function TempoLane(props: Props) {
       drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
-        const px = Math.floor(LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
+        const lw = labelWidthRef.current
+        const px = Math.floor(lw + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
         el.style.transform = `translateX(${px}px)`
-        el.style.display = px >= LABEL_WIDTH ? '' : 'none'
+        el.style.display = px >= lw ? '' : 'none'
       }
     })
   }, [])

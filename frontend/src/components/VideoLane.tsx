@@ -1,27 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
-import { Scaling } from 'lucide-react'
+import { Volume2, VolumeX } from 'lucide-react'
 import { useI18n } from '../i18n'
 import type { DesktopLocalFile, Project, TimelineState } from '../types'
 import { barForTick, tickDurationSeconds, ticksForBar } from '../tempo'
 import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { videoTrack } from '../video'
-import { api } from '../api'
+import { api, renderFileUrl } from '../api'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog } from '../desktopBridge'
-import { isImeComposing } from '../shortcuts'
 import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
-import { DawDisclosure, DawSlider, DraftNumberInput } from './daw'
-import VideoPictureControls from './VideoPictureControls'
+import { DawSlider, DraftNumberInput } from './daw'
 
-const HEIGHT = 58
-const LABEL_WIDTH = 64
-const CLIP_TOP = 14
-const CLIP_HEIGHT = 34
+const HEIGHT = 56
+const CLIP_TOP = 6
+const CLIP_HEIGHT = 44
+
+function gainToDbText(volume: number): string {
+  if (volume <= 0.0001) return '-∞ dB'
+  const db = 20 * Math.log10(volume)
+  return `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`
+}
 
 interface Props {
   project: Project
   timeline: TimelineState
   playheadTicks: number
+  labelWidth?: number
   onTimelineChange(timeline: TimelineState, options?: { systemGenerated?: boolean; sourceId?: string }): void
   beginTransaction(): void
   endTransaction(): void
@@ -34,7 +38,12 @@ interface Props {
 
 export default function VideoLane(props: Props) {
   const { locale, t } = useI18n()
+  const LABEL_WIDTH = props.labelWidth ?? 64
+  const labelWidthRef = useRef(LABEL_WIDTH)
+  labelWidthRef.current = LABEL_WIDTH
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const thumbsRef = useRef<{ src: string; frames: HTMLCanvasElement[] }>({ src: '', frames: [] })
+  const [thumbVersion, setThumbVersion] = useState(0)
   const wrapSizeRef = useRef({ width: 0, height: 0 })
   const [wrapResizeVersion, setWrapResizeVersion] = useState(0)
   const dragRef = useRef<{ startX: number; originalStart: number; moved: boolean } | null>(null)
@@ -66,18 +75,76 @@ export default function VideoLane(props: Props) {
   const tickForX = (x: number) => Math.max(0, scrollTicksRef.current + ((x - LABEL_WIDTH) / pxPerBeat) * ppq)
   const state = videoTrack(props.project)
   const clip = state.clip
-  const [gainDraft, setGainDraft] = useState(clip ? String(clip.gain_db || 0) : '0')
-  const gainFocusedRef = useRef(false)
+  const clipUrl = clip ? renderFileUrl(clip.path) : null
 
+  // Extract low-opacity keyframe thumbnails for the video clip strip (Curated #7)
   useEffect(() => {
-    gainFocusedRef.current = false
-  }, [clip?.id])
-
-  useEffect(() => {
-    if (!gainFocusedRef.current) {
-      setGainDraft(clip ? String(clip.gain_db || 0) : '0')
+    if (!clipUrl || !clip) {
+      thumbsRef.current = { src: '', frames: [] }
+      return
     }
-  }, [clip?.id, clip?.gain_db])
+    if (thumbsRef.current.src === clipUrl && thumbsRef.current.frames.length > 0) return
+    let cancelled = false
+    const video = document.createElement('video')
+    video.muted = true
+    video.playsInline = true
+    video.preload = 'auto'
+    video.crossOrigin = 'anonymous'
+    video.src = clipUrl
+    const frames: HTMLCanvasElement[] = []
+    const sampleCount = 8
+
+    const captureFrame = (index: number, duration: number) => {
+      if (cancelled) return
+      if (index >= sampleCount) {
+        thumbsRef.current = { src: clipUrl, frames }
+        setThumbVersion(v => v + 1)
+        video.removeAttribute('src')
+        video.load()
+        return
+      }
+      const targetTime = Math.max(0, Math.min(Math.max(0, duration - 0.05), ((index + 0.5) / sampleCount) * duration))
+      const onSeeked = () => {
+        video.removeEventListener('seeked', onSeeked)
+        if (cancelled) return
+        try {
+          const thumbH = CLIP_HEIGHT
+          const aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9
+          const thumbW = Math.max(40, Math.round(thumbH * aspect))
+          const c = document.createElement('canvas')
+          c.width = thumbW
+          c.height = thumbH
+          const cctx = c.getContext('2d')
+          if (cctx) {
+            cctx.drawImage(video, 0, 0, thumbW, thumbH)
+            frames.push(c)
+          }
+        } catch {
+          // Ignore canvas taint / decode errors gracefully
+        }
+        captureFrame(index + 1, duration)
+      }
+      video.addEventListener('seeked', onSeeked, { once: true })
+      try {
+        video.currentTime = targetTime
+      } catch {
+        video.removeEventListener('seeked', onSeeked)
+      }
+    }
+
+    const onMeta = () => {
+      if (cancelled) return
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : (clip.duration_seconds || 4)
+      captureFrame(0, dur)
+    }
+    video.addEventListener('loadeddata', onMeta, { once: true })
+    return () => {
+      cancelled = true
+      video.removeEventListener('loadeddata', onMeta)
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [clipUrl, clip?.id, clip?.duration_seconds])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -120,8 +187,8 @@ export default function VideoLane(props: Props) {
       const endTick = liveScroll + ((width - LABEL_WIDTH) / pxPerBeat) * ppq + ppq * 4
       for (let bar = Math.max(0, barForTick(props.project, liveScroll) - 1); ticksForBar(props.project, bar) < endTick; bar++) {
         const x = Math.floor(xForTick(ticksForBar(props.project, bar))) + 0.5
+        if (x < LABEL_WIDTH) continue
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke()
-        ctx.fillStyle = '#6c7280'; ctx.font = '500 8px Inter, system-ui, sans-serif'; ctx.fillText(String(bar + 1), x + 3, 10)
       }
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
       ctx.beginPath(); ctx.moveTo(0, HEIGHT - .5); ctx.lineTo(width, HEIGHT - .5); ctx.stroke()
@@ -137,17 +204,26 @@ export default function VideoLane(props: Props) {
           ctx.roundRect(x + 1, CLIP_TOP, w - 2, CLIP_HEIGHT, 5)
           ctx.fillStyle = clip.audio_detached ? '#1c1e24cc' : '#242736cc'
           ctx.fill()
-          ctx.strokeStyle = clip.audio_detached ? '#525866' : '#818cf8'
-          ctx.lineWidth = 1.1
-          ctx.stroke()
           ctx.clip()
-          const labelX = Math.max(LABEL_WIDTH + 8, x + 8)
-          const maxLabelW = Math.max(0, x + w - labelX - 6)
-          if (maxLabelW > 6) {
-            ctx.fillStyle = '#e2e5ec'; ctx.font = '600 10px Inter, system-ui, sans-serif'
-            ctx.fillText(`▸ ${clip.label || t('Video')}`, labelX, CLIP_TOP + 14, maxLabelW)
-            ctx.fillStyle = '#9298a6'; ctx.font = '500 8px Inter, system-ui, sans-serif'
-            ctx.fillText(`${clip.width}×${clip.height} · ${clip.has_audio ? (clip.audio_detached ? t('audio detached') : t('embedded audio')) : t('no audio')}`, labelX, CLIP_TOP + 26, maxLabelW)
+          const thumbs = thumbsRef.current.src === clipUrl ? thumbsRef.current.frames : []
+          if (thumbs.length > 0 && w > 40) {
+            ctx.save()
+            ctx.globalAlpha = 0.28
+            const firstThumb = thumbs[0]
+            const tileW = Math.max(40, firstThumb.width)
+            const count = Math.max(1, Math.ceil((w - 2) / tileW))
+            for (let i = 0; i < count; i++) {
+              const tx = x + 1 + i * tileW
+              if (tx + tileW < LABEL_WIDTH || tx > width) continue
+              const frame = thumbs[Math.min(thumbs.length - 1, Math.floor((i / Math.max(1, count)) * thumbs.length))]
+              ctx.drawImage(frame, tx, CLIP_TOP, tileW, CLIP_HEIGHT)
+            }
+            ctx.restore()
+            const scrim = ctx.createLinearGradient(0, CLIP_TOP, 0, CLIP_TOP + CLIP_HEIGHT)
+            scrim.addColorStop(0, 'rgba(14, 15, 19, 0.72)')
+            scrim.addColorStop(1, 'rgba(14, 15, 19, 0.45)')
+            ctx.fillStyle = scrim
+            ctx.fillRect(Math.max(LABEL_WIDTH, x + 1), CLIP_TOP, Math.min(width, x + w - 1) - Math.max(LABEL_WIDTH, x + 1), CLIP_HEIGHT)
           }
           if ((clip.fade_in_ticks || 0) > 0) {
             const fw = Math.min(Math.max(0, w - 2), (clip.fade_in_ticks! / ppq) * pxPerBeat)
@@ -157,23 +233,34 @@ export default function VideoLane(props: Props) {
             const fw = Math.min(Math.max(0, w - 2), (clip.fade_out_ticks! / ppq) * pxPerBeat)
             ctx.fillStyle = '#ffffff22'; ctx.beginPath(); ctx.moveTo(x + w - 1, CLIP_TOP + CLIP_HEIGHT); ctx.lineTo(x + w - 1 - fw, CLIP_TOP); ctx.lineTo(x + w - 1 - fw, CLIP_TOP + CLIP_HEIGHT); ctx.closePath(); ctx.fill()
           }
+          const labelX = Math.max(LABEL_WIDTH + 10, x + 10)
+          const maxLabelW = Math.max(0, x + w - labelX - 240)
+          if (maxLabelW > 18) {
+            ctx.fillStyle = '#e2e5ec'; ctx.font = '600 10px Inter, system-ui, sans-serif'
+            ctx.fillText(clip.label || t('Video'), labelX, CLIP_TOP + 17, maxLabelW)
+            ctx.fillStyle = '#9298a6'; ctx.font = '500 8.5px Inter, system-ui, sans-serif'
+            const audioDesc = clip.has_audio ? (clip.audio_detached ? t('audio detached') : t('embedded audio')) : t('no audio')
+            ctx.fillText(`${clip.width}×${clip.height}  ${audioDesc}`, labelX, CLIP_TOP + 32, maxLabelW)
+          }
+          ctx.restore()
+          ctx.save()
+          ctx.beginPath(); ctx.rect(LABEL_WIDTH, 0, Math.max(0, width - LABEL_WIDTH), HEIGHT); ctx.clip()
+          ctx.strokeStyle = clip.audio_detached ? '#525866' : '#818cf8'
+          ctx.lineWidth = 1.1
+          ctx.beginPath(); ctx.roundRect(x + 1, CLIP_TOP + 0.5, w - 2, CLIP_HEIGHT - 1, 5); ctx.stroke()
           ctx.restore()
         }
       } else {
-        ctx.fillStyle = '#6c7280'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Import a video file onto the Video Track'), LABEL_WIDTH + 108, 30)
+        ctx.fillStyle = '#9da3b0'; ctx.font = '500 10px Inter, system-ui, sans-serif'; ctx.fillText(t('Import a video file onto the Video Track'), LABEL_WIDTH + 114, 32)
       }
       ctx.fillStyle = '#15161a'; ctx.fillRect(0, 0, LABEL_WIDTH, HEIGHT)
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.beginPath(); ctx.moveTo(LABEL_WIDTH - .5, 0); ctx.lineTo(LABEL_WIDTH - .5, HEIGHT); ctx.stroke()
-      if (!clip) {
-        ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 7, 11)
-      } else {
-        ctx.fillStyle = '#9da3b0'; ctx.font = '600 9.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 7, 11)
-      }
+      ctx.fillStyle = '#9da3b0'; ctx.font = '600 10.5px Inter, system-ui, sans-serif'; ctx.fillText(t('Video'), 10, 17)
       ctx.restore()
     }
     drawRef.current = draw
     draw()
-  }, [props.project, pxPerBeat, clip, ppq, wrapResizeVersion, locale, t])
+  }, [props.project, pxPerBeat, clip, clipUrl, ppq, wrapResizeVersion, locale, t, LABEL_WIDTH, thumbVersion])
 
   useDevicePixelRatioChange(() => {
     drawRef.current()
@@ -186,9 +273,10 @@ export default function VideoLane(props: Props) {
       drawRef.current()
       const el = playheadOverlayRef.current
       if (el) {
-        const px = Math.floor(LABEL_WIDTH + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
+        const lw = labelWidthRef.current
+        const px = Math.floor(lw + ((playheadTicksRef.current - nextScroll) / ppqRef.current) * pxPerBeatRef.current)
         el.style.transform = `translateX(${px}px)`
-        el.style.display = px >= LABEL_WIDTH ? '' : 'none'
+        el.style.display = px >= lw ? '' : 'none'
       }
     })
   }, [])
@@ -314,14 +402,10 @@ export default function VideoLane(props: Props) {
     }
   }, [props.project.id])
 
-  const suppressGainBlurRef = useRef(false)
-
   useEffect(() => {
     setActionError('')
     setBusy(false)
     dragRef.current = null
-    gainFocusedRef.current = false
-    setGainDraft(clip ? String(clip.gain_db || 0) : '0')
   }, [props.project.id])
 
   function isDesktopLocalImport(file: File | DesktopLocalFile): file is DesktopLocalFile {
@@ -501,17 +585,18 @@ export default function VideoLane(props: Props) {
   }
 
   return (
-    <div className="video-lane" onDragOver={onDragOver} onDrop={onDrop}>
+    <div className="video-lane" style={{ '--lane-label-w': `${LABEL_WIDTH}px` } as React.CSSProperties} onDragOver={onDragOver} onDrop={onDrop}>
       <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onContextMenu={event => event.preventDefault()} onDoubleClick={() => clip && props.onOpenMonitor()} />
       {(() => {
         const px = Math.floor(xForTick(props.playheadTicks))
         return <div ref={playheadOverlayRef} className="global-lane-playhead" style={{ transform: `translateX(${px}px)`, display: px >= LABEL_WIDTH ? undefined : 'none' }} aria-hidden="true" />
       })()}
-      <div className="video-lane-controls" onPointerDown={event => event.stopPropagation()}>
+      <div className="video-lane-controls" style={{ width: Math.max(56, LABEL_WIDTH - 12) }} onPointerDown={event => event.stopPropagation()}>
         <button className={state.mute ? 'toggle active' : 'toggle'} title={t('Mute video audio')} onClick={() => props.updateProject(project => { videoTrack(project).mute = !videoTrack(project).mute }, false)}>M</button>
         <button className={state.solo ? 'toggle active solo' : 'toggle solo'} title={t('Solo video audio')} onClick={() => props.updateProject(project => { const state = videoTrack(project); state.solo = !state.solo; if (state.solo) project.tracks.forEach(track => { track.solo = false }) }, false)}>S</button>
+        <span className="lane-vol-icon" aria-hidden="true">{state.mute || state.volume <= 0.001 ? <VolumeX size={11} /> : <Volume2 size={11} />}</span>
         <DawSlider
-          title={t('Video volume')}
+          title={`${t('Video volume')} ${gainToDbText(state.volume)}`}
           min={0}
           max={2}
           step={0.01}
@@ -520,95 +605,53 @@ export default function VideoLane(props: Props) {
           showValue={false}
           onChange={value => props.updateProject(project => { videoTrack(project).volume = value }, false, undefined, 'video-volume')}
         />
-        {clip && (
-          <DawDisclosure
-            className="video-picture-mini"
-            hideChevron
-            ariaLabel={t('Video picture transform controls')}
-            title={t('Picture transform and visual fades')}
-            summary={<Scaling size={11} aria-hidden="true" />}
-          >
-            <div className="video-picture-popover">
-              <div className="video-picture-popover-title"><span>{t('Picture transform')}</span><em>{t('non-destructive')}</em></div>
-              <VideoPictureControls key={clip.id} project={props.project} clip={clip} onPatch={patchClip} />
-            </div>
-          </DawDisclosure>
-        )}
+        <span className="lane-vol-db mono">{gainToDbText(state.volume)}</span>
       </div>
       <input ref={importInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) importVideo(file); event.target.value = '' }} />
       <input ref={replaceInput} hidden type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" onChange={event => { const file = event.target.files?.[0]; if (file) replaceVideo(file); event.target.value = '' }} />
-      {!clip && <button className="video-import-button" disabled={busy} onClick={() => void chooseVideoFile(false)}>{busy ? t('Importing…') : t('Import video')}</button>}
+      {!clip && <button className="video-import-button" style={{ left: LABEL_WIDTH + 10 }} disabled={busy} onClick={() => void chooseVideoFile(false)}>{busy ? t('Importing…') : t('Import video')}</button>}
       {clip && (
         <div className="video-clip-controls" onPointerDown={event => event.stopPropagation()}>
-          <label>{t('gain')}<input
-            key={clip.id}
-            aria-label={t('Video clip gain')}
-            type="text"
-            inputMode="decimal"
-            value={gainDraft}
-            onFocus={() => { gainFocusedRef.current = true }}
-            onChange={event => {
-              const raw = event.target.value
-              setGainDraft(raw)
-              const trimmed = raw.trim()
-              if (!trimmed || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed.endsWith('.')) return
-              // Defer committing gain_db until blur/Enter so slow typing creates a single Undo step.
-            }}
-            onBlur={() => {
-              gainFocusedRef.current = false
-              if (suppressGainBlurRef.current) {
-                suppressGainBlurRef.current = false
-                return
-              }
-              const trimmed = gainDraft.trim()
-              if (!trimmed) {
-                if ((clip.gain_db || 0) !== 0) patchClip({ gain_db: 0 })
-                setGainDraft('0')
-                return
-              }
-              const parsed = Number(trimmed)
-              if (Number.isFinite(parsed)) {
-                const clamped = Math.max(-60, Math.min(12, parsed))
-                if (clamped !== (clip.gain_db || 0)) patchClip({ gain_db: clamped })
-                setGainDraft(String(clamped))
-              } else {
-                setGainDraft(String(clip.gain_db || 0))
-              }
-            }}
-            onKeyDown={event => {
-              if (!isImeComposing(event) && event.key === 'Enter') event.currentTarget.blur()
-              if (!isImeComposing(event) && event.key === 'Escape') {
-                event.preventDefault()
-                event.stopPropagation()
-                suppressGainBlurRef.current = true
-                setGainDraft(String(clip.gain_db || 0))
-                event.currentTarget.blur()
-              }
-            }}
+          <label className="video-clip-field"><span>{t('gain')}</span><DraftNumberInput
+            wrapperClassName="compact video-unit-input"
+            ariaLabel={t('Video clip gain')}
+            min={-60}
+            max={12}
+            step={0.5}
+            allowEmpty
+            emptyValue={0}
+            unit="dB"
+            value={clip.gain_db || 0}
+            onCommit={value => patchClip({ gain_db: value })}
           /></label>
-          <label>{t('in')}<DraftNumberInput
+          <label className="video-clip-field"><span>{t('in')}</span><DraftNumberInput
+            wrapperClassName="compact video-unit-input"
             ariaLabel={t('Video fade in ticks')}
             min={0}
             max={Math.max(0, clip.duration_ticks - (clip.fade_out_ticks || 0))}
             integer
             allowEmpty
             emptyValue={0}
+            unit="t"
             value={clip.fade_in_ticks || 0}
             onCommit={value => patchClip({ fade_in_ticks: value })}
           /></label>
-          <label>{t('out')}<DraftNumberInput
+          <label className="video-clip-field"><span>{t('out')}</span><DraftNumberInput
+            wrapperClassName="compact video-unit-input"
             ariaLabel={t('Video fade out ticks')}
             min={0}
             max={Math.max(0, clip.duration_ticks - (clip.fade_in_ticks || 0))}
             integer
             allowEmpty
             emptyValue={0}
+            unit="t"
             value={clip.fade_out_ticks || 0}
             onCommit={value => patchClip({ fade_out_ticks: value })}
           /></label>
-          <button disabled={busy} onClick={() => void chooseVideoFile(true)}>{t('Replace')}</button>
-          {!clip.audio_detached && <button disabled={busy || !clip.has_audio} title={t('Detach embedded audio to an audio track')} onClick={detachAudio}>{t('Detach')}</button>}
-          {clip.audio_detached && <button disabled={busy} title={t('Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded')} onClick={reattachAudio}>{t('Reattach')}</button>}
+          <button type="button" className="video-clip-action-btn" disabled={busy} onClick={props.onOpenMonitor}>{t('Monitor')}</button>
+          <button type="button" className="video-clip-action-btn" disabled={busy} onClick={() => void chooseVideoFile(true)}>{t('Replace')}</button>
+          {!clip.audio_detached && <button type="button" className="video-clip-action-btn" disabled={busy || !clip.has_audio} title={t('Detach embedded audio to an audio track')} onClick={detachAudio}>{t('Detach')}</button>}
+          {clip.audio_detached && <button type="button" className="video-clip-action-btn" disabled={busy} title={t('Reattach only while the generated separated clip is unmodified; edited detached audio is rejected rather than silently discarded')} onClick={reattachAudio}>{t('Reattach')}</button>}
         </div>
       )}
       {actionError && <div className="video-lane-error" onClick={() => setActionError('')}>{actionError}</div>}

@@ -108,7 +108,7 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
 
 def test_bdf_studio_branding_palette_and_compliance_guardrails():
     tokens = (REPO_ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding="utf-8").lower()
-    assert "#070b12" in tokens
+    assert "#080c14" in tokens
     assert "#e8f3ff" in tokens
     assert "#00c8ff" in tokens
 

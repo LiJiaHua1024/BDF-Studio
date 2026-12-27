@@ -169,26 +169,44 @@ export default function LoudnessMeter(props: Props) {
 
 export function CompactLoudnessMeter(props: Props) {
   const { locale, t } = useI18n()
-  const valueRef = useRef<HTMLSpanElement | null>(null)
+  const integratedRef = useRef<HTMLSpanElement | null>(null)
+  const peakRef = useRef<HTMLSpanElement | null>(null)
+  const barFillRef = useRef<HTMLSpanElement | null>(null)
   const unitRef = useRef<HTMLSpanElement | null>(null)
   const getReadingRef = useRef(props.getReading)
   getReadingRef.current = props.getReading
   const paintRef = useRef<() => void>(() => {})
 
   useEffect(() => {
-    let lastValue = ''
+    let lastInt = ''
+    let lastPeak = ''
     let lastUnit = ''
+    let lastPct = -1
     const paint = () => {
       const reading = getReadingRef.current()
-      const nextValue = `I ${formatCompact(reading.integrated)} · TP≈ ${formatCompact(reading.truePeakDb)}`
-      const nextUnit = reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'LUFS —'
-      if (nextValue !== lastValue && valueRef.current) {
-        lastValue = nextValue
-        valueRef.current.textContent = nextValue
+      const nextInt = formatCompact(reading.integrated)
+      const nextPeak = formatCompact(reading.truePeakDb)
+      const nextUnit = 'LUFS'
+      const levelNorm = reading.available && reading.shortTerm > -60
+        ? Math.max(0, Math.min(1, (reading.shortTerm + 60) / 60))
+        : 0
+      const nextPct = Math.round(levelNorm * 100)
+      if (nextInt !== lastInt && integratedRef.current) {
+        lastInt = nextInt
+        integratedRef.current.textContent = nextInt
+      }
+      if (nextPeak !== lastPeak && peakRef.current) {
+        lastPeak = nextPeak
+        peakRef.current.textContent = nextPeak
       }
       if (nextUnit !== lastUnit && unitRef.current) {
         lastUnit = nextUnit
         unitRef.current.textContent = nextUnit
+      }
+      if (nextPct !== lastPct && barFillRef.current) {
+        lastPct = nextPct
+        barFillRef.current.style.width = `${nextPct}%`
+        barFillRef.current.dataset.zone = reading.truePeakDb > -1 ? 'clip' : reading.shortTerm > -14 ? 'hot' : 'ok'
       }
     }
     paintRef.current = paint
@@ -212,8 +230,10 @@ export function CompactLoudnessMeter(props: Props) {
         paintRef.current()
       }}
     >
-      <span ref={unitRef} className="transport-loudness-unit">{reading.available ? (reading.exact48k ? 'LUFS' : 'LUFS≈') : 'LUFS —'}</span>
-      <span ref={valueRef} className="transport-loudness-value">I {formatCompact(reading.integrated)} · TP≈ {formatCompact(reading.truePeakDb)}</span>
+      <span ref={unitRef} className="transport-loudness-unit">LUFS</span>
+      <span className="transport-loudness-metric"><em>I</em><b ref={integratedRef}>{formatCompact(reading.integrated)}</b></span>
+      <span className="transport-loudness-metric"><em>TP</em><b ref={peakRef}>{formatCompact(reading.truePeakDb)}</b></span>
+      <span className="transport-loudness-bar" aria-hidden="true"><span ref={barFillRef} className="transport-loudness-bar-fill" /></span>
     </button>
   )
 }

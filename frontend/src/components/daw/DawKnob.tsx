@@ -230,18 +230,33 @@ export function DawKnob(props: DawKnobProps) {
       }}
     >
       <svg className="bdf-knob-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-        <circle cx={cx} cy={cy} r={r - 3.5} fill="#141518" stroke="#363942" strokeWidth="1" />
-        <path d={arcPath(cx, cy, r, startAngle, endAngle)} fill="none" stroke="#30333c" strokeWidth="1.9" strokeLinecap="round" />
+        <circle cx={cx} cy={cy} r={r - 3.5} fill="#141d2c" stroke="rgba(195, 218, 245, 0.28)" strokeWidth="1.1" />
+        <path d={arcPath(cx, cy, r, startAngle, endAngle)} fill="none" stroke="rgba(195, 218, 245, 0.22)" strokeWidth="2.2" strokeLinecap="round" />
+        {props.bipolar && (() => {
+          const tickInner = polarToCartesian(cx, cy, r - 2.2, originAngle)
+          const tickOuter = polarToCartesian(cx, cy, r + 1.4, originAngle)
+          return (
+            <line
+              x1={tickInner.x}
+              y1={tickInner.y}
+              x2={tickOuter.x}
+              y2={tickOuter.y}
+              stroke="rgba(226, 240, 255, 0.62)"
+              strokeWidth="1.3"
+              strokeLinecap="round"
+            />
+          )
+        })()}
         {hasArc && (
-          <path d={arcPath(cx, cy, r, arcLow, arcHigh)} fill="none" stroke="var(--bdf-accent)" strokeWidth="2.1" strokeLinecap="round" />
+          <path d={arcPath(cx, cy, r, arcLow, arcHigh)} fill="none" stroke="var(--bdf-accent-hover)" strokeWidth="2.4" strokeLinecap="round" />
         )}
         <line
           x1={pointerInner.x}
           y1={pointerInner.y}
           x2={pointerOuter.x}
           y2={pointerOuter.y}
-          stroke="#f0f2f6"
-          strokeWidth="1.7"
+          stroke="#f4f8ff"
+          strokeWidth="1.9"
           strokeLinecap="round"
         />
       </svg>

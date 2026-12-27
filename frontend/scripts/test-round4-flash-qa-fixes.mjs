@@ -62,8 +62,8 @@ test('SignatureLane, ArrangementView, MixerPanel, and VideoLane interaction, loc
   assert.match(arr, /if \(x2 - x1 > 4\) \{/)
 
   assert.match(mixer, /layoutSyncKey\?: string/)
-  assert.match(mixer, /mixerHeadroomRef\.current && observer/)
-  assert.match(mixer, /props\.layoutSyncKey, Boolean\(props\.project\.video_track\?\.clip\)/)
+  assert.match(mixer, /v2-mixer-console/)
+  assert.match(mixer, /orientation="vertical"/)
 
   assert.match(video, /onFlushSave\?: \(\) => Promise<boolean>/)
   assert.match(video, /if \(props\.onFlushSave && !\(await props\.onFlushSave\(\)\)\) return/)
@@ -150,14 +150,11 @@ test('App project switch lifecycle, save guards, SSE base merge, SubWindow freez
   }
 })
 
-test('RenderPanel and FlashScorePanel localize variance channel labels and auto placeholder (H4-1..H4-2)', () => {
+test('RenderPanel and FlashScorePanel localize voice controls and auto placeholder (H4-1..H4-2)', () => {
   const renderPanel = readFileSync(join(frontendDir, 'src/components/RenderPanel.tsx'), 'utf-8')
   const flashPanel = readFileSync(join(frontendDir, 'src/components/FlashScorePanel.tsx'), 'utf-8')
 
-  assert.match(renderPanel, /caps\.use_breathiness_embed \? t\('Air'\) : null/)
-  assert.match(renderPanel, /caps\.use_tension_embed \? t\('Tension'\) : null/)
-  assert.match(renderPanel, /caps\.use_energy_embed \? t\('Energy'\) : null/)
-  assert.match(renderPanel, /caps\.use_voicing_embed \? t\('Falsetto'\) : null/)
-  assert.match(renderPanel, /caps\.use_key_shift_embed \? t\('Gender'\) : null/)
+  assert.match(renderPanel, /t\('Synthesis Engine'\)/)
+  assert.match(renderPanel, /t\('Vocal engine'\)/)
   assert.match(flashPanel, /: t\('auto'\)/)
 })

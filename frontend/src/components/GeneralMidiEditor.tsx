@@ -6,12 +6,12 @@ import { ticksForBar, barForTick, beatUnitTicks, signatureAtTick } from '../temp
 import { zoomTimelineAt } from '../timelineZoom'
 import { getLiveScrollTicks, subscribeTimelineScroll } from '../timelineScrollStore'
 import { chordPitchClasses, expandedChordEvents } from '../chords'
-import { SCALE_ROOT_NAMES, normalizeStoredScaleRoot, scalePitchClasses, validScaleType } from '../scales'
+import { midiNoteName, normalizeStoredScaleRoot, projectKeySignature, scalePitchClasses, setProjectKeySignature, validScaleType } from '../scales'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { foldPitchClassesForMode, pitchesForFoldClasses } from '../folding'
 import { auditionNotePitch } from '../noteAudition'
 import { tr, useI18n } from '../i18n'
-import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
+import { formatChord, formatPlatformChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
 import { hasActiveTextSelection } from '../clipboard'
 import { useShortcutVersion } from '../shortcutHooks'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
@@ -38,11 +38,26 @@ import {
   type GeneralMidiControllerLayerClipboard,
 } from '../gmControllerLanes'
 
-const KEY_WIDTH = 58
+const KEY_WIDTH = 74
 const RULER_HEIGHT = 26
 const VELOCITY_HEIGHT = DEFAULT_CONTROLLER_LANE_HEIGHT
 const MIN_PITCH = 21
 const MAX_PITCH = 108
+
+const GM_QUICK_PROGRAMS: { value: string; label: string }[] = [
+  { value: '0', label: 'Acoustic Grand Piano' },
+  { value: '4', label: 'Electric Piano' },
+  { value: '19', label: 'Church Organ' },
+  { value: '24', label: 'Acoustic Guitar' },
+  { value: '27', label: 'Clean Electric Guitar' },
+  { value: '33', label: 'Electric Bass' },
+  { value: '40', label: 'Violin' },
+  { value: '48', label: 'String Ensemble' },
+  { value: '56', label: 'Trumpet' },
+  { value: '73', label: 'Flute' },
+  { value: '80', label: 'Synth Lead' },
+  { value: '88', label: 'Synth Pad' },
+]
 
 interface Props {
   project: Project
@@ -281,7 +296,9 @@ function hasOverlap(notes: MidiNote[], clipDuration: number) {
 export default function GeneralMidiEditor(props: Props) {
   const { locale, t } = useI18n()
   useShortcutVersion()
-  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
+  const bindingHint = (id: string) => shortcutBindings(id).map(formatPlatformChord).join(' / ')
+  const rawBindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
+  const keySig = useMemo(() => projectKeySignature(props.project), [props.project.metadata])
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([])
@@ -332,10 +349,19 @@ export default function GeneralMidiEditor(props: Props) {
   }, [])
   const [scaleMode, setScaleMode] = useState(() => safeStorageGet('bdf_studio_scale_mode') === 'chord' ? 'chord' : 'scale')
   const [scaleBackgroundEnabled, setScaleBackgroundEnabled] = useState(() => safeStorageGet('bdf_studio_scale_background') === 'on')
-  const [scaleRoot, setScaleRoot] = useState(() => normalizeStoredScaleRoot())
-  const [clipNameDraft, setClipNameDraft] = useState<string | null>(null)
-  const clipNameEscapedRef = useRef(false)
-  const [scaleType, setScaleType] = useState(() => validScaleType(safeStorageGet('bdf_studio_scale_type')))
+  const [scaleRoot, setScaleRoot] = useState(() => {
+    const projectKey = projectKeySignature(props.project)
+    return projectKey ? projectKey.root : normalizeStoredScaleRoot()
+  })
+  const [scaleType, setScaleType] = useState(() => {
+    const projectKey = projectKeySignature(props.project)
+    return projectKey ? validScaleType(projectKey.scale) : validScaleType(safeStorageGet('bdf_studio_scale_type'))
+  })
+  useEffect(() => {
+    if (!keySig) return
+    setScaleRoot(keySig.root)
+    setScaleType(validScaleType(keySig.scale))
+  }, [keySig?.root, keySig?.scale])
   const [scaleFoldEnabled, setScaleFoldEnabled] = useState(() => safeStorageGet('bdf_studio_scale_fold') === 'on')
   const controllerLayoutMetadataKey = props.track.type === 'ai_instrument' ? 'ai_instrument_controller_lane_layout' : GM_CONTROLLER_LAYOUT_METADATA_KEY
   const controllerLayoutStorageKey = props.track.type === 'ai_instrument' ? 'bdf_studio_instrument_controller_lanes' : 'bdf_studio_midi_controller_lanes'
@@ -1249,16 +1275,26 @@ export default function GeneralMidiEditor(props: Props) {
         if (pitchRowVisible) {
           const drawX = Math.max(KEY_WIDTH, x1)
           const drawW = Math.max(3, x2 - drawX)
-          ctx.fillStyle = selected ? '#f0f4ff' : trackColor
-          ctx.beginPath(); ctx.roundRect(drawX, y + 1.5, drawW, rowHeight - 3, 2.5); ctx.fill()
-          ctx.strokeStyle = selected ? '#ffffff' : 'rgba(16, 18, 22, 0.4)'
-          ctx.stroke()
+          const velAlpha = selected ? 1 : 0.45 + (Math.max(1, Math.min(127, note.velocity)) / 127) * 0.55
+          ctx.save()
+          ctx.globalAlpha = velAlpha
+          ctx.fillStyle = selected ? '#f0f5ff' : trackColor
+          ctx.beginPath(); ctx.roundRect(drawX, y + 1.2, drawW, rowHeight - 2.4, 2.5); ctx.fill()
+          ctx.restore()
+          ctx.strokeStyle = selected ? '#ffffff' : 'rgba(12, 18, 28, 0.55)'
+          ctx.lineWidth = selected ? 1.25 : 1
+          ctx.beginPath(); ctx.roundRect(drawX, y + 1.2, drawW, rowHeight - 2.4, 2.5); ctx.stroke()
+          ctx.lineWidth = 1
           const articulation = note.articulation || 'smart'
-          if (props.track.type === 'ai_instrument' && articulation !== 'smart' && articulation !== 'general' && x2 - x1 >= 34) {
-            ctx.fillStyle = '#101216'
-            ctx.font = '600 8px Inter, system-ui, sans-serif'
+          if (props.track.type === 'ai_instrument' && articulation !== 'smart' && articulation !== 'general' && drawW >= 34) {
+            ctx.fillStyle = '#0e1420'
+            ctx.font = '600 8.5px Inter, system-ui, sans-serif'
             const label = { legato: 'Leg', glissando: 'Gli', pizzicato: 'Piz', tremolo: 'Tre', scoop: 'Sco', 'arp-fall': 'Arp', mute: 'Mut' }[articulation] || ''
             if (label) ctx.fillText(label, drawX + 4, y + rowHeight - 3)
+          } else if (drawW >= 26) {
+            ctx.fillStyle = selected ? '#0d1422' : 'rgba(11, 17, 27, 0.88)'
+            ctx.font = '600 8.5px Inter, system-ui, sans-serif'
+            ctx.fillText(midiNoteName(note.pitch, keySig.root, keySig.scale), drawX + 4, y + rowHeight - 3)
           }
         }
       }
@@ -1409,20 +1445,21 @@ export default function GeneralMidiEditor(props: Props) {
         const y = RULER_HEIGHT + row * rowHeight
         const rowY = Math.floor(y) + 0.5
         ctx.fillStyle = '#15161a'
-        ctx.fillRect(0, y, 32, rowHeight)
-        ctx.fillStyle = pitch % 12 === 0 ? '#9ba1ae' : '#565b68'
-        ctx.font = '500 9px Inter, system-ui, sans-serif'
-        if (pitch % 12 === 0 || rowHeight >= 12) ctx.fillText(noteName(pitch), 5, y + rowHeight - 3)
+        ctx.fillRect(0, y, 36, rowHeight)
+        const isOctave = pitch % 12 === 0
+        ctx.fillStyle = isOctave ? '#9ba1ae' : '#565b68'
+        ctx.font = isOctave ? '600 9.5px Inter, system-ui, sans-serif' : '500 8.5px Inter, system-ui, sans-serif'
+        if (isOctave || rowHeight >= 12) ctx.fillText(midiNoteName(pitch, keySig.root, keySig.scale), 5, y + rowHeight - 2.5)
         if (blackKey(pitch)) {
           ctx.fillStyle = '#eceff4'
-          ctx.fillRect(51, y, 12, rowHeight)
+          ctx.fillRect(58, y, 16, rowHeight)
           ctx.fillStyle = '#15161a'
-          ctx.fillRect(32, y, 20, rowHeight)
+          ctx.fillRect(36, y, 23, rowHeight)
         } else {
           ctx.fillStyle = '#eceff4'
-          ctx.fillRect(32, y, 31, rowHeight)
+          ctx.fillRect(36, y, 38, rowHeight)
           ctx.strokeStyle = '#181a20'
-          ctx.beginPath(); ctx.moveTo(32, rowY); ctx.lineTo(63, rowY); ctx.stroke()
+          ctx.beginPath(); ctx.moveTo(36, rowY); ctx.lineTo(KEY_WIDTH, rowY); ctx.stroke()
         }
       }
       ctx.restore()
@@ -2350,8 +2387,37 @@ export default function GeneralMidiEditor(props: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  function quantizeSelectedNotes() {
+    if (!clip) return
+    if (isTrackFrozen) {
+      setClipboardError(frozenMessage())
+      return
+    }
+    const targetIds = new Set(activeSelectedNoteIds.length ? activeSelectedNoteIds : clip.notes.map(note => note.id))
+    if (!targetIds.size) return
+    const step = Math.max(1, snapStep)
+    mutateClip(mutable => {
+      for (const note of mutable.notes) {
+        if (!targetIds.has(note.id)) continue
+        const snapped = Math.max(0, Math.min(mutable.duration_ticks - 1, Math.round(note.start_ticks / step) * step))
+        note.start_ticks = snapped
+        note.duration_ticks = Math.max(1, Math.min(note.duration_ticks, mutable.duration_ticks - snapped))
+      }
+      mutable.notes.sort((a, b) => a.start_ticks - b.start_ticks || a.pitch - b.pitch)
+    }, false)
+  }
+
   const suppressOtherCcBlurRef = useRef(false)
   const playheadOverlayX = absoluteX(props.playheadTicks)
+  const gmProgram = Math.max(0, Math.min(127, Number(props.track.midi_program ?? 0)))
+  const gmChannel = Math.max(1, Math.min(16, Number(props.track.midi_channel ?? 1)))
+  const quickCcTabs: { key: string; label: string }[] = [
+    { key: 'velocity', label: t('Velocity') },
+    { key: 'cc64', label: t('Sustain (CC64)') },
+    { key: 'cc1', label: t('Modulation') },
+    { key: 'cc11', label: t('Expression (CC11)') },
+    { key: 'pitch_bend', label: t('Pitch Bend') },
+  ]
 
   return (
     <div ref={rootRef} className="general-midi-editor" onPointerEnter={() => { editorHoverRef.current = true }} onPointerLeave={() => { editorHoverRef.current = false }}>
@@ -2362,13 +2428,12 @@ export default function GeneralMidiEditor(props: Props) {
             <span className="v2-toolbar-sep" aria-hidden="true" />
           </div>
         )}
-        <span className="midi-editor-title">{props.track.type === 'ai_instrument' ? t('AI instrument') : t('General MIDI')} {clip ? `— ${clip.name}` : ''}</span>
         <div className="tool-group">
           {(['select', 'pencil', 'erase'] as Tool[]).map(item => (
             <button
               key={item}
               className={tool === item ? 'active' : ''}
-              title={item === 'select' ? t('Note Mover (V)').split('(V)').join(`(${bindingHint('piano.tool-select')})`) : item === 'pencil' ? t('Note Brush (B)').split('(B)').join(`(${bindingHint('piano.tool-pencil')})`) : t('Erase (E)').split('(E)').join(`(${bindingHint('piano.tool-erase')})`)}
+              title={item === 'select' ? t('Note Mover (V)').split('(V)').join(`(${rawBindingHint('piano.tool-select')})`) : item === 'pencil' ? t('Note Brush (B)').split('(B)').join(`(${rawBindingHint('piano.tool-pencil')})`) : t('Erase (E)').split('(E)').join(`(${rawBindingHint('piano.tool-erase')})`)}
               aria-label={item === 'select' ? t('Mover') : item === 'pencil' ? t('Brush') : t('Erase')}
               onClick={() => setTool(item)}
             >
@@ -2376,6 +2441,62 @@ export default function GeneralMidiEditor(props: Props) {
             </button>
           ))}
         </div>
+        <DawSelect
+          compact
+          ariaLabel={t('Grid division')}
+          value={String(props.timeline.gridDivision)}
+          onChange={value => props.onTimelineChange({ ...props.timeline, gridDivision: Number(value) || 4, gridMode: 'fixed' })}
+          options={[
+            { value: '1', label: '1/4' },
+            { value: '2', label: '1/8' },
+            { value: '4', label: '1/16' },
+            { value: '8', label: '1/32' },
+          ]}
+        />
+        {clip && (
+          <button
+            type="button"
+            className="v2-editor-action-btn"
+            disabled={isTrackFrozen || !notes.length}
+            title={t('Quantize selected notes (or all notes) to grid')}
+            onClick={quantizeSelectedNotes}
+          >
+            {t('Quantize')}
+          </button>
+        )}
+        {props.track.type === 'midi' && (
+          <>
+            <DawSelect
+              compact
+              ariaLabel={t('Instrument')}
+              value={String(gmProgram)}
+              onChange={value => {
+                const nextProgram = Number(value)
+                props.updateProject(project => {
+                  const track = project.tracks.find(item => item.id === props.track.id)
+                  if (track) track.midi_program = Number.isFinite(nextProgram) ? nextProgram : 0
+                }, false)
+              }}
+              options={[
+                ...(GM_QUICK_PROGRAMS.some(opt => Number(opt.value) === gmProgram) ? [] : [{ value: String(gmProgram), label: `GM #${gmProgram}` }]),
+                ...GM_QUICK_PROGRAMS.map(opt => ({ value: opt.value, label: t(opt.label) })),
+              ]}
+            />
+            <DawSelect
+              compact
+              ariaLabel={t('MIDI channel')}
+              value={String(gmChannel)}
+              onChange={value => {
+                const nextCh = Number(value)
+                props.updateProject(project => {
+                  const track = project.tracks.find(item => item.id === props.track.id)
+                  if (track) track.midi_channel = Number.isFinite(nextCh) ? nextCh : 1
+                }, false)
+              }}
+              options={Array.from({ length: 16 }, (_, idx) => ({ value: String(idx + 1), label: `Ch ${idx + 1}` }))}
+            />
+          </>
+        )}
         <DawSelect
           compact
           ariaLabel={t('MIDI controller lane')}
@@ -2396,7 +2517,7 @@ export default function GeneralMidiEditor(props: Props) {
             { value: 'other', label: t('Other CC') },
           ]}
         />
-        {laneKey === 'other' && <input key={`other-cc-${activeLane?.id || 'default'}`} ref={otherCcInputRef} aria-label={t('Other MIDI CC')} type="text" inputMode="numeric" value={otherCcInput} onChange={event => {
+        {laneKey === 'other' && <input key={`other-cc-${activeLane?.id || 'default'}`} ref={otherCcInputRef} aria-label={t('Other MIDI CC')} type="text" inputMode="numeric" className="v2-gm-cc-input" value={otherCcInput} onChange={event => {
           const raw = event.target.value
           setOtherCcInput(raw)
           const trimmed = raw.trim()
@@ -2459,9 +2580,8 @@ export default function GeneralMidiEditor(props: Props) {
           />
         )}
         {!clip && <button className="primary" disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); return } props.onCreateClip(props.track.id, props.playheadTicks) }}>{t('Create clip at playhead')}</button>}
-        {clip && <input aria-label={t('MIDI clip name')} className="v2-gm-clip-name" disabled={isTrackFrozen} value={clipNameDraft ?? clip.name} onFocus={() => { clipNameEscapedRef.current = false; setClipNameDraft(clip.name) }} onChange={event => { if (isTrackFrozen) return; setClipNameDraft(event.target.value) }} onBlur={() => { const next = clipNameDraft; setClipNameDraft(null); if (clipNameEscapedRef.current) { clipNameEscapedRef.current = false; return } if (!isTrackFrozen && next !== null && next !== clip.name) mutateClip(mutable => { mutable.name = next }, false) }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') { event.currentTarget.blur() } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); clipNameEscapedRef.current = true; setClipNameDraft(null); event.currentTarget.blur() } }} />}
         {clipboardError && <span className="midi-clipboard-error" role="alert">{clipboardError}</span>}
-        <span className="midi-editor-truth">{props.track.type === 'ai_instrument' ? `${aiOverlap ? t('Overlaps render as independent monophonic voice lanes · ') : ''}${t('MIDI-DDSP open render · continuous glissando/scoop + per-note vibrato/brightness/volume/attack · stepped arp-fall transform')}` : t('BDF Studio piano preview · clip-local polyphonic MIDI · no vocal lyrics/phonemes')}</span>
+        {aiOverlap && <span className="v2-gm-overlap-badge">{t('Polyphonic lanes active')}</span>}
         <div className="v2-toolbar-right">
           {clip && (
             <div ref={actionsWrapRef} className="v2-editor-actions-wrap">
@@ -2476,40 +2596,41 @@ export default function GeneralMidiEditor(props: Props) {
                 <MoreHorizontal size={13} aria-hidden="true" />
               </button>
               {actionsMenuOpen && (
-                <div className="v2-editor-actions-popover" role="menu" onClick={event => event.stopPropagation()}>
-                  <div className="v2-actions-grid">
-                    <button disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); setActionsMenuOpen(false); return } mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false); setActionsMenuOpen(false) }}>{clip.disabled ? t('Enable') : t('Disable')}</button>
-                    <button title={t('Copy selected notes (Ctrl/⌘+C)').split('Ctrl/⌘+C').join(bindingHint('piano.copy'))} disabled={!activeSelectedNoteIds.length} onClick={() => { copySelectedNotes(); setActionsMenuOpen(false) }}>{t('Copy notes')}</button>
-                    <button title={notePasteProblem() || t('Paste copied notes at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmNotesFromControls(); setActionsMenuOpen(false) }}>{t('Paste notes')}</button>
-                    <button title={duplicateNotesProblem() || t('Duplicate selected notes immediately after their range (Ctrl/⌘+D)').split('Ctrl/⌘+D').join(bindingHint('piano.duplicate'))} disabled={Boolean(duplicateNotesProblem())} onClick={() => { duplicateSelectedNotes(); setActionsMenuOpen(false) }}>{t('Dup notes')}</button>
-                    <button title={`${t('Delete selected notes')} — ${bindingHint('piano.delete')}`} disabled={!activeSelectedNoteIds.length || isTrackFrozen} onClick={() => { deleteSelectedNotes(); setActionsMenuOpen(false) }}>{t('Delete notes')}</button>
-                    <button title={t('Add another simultaneous controller lane (maximum three)')} disabled={controlLanes.length >= 3} onClick={() => {
-                      const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
-                      const id = `lane_${crypto.randomUUID().slice(0, 8)}`
-                      controllerLayoutDirtyRef.current = true
-                      setControlLanes(lanes => [...lanes, { id, key: preferred }])
-                      setActiveControlLaneId(id)
-                      setActionsMenuOpen(false)
-                    }}>{t('Add lane')}</button>
-                    <button title={t('Remove the active controller lane')} disabled={controlLanes.length <= 1} onClick={() => {
-                      const remaining = controlLanes.filter((_, index) => index !== activeLaneIndex)
-                      controllerLayoutDirtyRef.current = true
-                      setControlLanes(remaining)
-                      setSelectedControlIds([])
-                      setActiveControlLaneId((remaining[Math.max(0, activeLaneIndex - 1)] || remaining[0])?.id || '')
-                      setActionsMenuOpen(false)
-                    }}>{t('Remove lane')}</button>
-                    <button title={t('Move the active controller lane toward the note grid')} disabled={activeLaneIndex <= 0} onClick={() => { moveActiveLane(-1); setActionsMenuOpen(false) }}>{t('Lane up')}</button>
-                    <button title={t('Move the active controller lane toward the editor bottom')} disabled={activeLaneIndex >= controlLanes.length - 1} onClick={() => { moveActiveLane(1); setActionsMenuOpen(false) }}>{t('Lane down')}</button>
-                    <button title={t('Make the active controller lane shorter')} disabled={controllerLaneHeight(activeLane?.height) <= MIN_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(-13); setActionsMenuOpen(false) }}>{t('Lane shorter')}</button>
-                    <button title={t('Make the active controller lane taller')} disabled={controllerLaneHeight(activeLane?.height) >= MAX_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(13); setActionsMenuOpen(false) }}>{t('Lane taller')}</button>
-                    <button title={t('Copy selected controller anchors across visible lanes (Ctrl/⌘+C)').split('Ctrl/⌘+C').join(bindingHint('piano.copy'))} disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Copy anchors')}</button>
-                    <button title={controllerPasteProblem() || t('Paste copied controller lanes at the playhead (Ctrl/⌘+V)')} onClick={() => { void pasteGmControllersFromControls(); setActionsMenuOpen(false) }}>{t('Paste anchors')}</button>
-                    <button title={`${t('Delete selected controller anchors across visible lanes')} — ${bindingHint('piano.delete')}`} disabled={!selectedControlIds.length || isTrackFrozen} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}>{t('Del anchors')}</button>
-                    <button disabled={isTrackFrozen} title={`${t('Split clip at playhead')} — ${bindingHint('midi.split-clip')}`} onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}>{t('Split clip')}</button>
-                    <button disabled={isTrackFrozen} title={t('Duplicate clip immediately after its end')} onClick={() => { duplicateClip(); setActionsMenuOpen(false) }}>{t('Dup clip')}</button>
-                    <button className="danger" disabled={isTrackFrozen} title={t('Delete this clip')} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); setActionsMenuOpen(false); return } props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false); setActionsMenuOpen(false) }}>{t('Delete clip')}</button>
-                  </div>
+                <div className="v2-editor-actions-popover v2-actions-menu" role="menu" onClick={event => event.stopPropagation()}>
+                  <button role="menuitem" disabled={!activeSelectedNoteIds.length} onClick={() => { copySelectedNotes(); setActionsMenuOpen(false) }}><span>{t('Copy notes')}</span><span className="v2-menu-shortcut">{bindingHint('piano.copy')}</span></button>
+                  <button role="menuitem" title={notePasteProblem() || undefined} onClick={() => { void pasteGmNotesFromControls(); setActionsMenuOpen(false) }}><span>{t('Paste notes')}</span><span className="v2-menu-shortcut">{bindingHint('piano.paste')}</span></button>
+                  <button role="menuitem" disabled={Boolean(duplicateNotesProblem())} onClick={() => { duplicateSelectedNotes(); setActionsMenuOpen(false) }}><span>{t('Dup notes')}</span><span className="v2-menu-shortcut">{bindingHint('piano.duplicate')}</span></button>
+                  <button role="menuitem" disabled={!activeSelectedNoteIds.length || isTrackFrozen} onClick={() => { deleteSelectedNotes(); setActionsMenuOpen(false) }}><span>{t('Delete notes')}</span><span className="v2-menu-shortcut">{bindingHint('piano.delete')}</span></button>
+                  <div className="v2-menu-divider" role="separator" />
+                  <button role="menuitem" disabled={controlLanes.length >= 3} onClick={() => {
+                    const preferred = ['pitch_bend', 'cc1', 'cc7', 'cc64'].find(key => !controlLanes.some(lane => lane.key === key)) || `cc${controlLanes.length + 1}`
+                    const id = `lane_${crypto.randomUUID().slice(0, 8)}`
+                    controllerLayoutDirtyRef.current = true
+                    setControlLanes(lanes => [...lanes, { id, key: preferred }])
+                    setActiveControlLaneId(id)
+                    setActionsMenuOpen(false)
+                  }}><span>{t('Add lane')}</span></button>
+                  <button role="menuitem" disabled={controlLanes.length <= 1} onClick={() => {
+                    const remaining = controlLanes.filter((_, index) => index !== activeLaneIndex)
+                    controllerLayoutDirtyRef.current = true
+                    setControlLanes(remaining)
+                    setSelectedControlIds([])
+                    setActiveControlLaneId((remaining[Math.max(0, activeLaneIndex - 1)] || remaining[0])?.id || '')
+                    setActionsMenuOpen(false)
+                  }}><span>{t('Remove lane')}</span></button>
+                  <button role="menuitem" disabled={activeLaneIndex <= 0} onClick={() => { moveActiveLane(-1); setActionsMenuOpen(false) }}><span>{t('Lane up')}</span></button>
+                  <button role="menuitem" disabled={activeLaneIndex >= controlLanes.length - 1} onClick={() => { moveActiveLane(1); setActionsMenuOpen(false) }}><span>{t('Lane down')}</span></button>
+                  <button role="menuitem" disabled={controllerLaneHeight(activeLane?.height) <= MIN_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(-13); setActionsMenuOpen(false) }}><span>{t('Lane shorter')}</span></button>
+                  <button role="menuitem" disabled={controllerLaneHeight(activeLane?.height) >= MAX_CONTROLLER_LANE_HEIGHT} onClick={() => { resizeActiveLane(13); setActionsMenuOpen(false) }}><span>{t('Lane taller')}</span></button>
+                  <button role="menuitem" disabled={!selectedControlIds.length} onClick={() => { copySelectedControlPoints(); setActionsMenuOpen(false) }}><span>{t('Copy anchors')}</span></button>
+                  <button role="menuitem" title={controllerPasteProblem() || undefined} onClick={() => { void pasteGmControllersFromControls(); setActionsMenuOpen(false) }}><span>{t('Paste anchors')}</span></button>
+                  <button role="menuitem" disabled={!selectedControlIds.length || isTrackFrozen} onClick={() => { deleteSelectedControlPoints(); setActionsMenuOpen(false) }}><span>{t('Del anchors')}</span></button>
+                  <div className="v2-menu-divider" role="separator" />
+                  <button role="menuitem" disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); setActionsMenuOpen(false); return } mutateClip(mutable => { mutable.disabled = !mutable.disabled }, false); setActionsMenuOpen(false) }}><span>{clip.disabled ? t('Enable') : t('Disable')}</span></button>
+                  <button role="menuitem" disabled={isTrackFrozen} onClick={() => { splitClipAtPlayhead(); setActionsMenuOpen(false) }}><span>{t('Split clip')}</span><span className="v2-menu-shortcut">{bindingHint('midi.split-clip')}</span></button>
+                  <button role="menuitem" disabled={isTrackFrozen} onClick={() => { duplicateClip(); setActionsMenuOpen(false) }}><span>{t('Dup clip')}</span></button>
+                  <div className="v2-menu-divider" role="separator" />
+                  <button role="menuitem" className="danger" disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); setActionsMenuOpen(false); return } props.updateProject(project => { const track = project.tracks.find(item => item.id === props.track.id); if (track) track.midi_clips = (track.midi_clips || []).filter(item => item.id !== clip.id) }, false); setActionsMenuOpen(false) }}><span>{t('Delete clip')}</span></button>
                 </div>
               )}
             </div>
@@ -2538,10 +2659,12 @@ export default function GeneralMidiEditor(props: Props) {
           onRootChange={value => {
             setScaleRoot(value)
             safeStorageSet('bdf_studio_scale_root', String(value))
+            props.updateProject(next => { setProjectKeySignature(next, value, scaleType) }, false, false, 'project-key-signature')
           }}
           onScaleTypeChange={value => {
             setScaleType(value)
             safeStorageSet('bdf_studio_scale_type', value)
+            props.updateProject(next => { setProjectKeySignature(next, scaleRoot, value) }, false, false, 'project-key-signature')
           }}
           foldEnabled={scaleFoldEnabled}
           foldDisabled={scaleMode === 'chord' && !foldedPitchClasses}
@@ -2565,6 +2688,24 @@ export default function GeneralMidiEditor(props: Props) {
         )}
         <div ref={playheadOverlayRef} className="general-midi-playhead-overlay" style={{ display: playheadOverlayX >= KEY_WIDTH ? undefined : 'none', transform: `translateX(${playheadOverlayX}px)` }} />
       </div>
+      {clip && (
+        <div className="v2-gm-cc-strip" role="tablist" aria-label={t('Quick controller tabs')}>
+          <div className="v2-gm-cc-capsule">
+            {quickCcTabs.map(tab => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={activeControlKey === tab.key}
+                className={`v2-gm-cc-tab ${activeControlKey === tab.key ? 'active' : ''}`}
+                onClick={() => updateActiveLaneKey(tab.key)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

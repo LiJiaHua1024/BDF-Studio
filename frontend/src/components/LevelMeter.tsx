@@ -5,6 +5,7 @@ interface Props {
   getStereoLevels?(): [number, number]
   compact?: boolean
   active?: boolean
+  orientation?: 'horizontal' | 'vertical'
 }
 
 const activeMeterCallbacks = new Set<() => void>()
@@ -28,6 +29,7 @@ function registerActiveMeter(cb: () => void): () => void {
 }
 
 export default function LevelMeter(props: Props) {
+  const vertical = props.orientation === 'vertical'
   const fillLeftRef = useRef<HTMLDivElement | null>(null)
   const fillRightRef = useRef<HTMLDivElement | null>(null)
   const getLevelRef = useRef(props.getLevel)
@@ -86,7 +88,11 @@ export default function LevelMeter(props: Props) {
         lastWidthL = widthL
         lastHotL = isHotL
         lastWarmL = isWarmL
-        fillLeftRef.current.style.transform = `scaleX(${widthL})`
+        if (vertical) {
+          fillLeftRef.current.style.clipPath = `inset(${Math.max(0, (1 - widthL) * 100).toFixed(1)}% 0 0 0)`
+        } else {
+          fillLeftRef.current.style.transform = `scaleX(${widthL})`
+        }
         fillLeftRef.current.classList.toggle('hot', isHotL)
         fillLeftRef.current.classList.toggle('warm', isWarmL)
       }
@@ -94,7 +100,11 @@ export default function LevelMeter(props: Props) {
         lastWidthR = widthR
         lastHotR = isHotR
         lastWarmR = isWarmR
-        fillRightRef.current.style.transform = `scaleX(${widthR})`
+        if (vertical) {
+          fillRightRef.current.style.clipPath = `inset(${Math.max(0, (1 - widthR) * 100).toFixed(1)}% 0 0 0)`
+        } else {
+          fillRightRef.current.style.transform = `scaleX(${widthR})`
+        }
         fillRightRef.current.classList.toggle('hot', isHotR)
         fillRightRef.current.classList.toggle('warm', isWarmR)
       }
@@ -109,18 +119,18 @@ export default function LevelMeter(props: Props) {
       if (raf) cancelAnimationFrame(raf)
       unsub?.()
     }
-  }, [props.active])
+  }, [props.active, vertical])
 
   if (props.compact) {
     return (
-      <div className="level-meter compact" aria-hidden="true">
+      <div className={`level-meter compact ${vertical ? 'vertical' : ''}`} aria-hidden="true">
         <div ref={fillLeftRef} className="level-meter-fill" />
       </div>
     )
   }
 
   return (
-    <div className="level-meter stereo" aria-hidden="true">
+    <div className={`level-meter stereo ${vertical ? 'vertical' : ''}`} aria-hidden="true">
       <div className="level-meter-channel">
         <div ref={fillLeftRef} className="level-meter-fill" />
       </div>

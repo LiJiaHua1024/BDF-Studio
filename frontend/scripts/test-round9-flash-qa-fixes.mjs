@@ -35,9 +35,7 @@ test('ArrangementView restores original fades on stretch-right pointerUp and cli
 
 test('VideoLane and TempoLane preserve draft text during gain and BPM editing so clear/negative typing works (H2-3, H2-4)', () => {
   const video = readFileSync(join(frontendDir, 'src/components/VideoLane.tsx'), 'utf-8')
-  assert.match(video, /const \[gainDraft, setGainDraft\] = useState/)
-  assert.match(video, /const gainFocusedRef = useRef\(false\)/)
-  assert.match(video, /if \(!trimmed \|\| trimmed === '-' \|\| trimmed === '\.' \|\| trimmed === '-\.' \|\| trimmed\.endsWith\('\.'\)\) return/)
+  assert.match(video, /<DraftNumberInput[\s\S]{0,360}unit="dB"/)
 
   const tempo = readFileSync(join(frontendDir, 'src/components/TempoLane.tsx'), 'utf-8')
   assert.match(tempo, /const \[selectedBpmDraft, setSelectedBpmDraft\] = useState\(''\)/)

@@ -16,6 +16,8 @@ interface Props {
   onRowsChange?: (rows: SpeechStoryboardRowPayload[]) => void
   rowsRef?: React.MutableRefObject<SpeechStoryboardRowPayload[]>
   refreshToken?: number
+  expanded?: boolean
+  onOpenWideEditor?: () => void
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
@@ -47,6 +49,7 @@ function StoryboardNumericInput(props: {
   max: number
   step: number
   integer?: boolean
+  unit?: string
   onInvalid?(message: string): void
   onCommit(value: number): void
 }) {
@@ -65,7 +68,7 @@ function StoryboardNumericInput(props: {
     return props.integer ? Math.round(bounded) : bounded
   }
 
-  return (
+  const inputEl = (
     <input
       aria-label={props.ariaLabel}
       aria-invalid={invalid || undefined}
@@ -151,6 +154,13 @@ function StoryboardNumericInput(props: {
         }
       }}
     />
+  )
+  if (!props.unit) return inputEl
+  return (
+    <span className="bdf-unit-input">
+      {inputEl}
+      <span className="bdf-unit-suffix" aria-hidden="true">{props.unit}</span>
+    </span>
   )
 }
 
@@ -521,23 +531,28 @@ export default function SpeechStoryboard(props: Props) {
   }, [props.projectId, stopAudition, t])
 
   return (
-    <div className="speech-storyboard" data-testid="speech-storyboard">
-      <DawDisclosure className="speech-script-import" summary={t('Import @mention script into the table')}>
-        <textarea
-          className="speech-script-input"
-          rows={4}
-          maxLength={3000}
-          placeholder={t('Type a script. Example: @en_US-lessac-medium Hello. @zh_CN-huayan-medium 你好。')}
-          value={script}
-          onChange={event => setScript(event.target.value)}
-        />
-        <div className="sound-examples speech-mention-examples">
-          {props.voices.slice(0, 4).map(voice => (
-            <button type="button" key={voice.id} className="speech-mention-button" onClick={() => setScript(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${voice.id} `)}>@{voice.id}</button>
-          ))}
-        </div>
-        <button type="button" className="secondary speech-parse-button" disabled={parsing || !script.trim()} onClick={() => void parseScript()}>{t('Parse into table rows')}</button>
-      </DawDisclosure>
+    <div className={`speech-storyboard ${props.expanded ? 'is-expanded' : ''}`} data-testid="speech-storyboard">
+      <div className="speech-storyboard-toolbar">
+        <DawDisclosure className="speech-script-import" summary={t('Import script into table')}>
+          <textarea
+            className="speech-script-input"
+            rows={4}
+            maxLength={3000}
+            placeholder={t('Example: @zh_CN-huayan-medium 你好，欢迎收听。')}
+            value={script}
+            onChange={event => setScript(event.target.value)}
+          />
+          <div className="sound-examples speech-mention-examples">
+            {props.voices.slice(0, 4).map(voice => (
+              <button type="button" key={voice.id} className="speech-mention-button" onClick={() => setScript(current => `${current}${current && !current.endsWith(' ') ? ' ' : ''}@${voice.id} `)}>{t(voice.label)}</button>
+            ))}
+          </div>
+          <button type="button" className="secondary speech-parse-button" disabled={parsing || !script.trim()} onClick={() => void parseScript()}>{t('Parse into table rows')}</button>
+        </DawDisclosure>
+        {props.onOpenWideEditor && !props.expanded && (
+          <button type="button" className="speech-wide-open-btn" onClick={props.onOpenWideEditor}>{t('Wide editor')}</button>
+        )}
+      </div>
       {error && <div className="hint speech-storyboard-error" role="alert">{error}</div>}
       <div className="speech-storyboard-rows">
         {rows.map((row, index) => (
@@ -552,12 +567,12 @@ export default function SpeechStoryboard(props: Props) {
                 onChange={value => updateRow(index, { voice: value })}
                 options={props.voices.map(voice => ({ value: voice.id, label: t(voice.label) }))}
               />
-              <button type="button" className={`speech-row-audition${auditioning === index ? ' active' : ''}`} disabled={!row.text.trim()} title={t('single-line re-render: synthesize only this row for audition')} onClick={() => void audition(index)}>{auditioning === index ? t('Stop') : t('Play')}</button>
+              <button type="button" className={`speech-row-audition${auditioning === index ? ' active' : ''}`} disabled={!row.text.trim()} title={t('Preview this line')} onClick={() => void audition(index)}>{auditioning === index ? t('Stop') : t('Play')}</button>
               <button type="button" className="danger speech-row-delete" onClick={() => removeRow(index)}>{t('Delete')}</button>
             </div>
             <textarea
               className="speech-row-text"
-              rows={2}
+              rows={props.expanded ? 2 : 2}
               maxLength={1200}
               placeholder={t('spoken text for this line')}
               value={row.text}
@@ -565,33 +580,43 @@ export default function SpeechStoryboard(props: Props) {
             />
             <div className="speech-row-controls">
               <label>{t('Speed')}
-                <StoryboardNumericInput ariaLabel={t('Speed')} min={0.5} max={2} step={0.05} value={row.speed} onInvalid={setError} onCommit={speed => updateRow(index, { speed })} />
+                <StoryboardNumericInput ariaLabel={t('Speed')} min={0.5} max={2} step={0.05} unit="×" value={row.speed} onInvalid={setError} onCommit={speed => updateRow(index, { speed })} />
               </label>
-              <label>{t('Pitch st')}
-                <StoryboardNumericInput ariaLabel={t('Pitch st')} min={-12} max={12} step={1} value={row.pitch} onInvalid={setError} onCommit={pitch => updateRow(index, { pitch })} />
+              <label>{t('Pitch')}
+                <StoryboardNumericInput ariaLabel={t('Pitch st')} min={-12} max={12} step={1} unit={t('st')} value={row.pitch} onInvalid={setError} onCommit={pitch => updateRow(index, { pitch })} />
               </label>
-              <label>{t('Pause ms')}
-                <StoryboardNumericInput ariaLabel={t('Pause ms')} min={0} max={5000} step={20} integer value={row.pause_after_ms} onInvalid={setError} onCommit={pause_after_ms => updateRow(index, { pause_after_ms })} />
+              <label>{t('Pause')}
+                <StoryboardNumericInput ariaLabel={t('Pause ms')} min={0} max={5000} step={20} integer unit="ms" value={row.pause_after_ms} onInvalid={setError} onCommit={pause_after_ms => updateRow(index, { pause_after_ms })} />
               </label>
             </div>
           </div>
         ))}
       </div>
       <div className="speech-storyboard-footer">
-        <button type="button" className="secondary speech-row-add" disabled={rows.length >= 64} onClick={addRow}>{t('Add line')}</button>
-        <span className={`hint-inline${saveState === 'error' ? ' speech-storyboard-error' : ''}`} data-testid="speech-storyboard-status">
-          {saveState === 'error'
-            ? t('Save failed: {error}', { error: saveError })
-            : saveState === 'draft'
-              ? draftNotice
-              : saveState === 'saving'
-                ? t('{count} storyboard lines · saving…', { count: rows.length })
-                : rows.length
-                  ? t('{count} storyboard lines · saved per project', { count: rows.length })
-                  : loaded
-                    ? t('No lines yet — import a script or add a line')
-                    : t('Loading storyboard…')}
-        </span>
+        <div className="speech-storyboard-footer-left">
+          <button type="button" className="secondary speech-row-add" disabled={rows.length >= 64} onClick={addRow}>{t('Add line')}</button>
+          <span className="speech-line-count mono">
+            {rows.length ? t('{count} lines', { count: rows.length }) : (loaded ? t('No lines yet') : t('Loading storyboard…'))}
+          </span>
+        </div>
+        {(rows.length > 0 || saveState === 'error' || saveState === 'draft') && (
+          <span
+            className={`speech-save-indicator is-${saveState}${saveState === 'error' ? ' speech-storyboard-error' : ''}`}
+            data-testid="speech-storyboard-status"
+            title={saveState === 'error' ? t('Save failed: {error}', { error: saveError }) : undefined}
+          >
+            <i className="speech-save-dot" aria-hidden="true" />
+            <span>
+              {saveState === 'error'
+                ? t('Save failed: {error}', { error: saveError })
+                : saveState === 'draft'
+                  ? draftNotice
+                  : saveState === 'saving'
+                    ? t('Saving')
+                    : t('Saved')}
+            </span>
+          </span>
+        )}
       </div>
     </div>
   )

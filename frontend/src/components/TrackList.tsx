@@ -1,9 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AudioWaveform, Heart, Info, Layers, Menu, Mic, MoreHorizontal, Music2, Plus, SlidersVertical, Snowflake, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
+import { AudioWaveform, Cpu, Heart, Info, Mic, MoreHorizontal, Music2, Plus, Snowflake, Volume2, VolumeX, X } from 'lucide-react'
 import { api } from '../api'
 import { subscribeServerEvent } from '../eventStream'
 import { useI18n } from '../i18n'
-import { formatChord, isImeComposing, isShortcutCaptureEvent, shortcutBindings } from '../shortcuts'
+import { isImeComposing, isShortcutCaptureEvent } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
 import type { HarmonyGenerateOptions, HarmonyMode, LoudnessReading, Project, Track, VoiceLibraryState, VoiceProfile } from '../types'
 import { vocalRenderIsStale } from '../renderFingerprint'
@@ -13,9 +13,17 @@ import { SCALE_ROOT_NAMES, SCALE_TYPES, normalizeStoredScaleRoot, validScaleType
 import { safeStorageGet } from '../safeStorage'
 import { ContextMenu, DawCheckbox, DawSelect, DawSlider, DraftNumberInput } from './daw'
 
+function trackVolumeDb(volume: number): string {
+  if (volume <= 0.0001) return '-∞'
+  const db = 20 * Math.log10(volume)
+  return `${db >= 0 ? '+' : ''}${db.toFixed(1)}`
+}
+
 interface Props {
   project: Project
   selectedTrackId?: string
+  headerWidth?: number
+  onResizeWidth?(nextWidth: number): void
   onSelect(trackId: string): void
   onSelectionChange?(firstTrackId?: string): void
   onAddTrack(type: 'vocal' | 'accompaniment' | 'audio' | 'midi' | 'ai_instrument', afterTrackId?: string): void
@@ -153,8 +161,7 @@ function cloneTrackModel(track: Track, copiedName = false, validBusIds?: Set<str
 
 function TrackList(props: Props) {
   useShortcutVersion()
-  const bindingHint = (id: string) => shortcutBindings(id).map(formatChord).join(' / ')
-  const { locale, t } = useI18n()
+  const { t } = useI18n()
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [doublesTrackId, setDoublesTrackId] = useState<string | null>(null)
   const [doublesCount, setDoublesCount] = useState(2)
@@ -641,11 +648,11 @@ function TrackList(props: Props) {
   }).sort((a, b) => voiceLibraryTab === 'recent' ? (voiceRecentRank.get(a.id) ?? 999) - (voiceRecentRank.get(b.id) ?? 999) : 0)
 
   function renderVoiceLibraryCard(voice: VoiceProfile) {
-    const provenance = voice.license_label ? ` · ${voice.license_label}` : ''
+    const provenance = voice.license_label ? ` (${voice.license_label})` : ''
     const liked = voiceLikes.has(voice.id)
     const infoOpen = voiceInfoId === voice.id
     return (
-      <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}${voice.origin === 'premade-open-demo' ? ' premade' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s · ${voice.sample_rate}Hz${provenance}${voice.quality_warnings.length ? ` · ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
+      <div key={voice.id} className={`voice-library-card${props.voicePlacementVoiceId === voice.id ? ' armed' : ''}${voice.origin === 'premade-open-demo' ? ' premade' : ''}`} draggable title={`${voice.duration_seconds.toFixed(1)}s ${voice.sample_rate}Hz${provenance}${voice.quality_warnings.length ? `, ${voice.quality_warnings.join('; ')}` : ''}`} onDragStart={event => {
         event.dataTransfer.setData('application/x-bdf-studio-voice', JSON.stringify(voice))
         event.dataTransfer.effectAllowed = 'copy'
       }} onClick={() => props.onVoicePlacementChange?.(props.voicePlacementVoiceId === voice.id ? null : { id: voice.id, name: voice.name, path: voice.path })}>
@@ -660,12 +667,12 @@ function TrackList(props: Props) {
             </button>
           </span>
         </div>
-        <span>{voice.duration_seconds.toFixed(1)}s · {t('{count}ch', { count: voice.channels })}{voice.native_language ? ` · ${voice.native_language}` : ''}{voice.quality_warnings.length ? ` · ${voice.quality_warnings.length === 1 ? t('{count} warning', { count: 1 }) : t('{count} warnings', { count: voice.quality_warnings.length })}` : ''}</span>
-        {voice.license_label && <em>{t('CC BY 4.0 studio WAV · info for full provenance')}</em>}
+        <span className="mono">{voice.duration_seconds.toFixed(1)}s  {t('{count}ch', { count: voice.channels })}{voice.native_language ? `  ${voice.native_language}` : ''}{voice.quality_warnings.length ? `  ${voice.quality_warnings.length === 1 ? t('{count} warning', { count: 1 }) : t('{count} warnings', { count: voice.quality_warnings.length })}` : ''}</span>
+        {voice.license_label && <em>{t('CC BY 4.0 studio WAV')}</em>}
         {infoOpen && (
           <div className="voice-library-info">
-            <div>{voice.origin === 'premade-open-demo' ? t('Built-in open demo') : t('Custom zero-shot')} · {(voice.sample_rate / 1000).toFixed(1)}kHz · {(voice.size_bytes / 1024).toFixed(0)}KB</div>
-            <div>{t('peak {peak} · RMS {rms}dB · voiced {voiced}s', { peak: voice.peak_level.toFixed(2), rms: voice.rms_dbfs.toFixed(1), voiced: voice.voiced_seconds.toFixed(1) })}</div>
+            <div>{voice.origin === 'premade-open-demo' ? t('Built-in open demo') : t('Custom zero-shot')}  {(voice.sample_rate / 1000).toFixed(1)} kHz  {(voice.size_bytes / 1024).toFixed(0)} KB</div>
+            <div className="mono">{t('Peak {peak}  RMS {rms} dB  Voiced {voiced}s', { peak: voice.peak_level.toFixed(2), rms: voice.rms_dbfs.toFixed(1), voiced: voice.voiced_seconds.toFixed(1) })}</div>
             {voice.license_label && <div className="voice-info-license">{voice.license_label}</div>}
             {(voice.tags || []).length > 0 && <div>{t('tags {tags}', { tags: (voice.tags || []).join(', ') })}</div>}
             {voice.source_voice_id && <div>{t('trimmed from {id} at {start}–{end}s', { id: voice.source_voice_id, start: voice.trim_start_seconds?.toFixed(2) ?? '', end: voice.trim_end_seconds?.toFixed(2) ?? '' })}</div>}
@@ -691,29 +698,31 @@ function TrackList(props: Props) {
   const menuLeft = menu ? Math.max(6, Math.min(menu.x, window.innerWidth - menuWidth - 6)) : 0
   const menuTop = menu ? Math.max(6, Math.min(menu.y, window.innerHeight - effectiveMenuHeight - 6)) : 0
 
-  const showRailToggles = laneTopPadding >= 68
-  const railToggleReserve = showRailToggles ? Math.min(66, laneTopPadding) : 0
+  function startHeaderResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !props.onResizeWidth) return
+    event.preventDefault()
+    event.stopPropagation()
+    const startX = event.clientX
+    const startWidth = props.headerWidth ?? asideRef.current?.getBoundingClientRect().width ?? 196
+    const onMove = (moveEvent: PointerEvent) => {
+      const next = Math.max(156, Math.min(280, Math.round(startWidth + (moveEvent.clientX - startX))))
+      props.onResizeWidth?.(next)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
 
   return (
-    <aside ref={asideRef} className="track-list v2-track-rail">
+    <aside ref={asideRef} className="track-list v2-track-rail track-header-panel" style={props.headerWidth ? { width: `${props.headerWidth}px` } : undefined}>
       <div className="panel-title-row v2-rail-head">
-        <button
-          type="button"
-          ref={lanesMenuTriggerRef}
-          className={`v2-rail-icon-btn ${lanesMenuOpen ? 'active' : ''}`}
-          title={t('Global lanes & Voice Library')}
-          aria-label={t('Track lanes menu')}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => {
-            event.stopPropagation()
-            setAddMenuOpen(false)
-            setMenu(null)
-            setLanesMenuOpen(open => !open)
-          }}
-        >
-          <Menu size={13} strokeWidth={1.9} aria-hidden="true" />
-        </button>
-        {!showRailToggles && (
+        <span className="track-header-col-title">{t('Tracks')}</span>
+        <div className="track-header-col-actions">
           <button
             type="button"
             className={`v2-rail-icon-btn voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`}
@@ -728,65 +737,25 @@ function TrackList(props: Props) {
           >
             <Mic size={12} strokeWidth={1.9} aria-hidden="true" />
           </button>
-        )}
-        <button
-          type="button"
-          ref={addMenuTriggerRef}
-          className={`v2-rail-icon-btn ${addMenuOpen ? 'active' : ''}`}
-          title={t('Add track')}
-          aria-label={t('Add track')}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => {
-            event.stopPropagation()
-            setLanesMenuOpen(false)
-            setVoiceLibraryOpen(false)
-            setMenu(null)
-            setAddMenuOpen(open => !open)
-          }}
-        >
-          <Plus size={13} strokeWidth={2} aria-hidden="true" />
-        </button>
-      </div>
-      {lanesMenuOpen && (
-        <div ref={lanesMenuRef} className="rail-menu-popover" role="menu" aria-label={t('Track lanes options')} onPointerDown={event => event.stopPropagation()}>
           <button
             type="button"
-            className={`rail-menu-item ${props.globalTracksVisible === false ? '' : 'active'}`}
-            title={t('Show/hide Tempo and Signature tracks')}
-            onClick={() => { props.onGlobalTracksToggle?.(); setLanesMenuOpen(false) }}
+            ref={addMenuTriggerRef}
+            className={`v2-rail-icon-btn ${addMenuOpen ? 'active' : ''}`}
+            title={t('Add track')}
+            aria-label={t('Add track')}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation()
+              setLanesMenuOpen(false)
+              setVoiceLibraryOpen(false)
+              setMenu(null)
+              setAddMenuOpen(open => !open)
+            }}
           >
-            <span>{t('BPM/SIG')}</span>
-            <em>{props.globalTracksVisible === false ? t('Hidden') : t('Shown')}</em>
-          </button>
-          <button
-            type="button"
-            className={`rail-menu-item ${props.chordTrackVisible === false ? '' : 'active'}`}
-            title={t('Show/hide Chord Track')}
-            onClick={() => { props.onChordTrackToggle?.(); setLanesMenuOpen(false) }}
-          >
-            <span>{t('Chord')}</span>
-            <em>{props.chordTrackVisible === false ? t('Hidden') : t('Shown')}</em>
-          </button>
-          <button
-            type="button"
-            className={`rail-menu-item ${props.videoTrackVisible === false ? '' : 'active'}`}
-            title={t('Show/hide Video Track')}
-            onClick={() => { props.onVideoTrackToggle?.(); setLanesMenuOpen(false) }}
-          >
-            <span>{t('Video')}</span>
-            <em>{props.videoTrackVisible === false ? t('Hidden') : t('Shown')}</em>
-          </button>
-          <button
-            type="button"
-            className={`rail-menu-item ${voiceLibraryOpen ? 'active' : ''}`}
-            title={t('Open the local zero-shot Voice Library')}
-            onClick={() => { setVoiceLibraryOpen(open => !open); setLanesMenuOpen(false) }}
-          >
-            <span>{t('Voices')}</span>
-            <em>{voiceLibraryOpen ? t('Open') : (locale === 'zh-CN' ? '声库' : 'Library')}</em>
+            <Plus size={13} strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
-      )}
+      </div>
       {addMenuOpen && (
         <div ref={addMenuRef} className="rail-menu-popover" role="menu" aria-label={t('Add track')} onPointerDown={event => event.stopPropagation()}>
           <button type="button" className="rail-menu-item" onClick={() => { props.onAddTrack('vocal'); setAddMenuOpen(false) }}>
@@ -802,57 +771,17 @@ function TrackList(props: Props) {
             <span>{t('+ MIDI')}</span>
           </button>
           <button type="button" className="rail-menu-item" title={t('Create an open MIDI-DDSP AI instrument track')} onClick={() => { props.onAddTrack('ai_instrument'); setAddMenuOpen(false) }}>
-            <Sparkles size={13} aria-hidden="true" />
+            <Cpu size={13} aria-hidden="true" />
             <span>{t('+ AI')}</span>
           </button>
         </div>
       )}
-      <div ref={scrollRef} className="tracks-scroll" style={{ paddingTop: railToggleReserve, height: laneViewportHeight || undefined }}>
-        {showRailToggles && (
-          <div className="rail-global-toggles">
-            <button
-              type="button"
-              className="rail-square-btn"
-              title={t('Open Mixer (M)').split('(M)').join(`(${bindingHint('mixer.toggle')})`)}
-              aria-label={t('Open Mixer')}
-              onClick={() => props.onOpenMixer?.()}
-            >
-              <SlidersVertical size={12} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`rail-square-btn ${props.globalTracksVisible === false ? '' : 'active'}`}
-              title={t('Show/hide Tempo and Signature tracks')}
-              onClick={props.onGlobalTracksToggle}
-            >
-              <span>BPM</span>
-            </button>
-            <button
-              type="button"
-              className={`rail-square-btn ${props.chordTrackVisible === false ? '' : 'active'}`}
-              title={t('Show/hide Chord Track')}
-              onClick={props.onChordTrackToggle}
-            >
-              <Layers size={12} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`rail-square-btn voice-library-toggle ${voiceLibraryOpen ? 'active' : ''}`}
-              title={t('Open the local zero-shot Voice Library; drag voices onto vocal tracks or the canvas')}
-              onClick={() => {
-                setLanesMenuOpen(false)
-                setAddMenuOpen(false)
-                setMenu(null)
-                setVoiceLibraryOpen(open => !open)
-              }}
-            >
-              <Mic size={12} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-        <div className="tracks-lane-clip" style={{ marginTop: Math.max(0, laneTopPadding - railToggleReserve) }}>
+      <div ref={scrollRef} className="tracks-scroll" style={{ height: laneViewportHeight || undefined }}>
+        <div className="tracks-lane-clip" style={{ marginTop: Math.max(0, laneTopPadding) }}>
           <div ref={laneInnerRef} className="tracks-lane-inner">
-        {props.project.tracks.map((track, trackIndex) => (
+        {props.project.tracks.map((track, trackIndex) => {
+          const hasFx = (track.effects || []).length > 0
+          return (
           <div
             key={track.id}
             data-track-id={track.id}
@@ -862,129 +791,107 @@ function TrackList(props: Props) {
             onDragOver={event => { if (track.type === 'vocal' && !track.frozen && event.dataTransfer.types.includes('application/x-bdf-studio-voice')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' } }}
             onDrop={event => replaceTrackVoice(event, track)}
           >
-            <div className="track-corner-index" style={{ background: track.color }} title={t('Track {index}', { index: trackIndex + 1 })}>
-              <span>{trackIndex + 1}</span>
-            </div>
-            <div className="track-avatar-wrap">
-              {track.type === 'vocal' ? (
-                <button
-                  type="button"
-                  className="track-avatar-badge track-type-icon type-vocal track-voice-entry"
-                  style={{ borderColor: track.color }}
-                  title={t('Open Voice Library for this vocal track')}
-                  onClick={event => {
-                    event.stopPropagation()
-                    setLanesMenuOpen(false)
-                    setAddMenuOpen(false)
-                    setMenu(null)
-                    setVoiceLibraryOpen(true)
-                  }}
-                >
-                  <Mic size={13} strokeWidth={1.85} aria-hidden="true" />
-                </button>
-              ) : (
-                <span
-                  className={`track-avatar-badge track-type-icon type-${track.type}`}
-                  style={{ borderColor: track.color }}
-                  title={t('{type} track', { type: t(TRACK_TYPE_LABEL_KEYS[track.type]) })}
-                >
-                  {track.type === 'midi' ? (
-                    <Music2 size={13} strokeWidth={1.85} aria-hidden="true" />
-                  ) : track.type === 'ai_instrument' ? (
-                    <Sparkles size={13} strokeWidth={1.85} aria-hidden="true" />
-                  ) : (
-                    <AudioWaveform size={13} strokeWidth={1.85} aria-hidden="true" />
-                  )}
-                </span>
-              )}
-              {track.id === (selectionAnchorRef.current || props.selectedTrackId) && (
-                <span className="record-arm-dot" title={t('First selected track is armed for recording')} />
-              )}
-              {track.frozen && (
-                <span
-                  className={`freeze-badge ${frozenTrackIsFresh(props.project, track) ? '' : 'stale'}`}
-                  title={frozenTrackIsFresh(props.project, track) ? t('Track is frozen; source editing is locked') : t('Frozen audio is stale because tempo or room context changed')}
-                >
-                  <Snowflake size={10} strokeWidth={2} aria-hidden="true" />
-                </span>
-              )}
-              {vocalRenderIsStale(props.project, track) && (
-                <span className="stale-render-badge v2-stale-dot" title={t('Notes/expression/tempo/voice changed after this render')} />
-              )}
-            </div>
-            <input
-              ref={element => { nameInputs.current[track.id] = element }}
-              className="track-name"
-              aria-label={t('Track {index} name', { index: trackIndex + 1 })}
-              title={track.name}
-              value={renameDraft?.trackId === track.id ? renameDraft.value : track.name}
-              onFocus={() => {
-                renameEscapedRef.current = false
-                setRenameDraft({ trackId: track.id, value: track.name })
-              }}
-              onMouseDown={e => {
-                if (e.button !== 0) return
-                e.stopPropagation()
-                if (e.shiftKey) {
-                  e.preventDefault()
-                  if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('track-name')) {
-                    document.activeElement.blur()
-                  }
-                }
-                applyTrackSelection(track.id, e.shiftKey)
-              }}
-              onClick={e => e.stopPropagation()}
-              onKeyDown={e => {
-                if (isImeComposing(e.nativeEvent)) return
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  renameEscapedRef.current = true
-                  setRenameDraft(null)
-                  e.currentTarget.blur()
-                } else if (e.key === 'Enter') {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  e.currentTarget.blur()
-                }
-              }}
-              onChange={e => setRenameDraft({ trackId: track.id, value: e.target.value })}
-              onBlur={() => {
-                const draft = renameDraft?.trackId === track.id ? renameDraft.value : null
-                setRenameDraft(null)
-                if (renameEscapedRef.current) {
+            <div className="track-card-top">
+              <span className="track-index-badge mono" title={t('Track {index}', { index: trackIndex + 1 })}>{trackIndex + 1}</span>
+              <div className="track-avatar-wrap">
+                {track.type === 'vocal' ? (
+                  <button
+                    type="button"
+                    className="track-avatar-badge track-type-icon type-vocal track-voice-entry"
+                    style={{ color: track.color }}
+                    title={t('Open Voice Library for this vocal track')}
+                    onClick={event => {
+                      event.stopPropagation()
+                      setLanesMenuOpen(false)
+                      setAddMenuOpen(false)
+                      setMenu(null)
+                      setVoiceLibraryOpen(true)
+                    }}
+                  >
+                    <Mic size={13} strokeWidth={1.85} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span
+                    className={`track-avatar-badge track-type-icon type-${track.type}`}
+                    style={{ color: track.color }}
+                    title={t('{type} track', { type: t(TRACK_TYPE_LABEL_KEYS[track.type]) })}
+                  >
+                    {track.type === 'midi' ? (
+                      <Music2 size={13} strokeWidth={1.85} aria-hidden="true" />
+                    ) : track.type === 'ai_instrument' ? (
+                      <Cpu size={13} strokeWidth={1.85} aria-hidden="true" />
+                    ) : (
+                      <AudioWaveform size={13} strokeWidth={1.85} aria-hidden="true" />
+                    )}
+                  </span>
+                )}
+                {track.id === (selectionAnchorRef.current || props.selectedTrackId) && (
+                  <span className="record-arm-dot" title={t('First selected track is armed for recording')} />
+                )}
+                {track.frozen && (
+                  <span
+                    className={`freeze-badge ${frozenTrackIsFresh(props.project, track) ? '' : 'stale'}`}
+                    title={frozenTrackIsFresh(props.project, track) ? t('Track is frozen; source editing is locked') : t('Frozen audio is stale because tempo or room context changed')}
+                  >
+                    <Snowflake size={9} strokeWidth={2} aria-hidden="true" />
+                  </span>
+                )}
+                {vocalRenderIsStale(props.project, track) && (
+                  <span className="stale-render-badge v2-stale-dot" title={t('Notes/expression/tempo/voice changed after this render')} />
+                )}
+              </div>
+              <input
+                ref={element => { nameInputs.current[track.id] = element }}
+                className="track-name"
+                aria-label={t('Track {index} name', { index: trackIndex + 1 })}
+                title={track.name}
+                value={renameDraft?.trackId === track.id ? renameDraft.value : track.name}
+                onFocus={() => {
                   renameEscapedRef.current = false
-                  return
-                }
-                if (draft !== null) {
-                  const nextName = draft.trim()
-                  if (nextName && nextName !== track.name) {
-                    props.onPatchTrack(track.id, { name: nextName })
+                  setRenameDraft({ trackId: track.id, value: track.name })
+                }}
+                onMouseDown={e => {
+                  if (e.button !== 0) return
+                  e.stopPropagation()
+                  if (e.shiftKey) {
+                    e.preventDefault()
+                    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('track-name')) {
+                      document.activeElement.blur()
+                    }
                   }
-                }
-              }}
-            />
-            <div className="track-quick-actions" onClick={event => event.stopPropagation()}>
-              <button
-                type="button"
-                className={track.mute ? 'track-mute active' : 'track-mute'}
-                title={track.mute ? t('Unmute track') : t('Mute track')}
-                onClick={event => { event.stopPropagation(); props.onPatchTrack(track.id, { mute: !track.mute }) }}
-              >
-                {track.mute ? <VolumeX size={10} aria-hidden="true" /> : <Volume2 size={10} aria-hidden="true" />}
-              </button>
-              <button
-                type="button"
-                className={track.solo ? 'track-solo active' : 'track-solo'}
-                title={t('Solo — Ctrl/⌘ click for additive multi-solo')}
-                onClick={event => { event.stopPropagation(); props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo }) }}
-              >S</button>
-              <button
-                type="button"
-                className="track-fx"
-                title={t('Open mixer for track effects and level control')}
-                onClick={event => { event.stopPropagation(); props.onOpenMixer?.() }}
-              >FX</button>
+                  applyTrackSelection(track.id, e.shiftKey)
+                }}
+                onClick={e => e.stopPropagation()}
+                onKeyDown={e => {
+                  if (isImeComposing(e.nativeEvent)) return
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    renameEscapedRef.current = true
+                    setRenameDraft(null)
+                    e.currentTarget.blur()
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    e.currentTarget.blur()
+                  }
+                }}
+                onChange={e => setRenameDraft({ trackId: track.id, value: e.target.value })}
+                onBlur={() => {
+                  const draft = renameDraft?.trackId === track.id ? renameDraft.value : null
+                  setRenameDraft(null)
+                  if (renameEscapedRef.current) {
+                    renameEscapedRef.current = false
+                    return
+                  }
+                  if (draft !== null) {
+                    const nextName = draft.trim()
+                    if (nextName && nextName !== track.name) {
+                      props.onPatchTrack(track.id, { name: nextName })
+                    }
+                  }
+                }}
+              />
               <button
                 type="button"
                 className="track-menu-button"
@@ -992,14 +899,63 @@ function TrackList(props: Props) {
                 aria-label={t('Track operations')}
                 onClick={event => openMenu(event, track.id)}
               >
-                <MoreHorizontal size={11} aria-hidden="true" />
+                <MoreHorizontal size={12} aria-hidden="true" />
               </button>
             </div>
+            <div className="track-card-controls" onClick={event => event.stopPropagation()}>
+              <div className="track-quick-actions">
+                <button
+                  type="button"
+                  className={track.mute ? 'track-mute active' : 'track-mute'}
+                  title={track.mute ? t('Unmute track') : t('Mute track')}
+                  onClick={event => { event.stopPropagation(); props.onPatchTrack(track.id, { mute: !track.mute }) }}
+                >
+                  {track.mute ? <VolumeX size={10} aria-hidden="true" /> : 'M'}
+                </button>
+                <button
+                  type="button"
+                  className={track.solo ? 'track-solo active' : 'track-solo'}
+                  title={t('Solo — Ctrl/⌘ click for additive multi-solo')}
+                  onClick={event => { event.stopPropagation(); props.onSoloTrack ? props.onSoloTrack(track.id, event.ctrlKey || event.metaKey) : props.onPatchTrack(track.id, { solo: !track.solo }) }}
+                >S</button>
+                <button
+                  type="button"
+                  className={`track-fx ${hasFx ? 'has-fx' : ''}`}
+                  title={t('Open mixer for track effects and level control')}
+                  onClick={event => { event.stopPropagation(); props.onSelect(track.id); props.onOpenMixer?.() }}
+                >FX</button>
+              </div>
+              <div className="track-header-volume">
+                <DawSlider
+                  ariaLabel={t('Track volume')}
+                  title={`${t('Volume')} ${trackVolumeDb(track.volume)} dB`}
+                  min={0}
+                  max={2}
+                  step={0.01}
+                  defaultValue={0.8}
+                  value={track.volume}
+                  showValue={false}
+                  onChange={val => props.onPatchTrack(track.id, { volume: val })}
+                />
+                <span className="track-header-db mono">{trackVolumeDb(track.volume)}</span>
+              </div>
+            </div>
           </div>
-        ))}
+          )
+        })}
           </div>
         </div>
       </div>
+      {props.onResizeWidth && (
+        <div
+          className="track-header-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('Resize track header width')}
+          title={t('Drag to resize track header')}
+          onPointerDown={startHeaderResize}
+        />
+      )}
       {voiceLibraryOpen && (
         <div ref={voiceLibraryRef} className="voice-library-popover" onClick={event => event.stopPropagation()}>
           <div className="voice-library-head">
@@ -1241,6 +1197,7 @@ function TrackList(props: Props) {
 export default memo(TrackList, (prev, next) =>
   prev.project === next.project
   && prev.selectedTrackId === next.selectedTrackId
+  && prev.headerWidth === next.headerWidth
   && prev.globalTracksVisible === next.globalTracksVisible
   && prev.chordTrackVisible === next.chordTrackVisible
   && prev.videoTrackVisible === next.videoTrackVisible
@@ -1255,6 +1212,7 @@ export default memo(TrackList, (prev, next) =>
   && prev.onChordTrackToggle === next.onChordTrackToggle
   && prev.onVideoTrackToggle === next.onVideoTrackToggle
   && prev.onOpenMixer === next.onOpenMixer
+  && prev.onResizeWidth === next.onResizeWidth
   && prev.onVoicePlacementChange === next.onVoicePlacementChange
   && prev.onCreateVocalDoubles === next.onCreateVocalDoubles
   && prev.onCreateHarmony === next.onCreateHarmony

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { tr, useI18n } from '../i18n'
 import type { Breath, BreathTimbre, EnvelopePoint, Note, Phoneme, Project, TimelineState, Track } from '../types'
 import { gridStepTicks, snapTicksToStep } from '../types'
@@ -13,7 +14,7 @@ import { readSystemClipboardTextSafe } from '../clipboard'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { useDevicePixelRatioChange } from '../hooks/useDevicePixelRatioChange'
 
-const KEY_WIDTH = 64
+const KEY_WIDTH = 74
 
 function hexChannels(color: string): [number, number, number] {
   const normalized = color.trim().replace('#', '')
@@ -99,6 +100,8 @@ interface Props {
   track?: Track
   clipId?: string
   playheadTicks: number
+  collapsed?: boolean
+  onToggleCollapsed?(): void
   beginTransaction(): void
   endTransaction(): void
   cancelTransaction?(): void
@@ -587,6 +590,10 @@ function AutomationLane(props: Props) {
   }
 
   useEffect(() => {
+    if (props.collapsed) {
+      wrapSizeRef.current = { width: 0, height: 0 }
+      return
+    }
     const canvas = canvasRef.current
     const parent = canvas?.parentElement
     if (!canvas || !parent) return
@@ -604,7 +611,7 @@ function AutomationLane(props: Props) {
     const observer = new ResizeObserver(syncSize)
     observer.observe(parent)
     return () => observer.disconnect()
-  }, [])
+  }, [props.collapsed])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -761,21 +768,22 @@ function AutomationLane(props: Props) {
           ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, height); ctx.moveTo(ex, 0); ctx.lineTo(ex, height); ctx.stroke()
         }
         const neutral = yForLaneValue(laneFallbackValue(), height)
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(KEY_WIDTH, neutral); ctx.lineTo(width, neutral); ctx.stroke(); ctx.setLineDash([])
-        ctx.fillStyle = '#636978'
-        ctx.font = '500 8.5px Inter, system-ui, sans-serif'
+        ctx.strokeStyle = 'rgba(232, 243, 255, 0.14)'; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(KEY_WIDTH, neutral); ctx.lineTo(width, neutral); ctx.stroke(); ctx.setLineDash([])
+        ctx.fillStyle = '#9db3cc'
+        ctx.font = '600 9px ui-monospace, Consolas, monospace'
         if (minValue < 0) {
-          ctx.fillText(lane === 'pitch_cents' ? '+600¢' : t('R'), KEY_WIDTH + 6, 13)
-          ctx.fillText(lane === 'pitch_cents' ? '0¢' : t('C'), KEY_WIDTH + 6, Math.max(24, neutral - 4))
-          ctx.fillText(lane === 'pitch_cents' ? '-600¢' : t('L'), KEY_WIDTH + 6, height - 6)
+          ctx.fillText(lane === 'pitch_cents' ? '+600¢' : t('R'), KEY_WIDTH + 8, 13)
+          ctx.fillText(lane === 'pitch_cents' ? '0¢' : t('C'), KEY_WIDTH + 8, Math.max(24, neutral - 4))
+          ctx.fillText(lane === 'pitch_cents' ? '-600¢' : t('L'), KEY_WIDTH + 8, height - 6)
         } else {
-          ctx.fillText('+100%', KEY_WIDTH + 6, 13)
-          ctx.fillText(t('Normal'), KEY_WIDTH + 6, Math.min(height - 5, Math.max(24, neutral - 4)))
+          ctx.fillText('+100%', KEY_WIDTH + 8, 13)
+          ctx.fillText('0%', KEY_WIDTH + 8, Math.min(height - 16, Math.max(24, neutral - 4)))
+          ctx.fillText('-100%', KEY_WIDTH + 8, height - 6)
         }
         if (!points.length) {
-          ctx.fillStyle = '#525866'
-          ctx.font = '11px Inter, system-ui, sans-serif'
-          const autoY = Math.max(22, Math.min(height - 8, neutral - 4))
+          ctx.fillStyle = '#6f85a3'
+          ctx.font = '10.5px Inter, system-ui, sans-serif'
+          const autoY = Math.max(22, Math.min(height - 14, neutral - 4))
           ctx.fillText(t('AUTO'), KEY_WIDTH + 56, autoY)
         }
         const yForValue = (value: number) => yForLaneValue(value, height)
@@ -855,7 +863,7 @@ function AutomationLane(props: Props) {
     }
     drawRef.current = draw
     draw()
-  }, [props.project, props.track, props.timeline.pxPerBeat, snapGrid, props.clipId, tab, lane, ppq, xForTick, selectedBreathId, selection, wrapResizeVersion, locale, t])
+  }, [props.project, props.track, props.timeline.pxPerBeat, snapGrid, props.clipId, props.collapsed, tab, lane, ppq, xForTick, selectedBreathId, selection, wrapResizeVersion, locale, t])
 
   useDevicePixelRatioChange(() => {
     drawRef.current()
@@ -1062,7 +1070,7 @@ function AutomationLane(props: Props) {
           right.start_ms = boundary
           right.duration_ms = rightEnd - boundary
           touched.push(left, right)
-          updatePhonemeReadout(`${left.symbol}/${right.symbol} · ${Math.round(boundary)} ms`)
+          updatePhonemeReadout(`${left.symbol}/${right.symbol} ${Math.round(boundary)} ms`)
         } else if (phonemeDrag.edge === 'start') {
           const first = phonemes[0]
           if (!first) return
@@ -1075,7 +1083,7 @@ function AutomationLane(props: Props) {
           first.start_ms = start
           first.duration_ms = fixedEnd - start
           touched.push(first)
-          updatePhonemeReadout(t('{symbol} onset · {ms} ms', { symbol: first.symbol, ms: Math.round(start) }))
+          updatePhonemeReadout(t('{symbol} onset {ms} ms', { symbol: first.symbol, ms: Math.round(start) }))
         } else {
           const last = phonemes[phonemeDrag.index]
           if (!last) return
@@ -1084,7 +1092,7 @@ function AutomationLane(props: Props) {
           const end = Math.max(minEnd, Math.min(maxEnd, phonemeDrag.originalBoundary + deltaMs))
           last.duration_ms = end - last.start_ms
           touched.push(last)
-          updatePhonemeReadout(t('{symbol} end · {ms} ms', { symbol: last.symbol, ms: Math.round(end) }))
+          updatePhonemeReadout(t('{symbol} end {ms} ms', { symbol: last.symbol, ms: Math.round(end) }))
         }
         for (const p of touched) p.locked = true
         note.phonemes = phonemes
@@ -1497,9 +1505,57 @@ function AutomationLane(props: Props) {
     props.endTransaction()
   }
 
-  const advancedButton = (key: LaneKey, label: string) => (
-    <button className={lane === key ? 'param-tab active' : 'param-tab'} onClick={() => { setTab(key === 'pitch_cents' ? 'pitch' : key === 'dynamic' ? 'dynamic' : 'advanced'); setLane(key) }}>{label}</button>
-  )
+  function smoothCurrentLane() {
+    if (laneLockedByFreeze || !props.track) return
+    const trackId = props.track.id
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === trackId)
+      if (!track) return
+      const pts = [...pointsFor(track, lane)].sort((a, b) => a.ticks - b.ticks)
+      if (pts.length < 3) return
+      const smoothed = pts.map((pt, idx) => {
+        if (idx === 0 || idx === pts.length - 1) return { ...pt }
+        if (selection && (pt.ticks < selection.start || pt.ticks > selection.end)) return { ...pt }
+        const avg = (pts[idx - 1].value + pt.value * 2 + pts[idx + 1].value) / 4
+        return { ...pt, value: avg }
+      })
+      writeVocalAutomationLanePoints(track, props.clipId, lane, smoothed)
+    }, false)
+  }
+
+  function resetCurrentLane() {
+    if (laneLockedByFreeze || !props.track) return
+    const trackId = props.track.id
+    props.updateProject(project => {
+      const track = project.tracks.find(item => item.id === trackId)
+      if (!track) return
+      if (selection && selection.end > selection.start) {
+        const remaining = pointsFor(track, lane).filter(pt => pt.ticks < selection.start || pt.ticks > selection.end)
+        writeVocalAutomationLanePoints(track, props.clipId, lane, remaining)
+      } else {
+        writeVocalAutomationLanePoints(track, props.clipId, lane, [])
+      }
+    }, false)
+    setGlobalOffsetPct(0)
+    prevGlobalPctRef.current = 0
+  }
+
+  const advancedButton = (key: LaneKey, label: string) => {
+    const hasPoints = Boolean(props.track && pointsFor(props.track, key).length > 0)
+    return (
+      <button
+        className={`param-tab ${lane === key && tab !== 'breath' ? 'active' : ''} ${hasPoints ? 'has-points' : ''}`}
+        onClick={() => {
+          setTab(key === 'pitch_cents' ? 'pitch' : key === 'dynamic' ? 'dynamic' : 'advanced')
+          setLane(key)
+          if (props.collapsed && props.onToggleCollapsed) props.onToggleCollapsed()
+        }}
+      >
+        <span>{label}</span>
+        {hasPoints && <i className="param-tab-dot" aria-hidden="true" />}
+      </button>
+    )
+  }
 
 
   const keyDownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
@@ -1656,7 +1712,8 @@ function AutomationLane(props: Props) {
   }
 
   return (
-    <section className="automation-panel v2-automation-panel" onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
+    <section className={`automation-panel v2-automation-panel ${props.collapsed ? 'is-collapsed' : ''}`} onPointerEnter={() => { automationHoverRef.current = true }} onPointerLeave={() => { automationHoverRef.current = false }}>
+      {!props.collapsed && (
       <div className="automation-canvas-wrap">
         <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onContextMenu={e => e.preventDefault()} />
         {tab !== 'breath' && (
@@ -1667,7 +1724,7 @@ function AutomationLane(props: Props) {
             onPointerCancel={cancelGlobalPointerTx}
           >
             <DawKnob
-              size={30}
+              size={34}
               bipolar
               min={-100}
               max={100}
@@ -1677,7 +1734,7 @@ function AutomationLane(props: Props) {
               label={t('Global')}
               ariaLabel={t('Global expression offset')}
               disabled={laneLockedByFreeze}
-              title={laneLockedByFreeze && props.track ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name }) : undefined}
+              title={laneLockedByFreeze && props.track ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name }) : t('Global expression offset (double-click to reset)')}
               formatValue={v => `${v >= 0 ? '+' : ''}${Math.round(v)}%`}
               onChange={applyGlobalOffset}
               onCommit={finishGlobalPointerTx}
@@ -1686,7 +1743,7 @@ function AutomationLane(props: Props) {
           </div>
         )}
         {tab === 'breath' && selectedBreath && (
-          <div className="breath-inspector" title={t('Honest post-render shaping of real donor aspiration; not neural breath synthesis')}>
+          <div className="breath-inspector" title={t('Post-render breath shaping')}>
             <span>{t('Intensity')}</span>
             <span
               className="breath-slider-wrap"
@@ -1707,7 +1764,7 @@ function AutomationLane(props: Props) {
                 onCommit={finishBreathPointerTx}
               />
             </span>
-            <span className="breath-value">{Math.round((selectedBreath.intensity ?? 1) * 100)}%</span>
+            <span className="breath-value mono">{Math.round((selectedBreath.intensity ?? 1) * 100)}%</span>
             <DawSelect
               compact
               ariaLabel={t('Breath timbre')}
@@ -1723,13 +1780,27 @@ function AutomationLane(props: Props) {
           </div>
         )}
       </div>
+      )}
       <div className="automation-header v2-auto-bottom-bar">
         <div className="v2-auto-left-meta">
-          {selection && tab !== 'breath' && <span className="v2-sel-ticks">{Math.round(selection.end - selection.start)}t</span>}
+          {props.onToggleCollapsed && (
+            <button
+              type="button"
+              className="v2-auto-collapse-btn"
+              title={props.collapsed ? t('Expand expression curves') : t('Collapse expression curves')}
+              aria-label={props.collapsed ? t('Expand expression curves') : t('Collapse expression curves')}
+              aria-expanded={!props.collapsed}
+              onClick={props.onToggleCollapsed}
+            >
+              {props.collapsed ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+              <span>{t('Curves')}</span>
+            </button>
+          )}
+          {selection && tab !== 'breath' && <span className="v2-sel-ticks mono">{Math.round(selection.end - selection.start)}t</span>}
           {automationClipboardError && <span className="automation-clipboard-error" role="alert">{automationClipboardError}</span>}
         </div>
         <div className="tool-group v2-auto-pill-dock">
-          <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => setTab('breath')}>{t('Breath & Phoneme')}</button>
+          <button className={tab === 'breath' ? 'param-tab active' : 'param-tab'} onClick={() => { setTab('breath'); if (props.collapsed && props.onToggleCollapsed) props.onToggleCollapsed() }}>{t('Breath & Phoneme')}</button>
           <span className="v2-pill-sep" aria-hidden="true" />
           {advancedButton('dynamic', t('Dynamic'))}
           {advancedButton('pitch_cents', t('Pitch'))}
@@ -1741,7 +1812,7 @@ function AutomationLane(props: Props) {
           {advancedButton('volume', t('Volume'))}
           {advancedButton('pan', t('Pan'))}
         </div>
-        {tab === 'breath' ? (
+        {!props.collapsed && (tab === 'breath' ? (
           <div className="breath-actions v2-auto-tools">
             {phonemeReadout && <span className="phoneme-readout">{phonemeReadout}</span>}
             <button className="tiny-button" disabled={laneLockedByFreeze} onClick={addAllBreaths}>{t('Add all breaths')}</button>
@@ -1752,11 +1823,13 @@ function AutomationLane(props: Props) {
             <button className={tool === 'line' ? 'tool active' : 'tool'} onClick={() => setTool('line')}>{t('Line')}</button>
             <button className={tool === 'erase' ? 'tool active' : 'tool'} onClick={() => setTool('erase')}>{t('Erase')}</button>
             <span className="v2-pill-sep" aria-hidden="true" />
-            {selection && <button className="tool" title={t('Copy selected automation segment (Ctrl/⌘+C)')} onClick={copyAutomationSelection}>{t('Copy')}</button>}
-            <button className="tool" title={automationPasteProblem(automationClipboardRef.current) || t('Paste copied automation at playhead (Ctrl/⌘+V); validates system clipboard first')} onClick={() => void pasteAutomationClipboard()}>{t('Paste')}</button>
+            <button className="tool" disabled={!selection} title={t('Copy selected automation segment')} onClick={copyAutomationSelection}>{t('Copy')}</button>
+            <button className="tool" title={automationPasteProblem(automationClipboardRef.current) || t('Paste copied automation at playhead')} onClick={() => void pasteAutomationClipboard()}>{t('Paste')}</button>
+            <button className="tool" disabled={laneLockedByFreeze || !props.track || pointsFor(props.track, lane).length < 3} title={t('Smooth automation curve points')} onClick={smoothCurrentLane}>{t('Smooth')}</button>
+            <button className="tool" disabled={laneLockedByFreeze || !props.track || !pointsFor(props.track, lane).length} title={t('Reset automation lane')} onClick={resetCurrentLane}>{t('Reset')}</button>
             {selection && <button className="tool" title={t('Delete points inside selected automation range')} onClick={deleteAutomationSelection}>{t('Delete')}</button>}
           </div>
-        )}
+        ))}
       </div>
     </section>
   )

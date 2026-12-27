@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useI18n } from '../i18n'
-import { SCALE_ROOT_NAMES, SCALE_TYPES, scaleTypeLabel } from '../scales'
+import { SCALE_TYPES, rootNamesForKey, scaleTypeLabel } from '../scales'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { DawCheckbox, DawSelect } from './daw'
 
@@ -27,7 +27,8 @@ export default function ScaleKeyControls(props: Props) {
 
   useDismissibleLayer(open, () => setOpen(false), rootRef)
 
-  const label = props.mode === 'chord' ? t('Chord') : `${SCALE_ROOT_NAMES[props.root] || 'C'} ${scaleTypeLabel(props.scaleType)}`
+  const rootNames = rootNamesForKey(props.root, props.scaleType)
+  const label = props.mode === 'chord' ? t('Chord') : `${rootNames[props.root] || 'C'} ${scaleTypeLabel(props.scaleType)}`
   return (
     <div className="scale-key-controls" ref={rootRef}>
       <button type="button" aria-label={t('Scale background')} className={props.enabled ? 'scale-key-toggle active' : 'scale-key-toggle'} title={t('Toggle scale/chord background highlighting')} onClick={props.onToggleEnabled}>{label}</button>
@@ -53,7 +54,7 @@ export default function ScaleKeyControls(props: Props) {
                   compact
                   ariaLabel={t('Scale root')}
                   value={String(props.root)}
-                  options={SCALE_ROOT_NAMES.map((name, index) => ({ value: String(index), label: name }))}
+                  options={rootNames.map((name, index) => ({ value: String(index), label: name }))}
                   onChange={value => props.onRootChange(Number(value))}
                 />
               </label>

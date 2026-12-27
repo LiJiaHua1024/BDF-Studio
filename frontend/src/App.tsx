@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { AlertTriangle, Check, Copy, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Cpu, Maximize2, Minimize2, X } from 'lucide-react'
 import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
 import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
 import { subscribeServerEvents, subscribeServerReconnect } from './eventStream'
@@ -25,11 +25,11 @@ import TransportBar from './components/TransportBar'
 import { BdfStudioMark } from './components/DesktopWindowChrome'
 import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
 import ShortcutHelp from './components/ShortcutHelp'
-import { DawModal, dawConfirm } from './components/daw'
+import { DawModal, DawSelect, dawConfirm } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale, vocalRenderPathUsableForPlayback } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
-import { normalizeStoredScaleRoot } from './scales'
+import { normalizeStoredScaleRoot, projectKeySignature, rootNamesForKey, SCALE_TYPES, setProjectKeySignature } from './scales'
 import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BusTrack, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
@@ -1424,8 +1424,33 @@ export default function App() {
   const [followSuspended, setFollowSuspended] = useState(false)
   const followSuspendedRef = useRef(followSuspended)
   followSuspendedRef.current = followSuspended
-  const [globalTracksVisible, setGlobalTracksVisible] = useState(() => safeStorageGet('bdf_studio_global_tracks') !== 'off')
+  const [trackHeaderWidth, setTrackHeaderWidth] = useState(() => safeStorageGetInt('bdf_studio_track_header_width', 196, 156, 280))
+  const handleResizeTrackHeader = useCallback((next: number) => {
+    const clamped = Math.max(156, Math.min(280, Math.round(next)))
+    setTrackHeaderWidth(clamped)
+    safeStorageSet('bdf_studio_track_header_width', String(clamped))
+  }, [])
+  const [, setGlobalTracksVisible] = useState(() => safeStorageGet('bdf_studio_global_tracks') === 'on')
+  const [tempoLaneOpen, setTempoLaneOpen] = useState(() => safeStorageGet('bdf_studio_tempo_lane') === 'on' || safeStorageGet('bdf_studio_global_tracks') === 'on')
+  const [signatureLaneOpen, setSignatureLaneOpen] = useState(() => safeStorageGet('bdf_studio_signature_lane') === 'on' || safeStorageGet('bdf_studio_global_tracks') === 'on')
+  const [chordLaneOpen, setChordLaneOpen] = useState(() => safeStorageGet('bdf_studio_chord_lane') === 'on' || safeStorageGet('bdf_studio_global_tracks') === 'on')
   const [clipEditorVisible, setClipEditorVisible] = useState(() => safeStorageGet('bdf_studio_clip_editor') !== 'hidden')
+  const [clipEditorMaximized, setClipEditorMaximized] = useState(false)
+  const [automationCollapsedPref, setAutomationCollapsedPref] = useState<boolean | null>(() => {
+    const saved = safeStorageGet('bdf_studio_automation_collapsed')
+    if (saved === 'on') return true
+    if (saved === 'off') return false
+    return typeof window !== 'undefined' && window.innerHeight <= 760
+  })
+  const [renderFailedPopoverOpen, setRenderFailedPopoverOpen] = useState(false)
+  const [flashDetected, setFlashDetected] = useState(false)
+  const [flashExperimentalEnabled, setFlashExperimentalEnabled] = useState(() => safeStorageGet('bdf_studio_enable_flash') === 'on')
+  useEffect(() => {
+    const onFlashPref = () => setFlashExperimentalEnabled(safeStorageGet('bdf_studio_enable_flash') === 'on')
+    window.addEventListener('bdf-flash-experimental-change', onFlashPref)
+    return () => window.removeEventListener('bdf-flash-experimental-change', onFlashPref)
+  }, [])
+  const showFlashEntry = Boolean(flashDetected || flashExperimentalEnabled)
   const [studioDrawerTab, setStudioDrawerTab] = useState<StudioDrawerTab | null>(null)
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false)
   const [drawerPinned, setDrawerPinned] = useState(() => safeStorageGet('bdf_studio.studioDrawerPinned') === '1')
@@ -1598,6 +1623,12 @@ export default function App() {
   const [midiClockStatus, setMidiClockStatus] = useState<MidiClockStatusSnapshot>(() => midiClockStatusSnapshot(createMidiClockState()))
   const [handoffExternalAudioHint, setHandoffExternalAudioHint] = useState<{ fileName: string; path: string; receivedAt: number } | null>(null)
   const [mixerOpen, setMixerOpen] = useState(() => safeStorageGet('bdf_studio_mixer_open') === 'on')
+  const [mixerHeight, setMixerHeight] = useState(() => safeStorageGetInt('bdf_studio_mixer_height', 348, 260, 500))
+  const handleResizeMixerHeight = useCallback((nextHeight: number) => {
+    const clamped = Math.max(236, Math.min(480, Math.round(nextHeight)))
+    setMixerHeight(clamped)
+    safeStorageSet('bdf_studio_mixer_height', String(clamped))
+  }, [])
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([])
   const [inputMonitorStates, setInputMonitorStates] = useState<Record<string, { active: boolean; error: string }>>({})
   const inputMonitorGraphsRef = useRef<Map<string, { ctx: AudioContext; stream: MediaStream; source: MediaStreamAudioSourceNode; chainInput: AudioNode; inputRoutingNodes: AudioNode[]; gain: GainNode; panner: StereoPannerNode; analyser: AnalyserNode; effectNodes: AudioNode[]; effectSignature: string; failedEffectSignature?: string; meterOwner: object }>>(new Map())
@@ -2181,6 +2212,7 @@ export default function App() {
         api.systemInstallStatus().then(status => { if (!cancelled) setInstallState(status) }).catch(() => {})
         api.listVoices().then(voices => { if (!cancelled) setDefaultVoices(voices) }).catch(() => {})
         api.desktopCapabilities().then(caps => { if (!cancelled) setDesktopCapabilities(caps) }).catch(() => {})
+        api.flashStatus().then(status => { if (!cancelled) setFlashDetected(Boolean(status?.available)) }).catch(() => { if (!cancelled) setFlashDetected(false) })
       } catch (e: any) {
         if (!cancelled) setError(e.message || String(e))
       }
@@ -2553,7 +2585,7 @@ export default function App() {
 
   useEffect(() => {
     if (!project?.title) return
-    updateNativeTitle(project.title ? `${project.title} · BDF Studio` : 'BDF Studio', desktopCapabilities)
+    updateNativeTitle(project.title ? `${project.title} - BDF Studio` : 'BDF Studio', desktopCapabilities)
   }, [project?.title, desktopCapabilities])
 
   useEffect(() => {
@@ -6728,6 +6760,11 @@ export default function App() {
   }, [updateProject, defaultVoices])
 
   const handleDockToggleClipEditor = useCallback(() => {
+    if (mixerOpen) {
+      setMixerOpen(false)
+      if (scoreEditorKind) setClipEditorVisibility(true)
+      return
+    }
     if (audioEditorOpen) {
       setAudioEditorCloseNonce(n => n + 1)
       setAudioEditorOpen(false)
@@ -6736,7 +6773,7 @@ export default function App() {
     } else if (markerAudioClip && selectedTrack) {
       setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
     }
-  }, [audioEditorOpen, scoreEditorKind, clipEditorVisible, markerAudioClip, selectedTrack, markerAudioTarget, setClipEditorVisibility])
+  }, [mixerOpen, audioEditorOpen, scoreEditorKind, clipEditorVisible, markerAudioClip, selectedTrack, markerAudioTarget, setClipEditorVisibility])
 
   const handleDockToggleVideo = useCallback(() => {
     updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)
@@ -6862,188 +6899,324 @@ export default function App() {
         saveError={saveError}
         onRetrySave={() => projectRef.current && void saveProjectNow(projectRef.current)}
       />
-      <div className={`workspace-grid ${mixerOpen ? 'mixer-open' : ''}`} data-studio-drawer={studioDrawerTab ? 'open' : 'closed'}>
-        <TrackList
-          project={project}
-          selectedTrackId={selectedTrack?.id}
-          onSelect={trackId => {
-            setSelectedTrackId(trackId)
-            const chosen = project?.tracks.find(item => item.id === trackId)
-            if (chosen && (chosen.type === 'vocal' || chosen.type === 'midi' || chosen.type === 'ai_instrument')) {
-              setAudioEditorCloseNonce(n => n + 1)
-              setAudioEditorOpen(false)
-              setClipEditorCycleOverride(null)
-            }
-          }}
-          onSelectionChange={setFirstSelectedTrackId}
-          onAddTrack={addTrackByType}
-          onPatchTrack={patchTrack}
-          onCreateVocalDoubles={createVocalDoubles}
-          onCreateHarmony={createHarmony}
-          onFreezeTrack={freezeTrack}
-          onUnfreezeTrack={unfreezeTrack}
-          onBounceInPlace={bounceInPlace}
-          updateProject={updateProject}
-          getTrackLevel={getTrackLevel}
-          getMasterLevel={getMasterLevel}
-          getLoudness={getLoudness}
-          onResetLoudness={resetLoudness}
-          onSoloTrack={soloTrackAce}
-          globalTracksVisible={globalTracksVisible}
-          onGlobalTracksToggle={() => setGlobalTracksVisible(value => { const next = !value; safeStorageSet('bdf_studio_global_tracks', next ? 'on' : 'off'); return next })}
-          chordTrackVisible={project.chord_track?.visible !== false}
-          onChordTrackToggle={() => updateProject(next => { chordTrack(next).visible = !chordTrack(next).visible }, false)}
-          videoTrackVisible={project.video_track?.visible === true}
-          onVideoTrackToggle={() => updateProject(next => { videoTrack(next).visible = !videoTrack(next).visible }, false)}
-          onOpenMixer={() => setMixerOpen(true)}
-          voicePlacementVoiceId={voicePlacement?.id}
-          onVoicePlacementChange={setVoicePlacement}
-        />
-        {mixerOpen && (
-          <MixerPanel
-            project={project}
-            playing={playing}
-            selectedTrackId={selectedTrack?.id}
-            onSelect={setSelectedTrackId}
-            onPatchTrack={patchTrack}
-            onPatchBus={patchBus}
-            onAddBus={addBus}
-            onDeleteBus={deleteBus}
-            onMasterVolume={patchMasterVolume}
-            onChordTrackPatch={patchChordTrack}
-            onVideoTrackPatch={patchVideoTrack}
-            onMasterEffects={patchMasterEffects}
-            onRoomSizeChange={patchRoomSize}
-            onSoloTrack={soloTrackAce}
-            getTrackLevel={getTrackLevel}
-            getMasterLevel={getMasterLevel}
-            getMasterStereoLevels={getMasterStereoLevels}
-            getLoudness={getLoudness}
-            onResetLoudness={resetLoudness}
-            getCompressorMeter={getCompressorMeter}
-            getLimiterMeter={getLimiterMeter}
-            getEqSpectrum={getEqSpectrum}
-            audioInputDevices={audioInputDevices}
-            midiInputDevices={midiInputDevices}
-            midiAccessState={midiAccessState}
-            onConnectMidi={requestMidiDevices}
-            audioInputForTrack={audioInputForTrack}
-            audioInputChannelForTrack={audioInputChannelForTrack}
-            onAudioInputChange={setTrackAudioInput}
-            onAudioInputChannelChange={setTrackAudioInputChannel}
-            inputMonitorActive={trackId => Boolean(inputMonitorStates[trackId]?.active)}
-            inputMonitorError={trackId => inputMonitorStates[trackId]?.error || ''}
-            onInputMonitorToggle={toggleInputMonitor}
-            onPopOut={() => void handlePopOutWindow('mixer')}
-            onProjectAdopted={adoptServerProject}
-            onFlushSave={flushPendingSave}
-            layoutSyncKey={`${globalTracksVisible}:${project.chord_track?.visible !== false}:${project.video_track?.visible === true}:${Boolean(project.video_track?.clip)}`}
-          />
-        )}
-        <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'} ${audioEditorOpen ? 'audio-editor-open' : ''}`}>
-          {globalTracksVisible && (
-            <>
-              <TempoLane
-                project={project}
-                timeline={timeline}
-                playheadTicks={playheadTicks}
-                onTimelineChange={handleUserTimelineChange}
-                beginTransaction={beginTransaction}
-                endTransaction={endTransaction}
-                cancelTransaction={cancelTransaction}
-                updateProject={updateProject}
-              />
-              <SignatureLane
-                project={project}
-                timeline={timeline}
-                playheadTicks={playheadTicks}
-                onTimelineChange={handleUserTimelineChange}
-                beginTransaction={beginTransaction}
-                endTransaction={endTransaction}
-                cancelTransaction={cancelTransaction}
-                updateProject={updateProject}
-              />
-              {project.chord_track?.visible !== false && (
-                <ChordLane
-                  project={project}
-                  timeline={timeline}
-                  playheadTicks={playheadTicks}
-                  onTimelineChange={handleUserTimelineChange}
-                  beginTransaction={beginTransaction}
-                  endTransaction={endTransaction}
-                  cancelTransaction={cancelTransaction}
-                  updateProject={updateProject}
-                />
-              )}
-              {project.video_track?.visible === true && (
-                <VideoLane
-                  project={project}
-                  timeline={timeline}
-                  playheadTicks={playheadTicks}
-                  onTimelineChange={handleUserTimelineChange}
-                  beginTransaction={beginTransaction}
-                  endTransaction={endTransaction}
-                  cancelTransaction={cancelTransaction}
-                  updateProject={updateProject}
-                  onOpenMonitor={() => setVideoMonitorOpen(true)}
-                  onProjectAdopted={adoptServerProject}
-                  onFlushSave={flushPendingSave}
-                />
-              )}
-            </>
-          )}
-          <ArrangementView
-            project={project}
-            renderJobs={jobs}
-            selectedTrackId={selectedTrack?.id}
-            playheadTicks={playheadTicks}
-            editorAnchorTicks={clipEditorAnchorTicks}
-            audioEditorRequest={audioEditorRequest}
-            audioEditorToggleRequest={audioEditorToggleRequest}
-            audioEditorCloseNonce={audioEditorCloseNonce}
-            clipEditorWinnerKind={clipEditorWinner?.kind || null}
-            clipEditorWinnerTrackId={clipEditorWinner?.track.id}
-            clipEditorWinnerClipId={clipEditorWinner?.clipId}
-            clipEditorWinnerRevision={clipEditorWinnerRevision}
-            onAudioEditorOwnerChange={owner => {
-              setAudioEditorOpen(Boolean(owner))
-              setAudioEditorOwner(owner)
-              if (owner) {
-                rememberClipEditorCandidate('audio', owner.trackId, owner.clipId, owner.anchorTicks)
-                setSelectedMidiClipId(undefined)
-                setSelectedVocalClipId(undefined)
-                setClipEditorCycleOverride(null)
+      <div
+        className={`workspace-grid ${mixerOpen ? 'mixer-open' : ''} ${clipEditorMaximized ? 'editor-maximized' : ''}`}
+        data-studio-drawer={studioDrawerTab ? 'open' : 'closed'}
+        style={{ '--bdf-track-header-w': `${trackHeaderWidth}px` } as CSSProperties}
+      >
+        <main className={`center-workspace ${contextualClipEditorVisible ? '' : 'editor-collapsed'} ${audioEditorOpen ? 'audio-editor-open' : ''} ${clipEditorMaximized ? 'editor-maximized' : ''}`}>
+          {(() => {
+            const keySig = projectKeySignature(project)
+            const rootNames = rootNamesForKey(keySig.root, keySig.scale)
+            const videoOpen = project.video_track?.visible === true
+            const anyGlobalLaneOpen = tempoLaneOpen || signatureLaneOpen || (chordLaneOpen && project.chord_track?.visible !== false) || videoOpen
+            const toggleAllGlobal = () => {
+              const next = !anyGlobalLaneOpen
+              setGlobalTracksVisible(next)
+              setTempoLaneOpen(next)
+              setSignatureLaneOpen(next)
+              setChordLaneOpen(next)
+              safeStorageSet('bdf_studio_global_tracks', next ? 'on' : 'off')
+              safeStorageSet('bdf_studio_tempo_lane', next ? 'on' : 'off')
+              safeStorageSet('bdf_studio_signature_lane', next ? 'on' : 'off')
+              safeStorageSet('bdf_studio_chord_lane', next ? 'on' : 'off')
+              if (next && project.chord_track?.visible === false) {
+                updateProject(proj => { chordTrack(proj).visible = true }, false)
               }
-            }}
-            audioEditorDock={audioEditorDockNode}
-            onSelect={setSelectedTrackId}
-            onSeek={seekTransport}
-            beginTransaction={beginTransaction}
-            endTransaction={endTransaction}
-            cancelTransaction={cancelTransaction}
-            updateProject={updateProject}
-            timeline={timeline}
-            onTimelineChange={handleUserTimelineChange}
-            repaintRange={repaintRange}
-            onRepaintRange={setRepaintRange}
-            loopRange={loopRange}
-            loopEnabled={loopEnabled}
-            onLoopRange={setArrangementLoop}
-            onLoopToggle={toggleLoop}
-            onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
-            onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedVocalClipId(undefined); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('midi', trackId, clipId); setClipEditorCycleOverride(null) }}
-            onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedMidiClipId(undefined); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('vocal', trackId, clipId); setClipEditorCycleOverride(null) }}
-            selectedMidiClipId={selectedMidiClipId}
-            selectedVocalClipId={activeVocalClip?.id}
-            onOpenEditor={() => setClipEditorVisibility(true)}
-            onScoreSelectionChange={setArrangementScoreSelection}
-            voicePlacement={voicePlacement}
-            onVoicePlacementChange={setVoicePlacement}
-            onProjectAdopted={adoptServerProject}
-            onFlushSave={flushPendingSave}
-            onBounceInPlace={bounceInPlace}
-          />
-          {contextualClipEditorVisible ? (() => {
+            }
+            return (
+              <>
+                <div className="global-lanes-bar" role="toolbar" aria-label={t('Global tracks and project key')}>
+                  <div className="global-lanes-bar-key" style={{ width: trackHeaderWidth, minWidth: trackHeaderWidth }}>
+                    <span className="global-key-label">{t('Key')}</span>
+                    <DawSelect
+                      compact
+                      ariaLabel={t('Project key root')}
+                      value={String(keySig.root)}
+                      onChange={value => {
+                        const root = Number(value)
+                        if (!Number.isFinite(root)) return
+                        safeStorageSet('bdf_studio_scale_root', String(root))
+                        updateProject(proj => { setProjectKeySignature(proj, root, keySig.scale) }, false, false, 'project-key-signature')
+                      }}
+                      options={rootNames.map((name, idx) => ({ value: String(idx), label: name }))}
+                    />
+                    <DawSelect
+                      compact
+                      ariaLabel={t('Project scale')}
+                      value={keySig.scale}
+                      onChange={value => {
+                        safeStorageSet('bdf_studio_scale_type', value)
+                        updateProject(proj => { setProjectKeySignature(proj, keySig.root, value) }, false, false, 'project-key-signature')
+                      }}
+                      options={SCALE_TYPES.slice(0, 2).map(([id, label]) => ({ value: id, label: t(label) }))}
+                    />
+                  </div>
+                  <div className="global-lanes-bar-pills">
+                    <button
+                      type="button"
+                      className={`global-lane-pill ${tempoLaneOpen ? 'active' : ''}`}
+                      aria-pressed={tempoLaneOpen}
+                      onClick={() => setTempoLaneOpen(v => { const next = !v; safeStorageSet('bdf_studio_tempo_lane', next ? 'on' : 'off'); return next })}
+                    >
+                      {t('Tempo')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`global-lane-pill ${signatureLaneOpen ? 'active' : ''}`}
+                      aria-pressed={signatureLaneOpen}
+                      onClick={() => setSignatureLaneOpen(v => { const next = !v; safeStorageSet('bdf_studio_signature_lane', next ? 'on' : 'off'); return next })}
+                    >
+                      {t('Signature')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`global-lane-pill ${chordLaneOpen && project.chord_track?.visible !== false ? 'active' : ''}`}
+                      aria-pressed={chordLaneOpen && project.chord_track?.visible !== false}
+                      onClick={() => {
+                        const next = !(chordLaneOpen && project.chord_track?.visible !== false)
+                        setChordLaneOpen(next)
+                        safeStorageSet('bdf_studio_chord_lane', next ? 'on' : 'off')
+                        if (next && project.chord_track?.visible === false) {
+                          updateProject(proj => { chordTrack(proj).visible = true }, false)
+                        }
+                      }}
+                    >
+                      {t('Chords')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`global-lane-pill ${videoOpen ? 'active' : ''}`}
+                      aria-pressed={videoOpen}
+                      onClick={() => updateProject(proj => { videoTrack(proj).visible = !videoTrack(proj).visible }, false)}
+                    >
+                      {t('Video')}
+                    </button>
+                  </div>
+                </div>
+                {tempoLaneOpen && (
+                  <TempoLane
+                    project={project}
+                    timeline={timeline}
+                    playheadTicks={playheadTicks}
+                    labelWidth={trackHeaderWidth}
+                    onTimelineChange={handleUserTimelineChange}
+                    beginTransaction={beginTransaction}
+                    endTransaction={endTransaction}
+                    cancelTransaction={cancelTransaction}
+                    updateProject={updateProject}
+                  />
+                )}
+                {signatureLaneOpen && (
+                  <SignatureLane
+                    project={project}
+                    timeline={timeline}
+                    playheadTicks={playheadTicks}
+                    labelWidth={trackHeaderWidth}
+                    onTimelineChange={handleUserTimelineChange}
+                    beginTransaction={beginTransaction}
+                    endTransaction={endTransaction}
+                    cancelTransaction={cancelTransaction}
+                    updateProject={updateProject}
+                  />
+                )}
+                {chordLaneOpen && project.chord_track?.visible !== false && (
+                  <ChordLane
+                    project={project}
+                    timeline={timeline}
+                    playheadTicks={playheadTicks}
+                    labelWidth={trackHeaderWidth}
+                    onTimelineChange={handleUserTimelineChange}
+                    beginTransaction={beginTransaction}
+                    endTransaction={endTransaction}
+                    cancelTransaction={cancelTransaction}
+                    updateProject={updateProject}
+                  />
+                )}
+                {videoOpen && (
+                  <VideoLane
+                    project={project}
+                    timeline={timeline}
+                    playheadTicks={playheadTicks}
+                    labelWidth={trackHeaderWidth}
+                    onTimelineChange={handleUserTimelineChange}
+                    beginTransaction={beginTransaction}
+                    endTransaction={endTransaction}
+                    cancelTransaction={cancelTransaction}
+                    updateProject={updateProject}
+                    onOpenMonitor={() => setVideoMonitorOpen(true)}
+                    onProjectAdopted={adoptServerProject}
+                    onFlushSave={flushPendingSave}
+                  />
+                )}
+                <div className="arrangement-split">
+                  <TrackList
+                    project={project}
+                    selectedTrackId={selectedTrack?.id}
+                    headerWidth={trackHeaderWidth}
+                    onResizeWidth={handleResizeTrackHeader}
+                    onSelect={trackId => {
+                      setSelectedTrackId(trackId)
+                      const chosen = project?.tracks.find(item => item.id === trackId)
+                      if (chosen && (chosen.type === 'vocal' || chosen.type === 'midi' || chosen.type === 'ai_instrument')) {
+                        setAudioEditorCloseNonce(n => n + 1)
+                        setAudioEditorOpen(false)
+                        setClipEditorCycleOverride(null)
+                      }
+                    }}
+                    onSelectionChange={setFirstSelectedTrackId}
+                    onAddTrack={addTrackByType}
+                    onPatchTrack={patchTrack}
+                    onCreateVocalDoubles={createVocalDoubles}
+                    onCreateHarmony={createHarmony}
+                    onFreezeTrack={freezeTrack}
+                    onUnfreezeTrack={unfreezeTrack}
+                    onBounceInPlace={bounceInPlace}
+                    updateProject={updateProject}
+                    getTrackLevel={getTrackLevel}
+                    getMasterLevel={getMasterLevel}
+                    getLoudness={getLoudness}
+                    onResetLoudness={resetLoudness}
+                    onSoloTrack={soloTrackAce}
+                    globalTracksVisible={anyGlobalLaneOpen}
+                    onGlobalTracksToggle={toggleAllGlobal}
+                    chordTrackVisible={chordLaneOpen && project.chord_track?.visible !== false}
+                    onChordTrackToggle={() => {
+                      const next = !(chordLaneOpen && project.chord_track?.visible !== false)
+                      setChordLaneOpen(next)
+                      safeStorageSet('bdf_studio_chord_lane', next ? 'on' : 'off')
+                      if (next && project.chord_track?.visible === false) {
+                        updateProject(proj => { chordTrack(proj).visible = true }, false)
+                      }
+                    }}
+                    videoTrackVisible={videoOpen}
+                    onVideoTrackToggle={() => updateProject(proj => { videoTrack(proj).visible = !videoTrack(proj).visible }, false)}
+                    onOpenMixer={() => setMixerOpen(true)}
+                    voicePlacementVoiceId={voicePlacement?.id}
+                    onVoicePlacementChange={setVoicePlacement}
+                  />
+                  <ArrangementView
+                    project={project}
+                    renderJobs={jobs}
+                    selectedTrackId={selectedTrack?.id}
+                    playheadTicks={playheadTicks}
+                    editorAnchorTicks={clipEditorAnchorTicks}
+                    audioEditorRequest={audioEditorRequest}
+                    audioEditorToggleRequest={audioEditorToggleRequest}
+                    audioEditorCloseNonce={audioEditorCloseNonce}
+                    clipEditorWinnerKind={clipEditorWinner?.kind || null}
+                    clipEditorWinnerTrackId={clipEditorWinner?.track.id}
+                    clipEditorWinnerClipId={clipEditorWinner?.clipId}
+                    clipEditorWinnerRevision={clipEditorWinnerRevision}
+                    onAudioEditorOwnerChange={owner => {
+                      setAudioEditorOpen(Boolean(owner))
+                      setAudioEditorOwner(owner)
+                      if (owner) {
+                        rememberClipEditorCandidate('audio', owner.trackId, owner.clipId, owner.anchorTicks)
+                        setSelectedMidiClipId(undefined)
+                        setSelectedVocalClipId(undefined)
+                        setClipEditorCycleOverride(null)
+                      }
+                    }}
+                    audioEditorDock={audioEditorDockNode}
+                    onSelect={setSelectedTrackId}
+                    onSeek={seekTransport}
+                    beginTransaction={beginTransaction}
+                    endTransaction={endTransaction}
+                    cancelTransaction={cancelTransaction}
+                    updateProject={updateProject}
+                    timeline={timeline}
+                    onTimelineChange={handleUserTimelineChange}
+                    repaintRange={repaintRange}
+                    onRepaintRange={setRepaintRange}
+                    loopRange={loopRange}
+                    loopEnabled={loopEnabled}
+                    onLoopRange={setArrangementLoop}
+                    onLoopToggle={toggleLoop}
+                    onSelectClip={clip => changeSourceAudio(clip.path, clip.id)}
+                    onSelectMidiClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedMidiClipId(clipId); setSelectedVocalClipId(undefined); setSelectedMidiClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('midi', trackId, clipId); setClipEditorCycleOverride(null) }}
+                    onSelectVocalClip={(trackId, clipId) => { setSelectedTrackId(trackId); setSelectedVocalClipId(clipId); setSelectedMidiClipId(undefined); setSelectedVocalClipAnchorTicks(clipEditorAnchorTicks); rememberClipEditorCandidate('vocal', trackId, clipId); setClipEditorCycleOverride(null) }}
+                    selectedMidiClipId={selectedMidiClipId}
+                    selectedVocalClipId={activeVocalClip?.id}
+                    onOpenEditor={() => setClipEditorVisibility(true)}
+                    onScoreSelectionChange={setArrangementScoreSelection}
+                    voicePlacement={voicePlacement}
+                    onVoicePlacementChange={setVoicePlacement}
+                    onProjectAdopted={adoptServerProject}
+                    onFlushSave={flushPendingSave}
+                    onBounceInPlace={bounceInPlace}
+                  />
+                </div>
+              </>
+            )
+          })()}
+          {mixerOpen ? (
+            <div className="v2-mixer-bottom-dock" style={{ height: mixerHeight }}>
+              <div
+                className="v2-mixer-resizer"
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label={t('Drag to resize mixer height')}
+                onPointerDown={event => {
+                  if (event.button !== 0) return
+                  event.preventDefault()
+                  const startY = event.clientY
+                  const startH = mixerHeight
+                  const onMove = (moveEvent: PointerEvent) => {
+                    handleResizeMixerHeight(startH + (startY - moveEvent.clientY))
+                  }
+                  const onUp = () => {
+                    window.removeEventListener('pointermove', onMove)
+                    window.removeEventListener('pointerup', onUp)
+                    window.removeEventListener('pointercancel', onUp)
+                  }
+                  window.addEventListener('pointermove', onMove)
+                  window.addEventListener('pointerup', onUp)
+                  window.addEventListener('pointercancel', onUp)
+                }}
+              />
+              <MixerPanel
+                project={project}
+                playing={playing}
+                selectedTrackId={selectedTrack?.id}
+                onSelect={setSelectedTrackId}
+                onPatchTrack={patchTrack}
+                onPatchBus={patchBus}
+                onAddBus={addBus}
+                onDeleteBus={deleteBus}
+                onMasterVolume={patchMasterVolume}
+                onChordTrackPatch={patchChordTrack}
+                onVideoTrackPatch={patchVideoTrack}
+                onMasterEffects={patchMasterEffects}
+                onRoomSizeChange={patchRoomSize}
+                onSoloTrack={soloTrackAce}
+                getTrackLevel={getTrackLevel}
+                getMasterLevel={getMasterLevel}
+                getMasterStereoLevels={getMasterStereoLevels}
+                getLoudness={getLoudness}
+                onResetLoudness={resetLoudness}
+                getCompressorMeter={getCompressorMeter}
+                getLimiterMeter={getLimiterMeter}
+                getEqSpectrum={getEqSpectrum}
+                audioInputDevices={audioInputDevices}
+                midiInputDevices={midiInputDevices}
+                midiAccessState={midiAccessState}
+                onConnectMidi={requestMidiDevices}
+                audioInputForTrack={audioInputForTrack}
+                audioInputChannelForTrack={audioInputChannelForTrack}
+                onAudioInputChange={setTrackAudioInput}
+                onAudioInputChannelChange={setTrackAudioInputChannel}
+                inputMonitorActive={trackId => Boolean(inputMonitorStates[trackId]?.active)}
+                inputMonitorError={trackId => inputMonitorStates[trackId]?.error || ''}
+                onInputMonitorToggle={toggleInputMonitor}
+                onPopOut={() => void handlePopOutWindow('mixer')}
+                onClose={() => setMixerOpen(false)}
+                onProjectAdopted={adoptServerProject}
+                onFlushSave={flushPendingSave}
+                layoutSyncKey={`${tempoLaneOpen}:${signatureLaneOpen}:${chordLaneOpen}:${project.video_track?.visible === true}:${Boolean(project.video_track?.clip)}`}
+              />
+            </div>
+          ) : contextualClipEditorVisible ? (() => {
             const effectiveClipWinner = (playing && activeVocalClip && clipEditorTrack?.type === 'vocal' && (!clipEditorWinner || clipEditorWinner.kind === 'vocal'))
               ? {
                   kind: 'vocal' as const,
@@ -7077,18 +7250,30 @@ export default function App() {
               </>
             )
             const clipHeaderSuffix = (
-              <button
-                type="button"
-                className="editor-visibility-toggle v2-clip-close-btn"
-                title={scoreEditorKind ? t('Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen').split('Shift+Tab').join(bindingHint('app.toggle-clip-editor')) : t('Close Clip Editor')}
-                aria-label={t('Close Clip Editor')}
-                onClick={() => {
-                  if (scoreEditorKind) setClipEditorVisibility(false)
-                  else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
-                }}
-              >
-                <X size={14} strokeWidth={1.9} aria-hidden="true" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`v2-clip-close-btn ${clipEditorMaximized ? 'active' : ''}`}
+                  title={clipEditorMaximized ? t('Restore editor height') : t('Maximize editor')}
+                  aria-label={clipEditorMaximized ? t('Restore editor height') : t('Maximize editor')}
+                  onClick={() => setClipEditorMaximized(v => !v)}
+                >
+                  {clipEditorMaximized ? <Minimize2 size={13} strokeWidth={1.85} aria-hidden="true" /> : <Maximize2 size={13} strokeWidth={1.85} aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  className="editor-visibility-toggle v2-clip-close-btn"
+                  title={scoreEditorKind ? t('Hide Clip Editor (Shift+Tab); double-click a vocal or MIDI clip to reopen').split('Shift+Tab').join(bindingHint('app.toggle-clip-editor')) : t('Close Clip Editor')}
+                  aria-label={t('Close Clip Editor')}
+                  onClick={() => {
+                    setClipEditorMaximized(false)
+                    if (scoreEditorKind) setClipEditorVisibility(false)
+                    else if (markerAudioClip && selectedTrack) setAudioEditorToggleRequest({ trackId: markerAudioTarget?.track.id || selectedTrack.id, clipId: markerAudioClip.id, nonce: Date.now() })
+                  }}
+                >
+                  <X size={14} strokeWidth={1.9} aria-hidden="true" />
+                </button>
+              </>
             )
             return (
               <div
@@ -7170,7 +7355,7 @@ export default function App() {
                               data-testid="piano-vocal-render-progress"
                               className="v2-vocal-status-pill is-running"
                               onClick={() => setStudioDrawerTab('jobs')}
-                              title={`${formatRuntimeMessage(trackJob.message, locale) || t('View render jobs')} · ${percent}%`}
+                              title={`${formatRuntimeMessage(trackJob.message, locale) || t('View render jobs')} (${percent}%)`}
                             >
                               <span>{trackJob.status === 'queued' ? t('Render queued…') : t('Rendering AI… {percent}%', { percent })}</span>
                               <i className="v2-vocal-status-progress" aria-hidden="true"><b style={{ width: `${percent}%` }} /></i>
@@ -7178,16 +7363,71 @@ export default function App() {
                           )
                         }
                         if (trackJob?.status === 'failed') {
+                          const reasonText = formatRuntimeMessage(trackJob.error || trackJob.message, locale) || t('Vocal synthesis failed')
                           return (
-                            <button
-                              type="button"
-                              className="v2-vocal-status-pill is-error"
-                              onClick={() => setStudioDrawerTab(classifyRenderFailure(trackJob.error, { vocalEngineReady: diagnostics ? vocalEngineReady : undefined, musicEngineReady: diagnostics ? musicEngineReady : undefined }).actionKind === 'open_jobs' ? 'jobs' : 'system')}
-                              title={formatRuntimeMessage(trackJob.error || trackJob.message, locale)}
-                            >
-                              <AlertTriangle size={11} aria-hidden="true" />
-                              <span>{t('Render Failed')}</span>
-                            </button>
+                            <div className="v2-render-failed-wrap">
+                              <button
+                                type="button"
+                                className="v2-vocal-status-pill is-error"
+                                aria-expanded={renderFailedPopoverOpen}
+                                onClick={() => setRenderFailedPopoverOpen(open => !open)}
+                                title={reasonText}
+                              >
+                                <AlertTriangle size={11} aria-hidden="true" />
+                                <span>{t('Render Failed')}</span>
+                              </button>
+                              {renderFailedPopoverOpen && (
+                                <div className="v2-render-failed-popover" role="dialog" aria-label={t('Render failure details')}>
+                                  <div className="v2-render-failed-head">
+                                    <strong>{t('Vocal render failed')}</strong>
+                                    <button type="button" aria-label={t('Dismiss')} onClick={() => setRenderFailedPopoverOpen(false)}><X size={12} aria-hidden="true" /></button>
+                                  </div>
+                                  <p className="v2-render-failed-reason">{reasonText}</p>
+                                  <div className="v2-render-failed-actions">
+                                    <button
+                                      type="button"
+                                      className="bdf-btn primary"
+                                      onClick={() => {
+                                        setRenderFailedPopoverOpen(false)
+                                        void triggerVocalRender(clipEditorTrack.id).catch((err: any) => {
+                                          const raw = err?.message || String(err)
+                                          setRenderAlert({ message: formatRuntimeMessage(raw, locale) || raw, rawError: raw, actionKind: 'open_jobs' })
+                                        })
+                                      }}
+                                    >
+                                      {t('Retry render')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="bdf-btn"
+                                      onClick={() => {
+                                        setRenderFailedPopoverOpen(false)
+                                        updateProject(proj => {
+                                          const trk = proj.tracks.find(item => item.id === clipEditorTrack.id)
+                                          if (!trk) return
+                                          for (const note of trk.notes) {
+                                            note.phonemes = []
+                                            ;(note as any).phonemes_locked = false
+                                          }
+                                        }, false)
+                                      }}
+                                    >
+                                      {t('Reset pronunciation')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="bdf-btn"
+                                      onClick={() => {
+                                        setRenderFailedPopoverOpen(false)
+                                        setStudioDrawerTab('jobs')
+                                      }}
+                                    >
+                                      {t('View Jobs')}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           )
                         }
                         if (!activeNotes.length) return null
@@ -7197,10 +7437,10 @@ export default function App() {
                               type="button"
                               className="v2-vocal-status-pill is-preview"
                               onClick={() => setStudioDrawerTab('system')}
-                              title={t('Live melody preview active · Install AI Vocal to sing')}
+                              title={t('Install open DiffSinger voicebank to render vocals')}
                             >
-                              <Sparkles size={11} aria-hidden="true" />
-                              <span>{t('Preview · Install AI Vocal')}</span>
+                              <Cpu size={11} aria-hidden="true" />
+                              <span>{t('Install AI Vocal')}</span>
                             </button>
                           )
                         }
@@ -7216,7 +7456,7 @@ export default function App() {
                               })}
                               title={t('Render vocal')}
                             >
-                              <Sparkles size={11} aria-hidden="true" />
+                              <Cpu size={11} aria-hidden="true" />
                               <span>{t('Render vocal')}</span>
                             </button>
                           )
@@ -7238,6 +7478,13 @@ export default function App() {
                       track={clipEditorTrack}
                       clipId={activeVocalClip?.id}
                       playheadTicks={coarsePlayheadTicks}
+                      collapsed={automationCollapsedPref ?? (clipEditorTrack.notes.length === 0)}
+                      onToggleCollapsed={() => {
+                        const current = automationCollapsedPref ?? (clipEditorTrack.notes.length === 0)
+                        const next = !current
+                        setAutomationCollapsedPref(next)
+                        safeStorageSet('bdf_studio_automation_collapsed', next ? 'on' : 'off')
+                      }}
                       beginTransaction={beginTransaction}
                       endTransaction={endTransaction}
                       cancelTransaction={cancelTransaction}
@@ -7268,7 +7515,12 @@ export default function App() {
               </button>
               {clipEditorWinner && (
                 <button type="button" className="clip-editor-owner-hint" disabled={clipEditorOwnerCandidates.length < 2} title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the active editor clip') : t('Clip Editor owner at the marker line')} onClick={cycleClipEditorWinner}>
-                  {t(clipEditorWinner.kind)} · {clipEditorWinner.track.name} · {clipEditorWinner.clip.name || clipEditorWinner.clip.label || t('clip')}{clipEditorOwnerCandidates.length > 1 ? ` · ${clipEditorWinnerIndex + 1}/${clipEditorOwnerCandidates.length}` : ''}
+                  <span>{t(clipEditorWinner.kind)}</span>
+                  <span className="v2-meta-sep" aria-hidden="true">/</span>
+                  <span>{clipEditorWinner.track.name}</span>
+                  <span className="v2-meta-sep" aria-hidden="true">/</span>
+                  <span>{clipEditorWinner.clip.name || clipEditorWinner.clip.label || t('clip')}</span>
+                  {clipEditorOwnerCandidates.length > 1 && <span className="v2-clip-cycle-pill">{clipEditorWinnerIndex + 1}/{clipEditorOwnerCandidates.length}</span>}
                 </button>
               )}
             </div>
@@ -7279,6 +7531,7 @@ export default function App() {
             clipEditorOpen={contextualClipEditorVisible || audioEditorOpen}
             mixerOpen={mixerOpen}
             videoTrackVisible={project.video_track?.visible === true}
+            showFlashEntry={showFlashEntry}
             onAddTrack={addTrackByType}
             addLayerOpen={addLayerPanelOpen}
             onOpenAddLayer={() => setAddLayerPanelOpen(true)}
@@ -7330,6 +7583,8 @@ export default function App() {
               onPopOutTab={tab => void handlePopOutWindow(tab)}
               uiZoom={uiZoom}
               onUiZoomChange={applyUiZoom}
+              showFlashEntry={showFlashEntry}
+              loopRange={loopRange}
             />
           </div>
         )}
@@ -7338,6 +7593,24 @@ export default function App() {
           project={project}
           jobs={jobs}
           selection={repaintRange}
+          loopRangeSeconds={loopRange && loopRange.end > loopRange.start ? { start: ticksToSeconds(project, loopRange.start), end: ticksToSeconds(project, loopRange.end) } : null}
+          selectedClipRangeSeconds={(() => {
+            const c = activeVocalClip || activeMidiClip
+            if (c && c.duration_ticks > 0) {
+              return { start: ticksToSeconds(project, c.start_ticks), end: ticksToSeconds(project, c.start_ticks + c.duration_ticks) }
+            }
+            const audioClip = selectedTrack?.clips?.find(item => item.id === sourceClipId) || selectedTrack?.clips?.[0]
+            if (audioClip && audioClip.duration_ticks > 0) {
+              return { start: ticksToSeconds(project, audioClip.start_ticks), end: ticksToSeconds(project, audioClip.start_ticks + audioClip.duration_ticks) }
+            }
+            return null
+          })()}
+          projectDurationSeconds={ticksToSeconds(project, Math.max(project.ppq * 16, ...project.tracks.flatMap(trk => [
+            ...(trk.notes || []).map(n => n.start_ticks + n.duration_ticks),
+            ...(trk.clips || []).map(c => c.start_ticks + (c.duration_ticks || 0)),
+            ...(trk.midi_clips || []).map(c => c.start_ticks + (c.duration_ticks || 0)),
+          ])))}
+          onSetSelection={setRepaintRange}
           auditionJobId={addLayerAudition?.jobId || null}
           onClose={closeAddLayerPanel}
           onJobCreated={handleJobCreated}
@@ -7350,6 +7623,25 @@ export default function App() {
           project={project}
           jobs={jobs}
           selection={repaintRange}
+          showFlashEntry={showFlashEntry}
+          loopRangeSeconds={loopRange && loopRange.end > loopRange.start ? { start: ticksToSeconds(project, loopRange.start), end: ticksToSeconds(project, loopRange.end) } : null}
+          selectedClipRangeSeconds={(() => {
+            const c = activeVocalClip || activeMidiClip
+            if (c && c.duration_ticks > 0) {
+              return { start: ticksToSeconds(project, c.start_ticks), end: ticksToSeconds(project, c.start_ticks + c.duration_ticks) }
+            }
+            const audioClip = selectedTrack?.clips?.find(item => item.id === sourceClipId) || selectedTrack?.clips?.[0]
+            if (audioClip && audioClip.duration_ticks > 0) {
+              return { start: ticksToSeconds(project, audioClip.start_ticks), end: ticksToSeconds(project, audioClip.start_ticks + audioClip.duration_ticks) }
+            }
+            return null
+          })()}
+          projectDurationSeconds={ticksToSeconds(project, Math.max(project.ppq * 16, ...project.tracks.flatMap(trk => [
+            ...(trk.notes || []).map(n => n.start_ticks + n.duration_ticks),
+            ...(trk.clips || []).map(c => c.start_ticks + (c.duration_ticks || 0)),
+            ...(trk.midi_clips || []).map(c => c.start_ticks + (c.duration_ticks || 0)),
+          ])))}
+          onSetSelection={setRepaintRange}
           onClose={closeEnhancerPanel}
           onJobCreated={handleJobCreated}
           onFlushSave={flushPendingSave}
@@ -7424,6 +7716,10 @@ export default function App() {
           playheadTicks={playheadTicks}
           loopRange={loopRange}
           jobs={jobs}
+          showComposer={false}
+          showFlashEntry={showFlashEntry}
+          onPlayToggle={playToggle}
+          onSeek={seekTransport}
           onJobCreated={handleJobCreated}
           onFlushSave={flushPendingSave}
           updateProject={updateProject}
@@ -7436,6 +7732,7 @@ export default function App() {
         templates={builtinTemplates}
         busy={firstRunBusy}
         error={firstRunError}
+        showFlashEntry={showFlashEntry}
         onBlank={startFirstRunBlank}
         onDemo={startFirstRunDemo}
         onFlashScore={startFirstRunFlash}
@@ -7464,10 +7761,10 @@ export default function App() {
         {diagnostics && !vocalEngineReady && !setupNudgeDismissed && !firstRunWelcomeOpen && studioDrawerTab === null && installState?.status !== 'running' && (
           <div className={`bdf-setup-nudge ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`} role="status" aria-live="polite">
             <div className="bdf-setup-nudge-head">
-              <Sparkles size={14} aria-hidden="true" />
-              <strong>{t('Live melody preview active · Install AI Vocal to sing')}</strong>
+              <Cpu size={14} aria-hidden="true" />
+              <strong>{t('Install DiffSinger voicebank to sing')}</strong>
             </div>
-            <p>{t('AI vocal engine is not installed yet. Draw notes to hear the live melody preview right away, or install an open DiffSinger voicebank (CPU/GPU) or SoulX-Singer in one click.')}</p>
+            <p>{t('Melody preview is active. Install an open DiffSinger voicebank and vocoder in Setup to render singing vocals on CPU or GPU.')}</p>
             <div className="bdf-setup-nudge-actions">
               <button
                 type="button"

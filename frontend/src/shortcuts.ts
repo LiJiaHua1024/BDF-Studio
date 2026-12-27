@@ -187,6 +187,14 @@ export function formatChord(chord: string): string {
   return chord.replace(/^Mod\+/, 'Ctrl/⌘+').replace(/\+Mod\+/, '+Ctrl/⌘+')
 }
 
+export function formatPlatformChord(chord: string): string {
+  const mac = isMacPlatform()
+  return chord
+    .replace(/^Mod\+/, mac ? '⌘' : 'Ctrl+')
+    .replace(/\+Mod\+/, mac ? '+⌘' : '+Ctrl+')
+    .replace(/Ctrl\/⌘\+/g, mac ? '⌘' : 'Ctrl+')
+}
+
 type Overrides = Record<string, string>
 
 let memoryOverrides: Overrides = {}
