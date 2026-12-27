@@ -79,7 +79,6 @@ from bdf_studio.core.instrument_unison import (
     update_instrument_unison_layer,
 )
 from bdf_studio.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from bdf_studio.core.karaoke_style import patch_project_karaoke_style
 from bdf_studio.core.media_library import (
     delete_media_file,
     delete_smart_collection,
@@ -117,6 +116,11 @@ from bdf_studio.core.models import (
     set_project_room_size,
 )
 from bdf_studio.core.musicxml_imports import place_imported_musicxml_project
+from bdf_studio.core.mv_scene import (
+    patch_project_mv_scene,
+    project_mv_scene,
+    validate_mv_scene_patch,
+)
 from bdf_studio.core.partial_clips import (
     copy_vocal_clip,
     copy_vocal_note_range,
@@ -215,10 +219,8 @@ from bdf_studio.engines.vram import vram_manager
 from bdf_studio.exporters.abc_score import export_abc_file, project_to_abc
 from bdf_studio.exporters.master import (
     export_compressed_master,
-    export_lyrics_video_master,
     export_master_wav,
     export_stems_zip,
-    karaoke_style_settings,
 )
 from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
 from bdf_studio.exporters.svp import export_svp
@@ -845,14 +847,27 @@ def organize_project(project_id: str, pinned: bool | None = None, tags: list[str
     return dumps(project.model_dump(mode="json"))
 
 
-def set_karaoke_style(project_id: str, style: dict) -> str:
-    """Validate and merge durable dynamic-lyrics MV style metadata without replacing the project."""
+def set_mv_style(project_id: str, style: dict) -> str:
+    """Patch the lyric-video (MV) scene. Keys: archetype (cover_lyrics|portrait|kinetic|cinema|vinyl|visualizer), aspect (16:9|9:16|1:1), resolution, fps, seed, intensity (calm|groove|stage), background, lyrics, visualizer, palette, colors, font, font_family, finish, lyric_scale, show_title, title, artist, cover (image path), background_media (image/video path). Values set to "auto" follow the archetype."""
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)
-        stored_style = patch_project_karaoke_style(project, style)
+        scene = patch_project_mv_scene(project, style)
         save_and_notify(project)
-    return dumps({"project": project.id, "karaoke_style": stored_style, "effective_style": karaoke_style_settings(project)})
+    return dumps({"project": project.id, "mv": scene.model_dump()})
+
+
+def render_mv_still(project_id: str, seconds: list[float], output_dir: str, style: dict | None = None) -> str:
+    """Render lyric-video stills (PNG) at the given song times so the look can be checked before exporting the MP4. `style` is an optional unsaved MV scene patch."""
+    from bdf_studio.exporters.mv_video import render_mv_stills
+
+    project = _store().get(project_id)
+    scene = project_mv_scene(project)
+    if style:
+        scene = validate_mv_scene_patch(style, scene)
+    out_dir = Path(output_dir).expanduser()
+    paths = render_mv_stills(project, [float(s) for s in seconds], out_dir, scene=scene)
+    return dumps({"project": project.id, "stills": [str(p) for p in paths]})
 
 
 def set_playback_loop(project_id: str, start_ticks: Any = None, end_ticks: Any = None, enabled: Any = None, clear: Any = False) -> str:
@@ -2182,7 +2197,9 @@ def export_project(project_id: str, fmt: str, output_path: str, start_ticks: int
     if fmt in {"mp3", "flac", "ogg"}:
         export_compressed_master(project, output, fmt, start_ticks=start, end_ticks=end)
     elif fmt == "mp4":
-        export_lyrics_video_master(project, output)
+        from bdf_studio.exporters.mv_video import export_mv_video
+
+        export_mv_video(project, output)
     elif fmt == "wav":
         export_master_wav(project, output, start_ticks=start, end_ticks=end)
     elif fmt == "stems":
@@ -3578,7 +3595,8 @@ def build_mcp_server(host: str = "127.0.0.1", port: int = 8788):
     mcp.tool()(create_builtin_project_template)
     mcp.tool()(duplicate_project)
     mcp.tool()(organize_project)
-    mcp.tool()(set_karaoke_style)
+    mcp.tool()(set_mv_style)
+    mcp.tool()(render_mv_still)
     mcp.tool()(set_playback_loop)
     mcp.tool()(delete_project)
     mcp.tool()(list_media_files)

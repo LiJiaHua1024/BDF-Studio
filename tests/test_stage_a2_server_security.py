@@ -38,7 +38,7 @@ def _make_wav(path: Path, seconds: float = 0.5, sr: int = 48000) -> Path:
     return path
 
 
-def test_put_karaoke_style_and_export_wav_no_nameerror(tmp_path: Path, monkeypatch):
+def test_put_mv_scene_and_export_wav_no_nameerror(tmp_path: Path, monkeypatch):
     store = ProjectStore(tmp_path / "projects")
     exports = tmp_path / "exports"
     exports.mkdir()
@@ -48,23 +48,27 @@ def test_put_karaoke_style_and_export_wav_no_nameerror(tmp_path: Path, monkeypat
     proj = store.create("Smoke Project")
     audio_t = proj.add_track(Track(name="BGM", type=TrackType.AUDIO))
     audio_t.clips.append(AudioClip(path=str(wav), start_ticks=0, duration_ticks=480))
-    proj.metadata["karaoke_style"] = {"background_theme": "midnight", "font_size": 60}
+    proj.metadata["mv"] = {"archetype": "vinyl", "aspect": "1:1", "colors": ["#112233"]}
     store.save(proj)
 
     client = TestClient(server_app.app)
     ok_put = client.put(f"/api/projects/{proj.id}", json=store.get(proj.id).model_dump(mode="json"))
     assert ok_put.status_code == 200, ok_put.text
 
-    bad_payload = store.get(proj.id).model_dump(mode="json")
-    bad_payload["metadata"]["karaoke_style"] = {"font_size": 999}
-    bad_put = client.put(f"/api/projects/{proj.id}", json=bad_payload)
-    assert bad_put.status_code == 422
+    for bad_scene in ({"archetype": "karaoke"}, {"colors": ["red"]}, {"bogus": 1}):
+        bad_payload = store.get(proj.id).model_dump(mode="json")
+        bad_payload["metadata"]["mv"] = bad_scene
+        bad_put = client.put(f"/api/projects/{proj.id}", json=bad_payload)
+        assert bad_put.status_code == 422, bad_scene
+    assert store.get(proj.id).metadata["mv"]["archetype"] == "vinyl"
 
-    bad_cover = client.post(
-        f"/api/projects/{proj.id}/export/lyrics-cover-frame",
-        json={"karaoke_style": {"font_size": 999, "bogus": 1}},
-    )
-    assert bad_cover.status_code == 422
+    # The retired karaoke_style key is no longer validated on PUT.
+    legacy_payload = store.get(proj.id).model_dump(mode="json")
+    legacy_payload["metadata"]["karaoke_style"] = {"font_size": 999}
+    assert client.put(f"/api/projects/{proj.id}", json=legacy_payload).status_code == 200
+
+    retired = client.post(f"/api/projects/{proj.id}/export/lyrics-cover-frame", json={"karaoke_style": {}})
+    assert retired.status_code in (404, 405)
 
     wav_resp = client.get(f"/api/projects/{proj.id}/export/wav")
     assert wav_resp.status_code == 200, wav_resp.text

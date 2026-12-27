@@ -17,6 +17,7 @@ import { DawAudioPlayer, DawCheckbox, DawColorSwatch, DawDisclosure, DawFileTrig
 import type { StudioDrawerTab } from './StudioDock'
 import SystemDiagnosticsPanel from './SystemDiagnosticsPanel'
 import HandoffPanel from './HandoffPanel'
+import MvPanel from './MvPanel'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { desktopSessionToken, isDesktopWebView, openDesktopFileDialog, revealDesktopPath, saveDesktopFileDialog } from '../desktopBridge'
 import { isImeComposing } from '../shortcuts'
@@ -25,6 +26,7 @@ interface Props {
   project: Project
   track?: Track
   playheadTicks: number
+  playing?: boolean
   jobs: RenderJob[]
   soundPoolSyncVersion?: number
   speechStoryboardSyncVersion?: number
@@ -133,15 +135,6 @@ const PIPER_SPEECH_VOICES = [
   { id: 'en_US-amy-medium', label: 'Amy (US English)' },
 ]
 
-const KARAOKE_FONT_PRESETS = [
-  'Noto Sans CJK SC',
-  'Microsoft YaHei',
-  'PingFang SC',
-  'Source Han Sans SC',
-  'SimHei',
-  'Inter',
-]
-
 function formatConsistentAudioDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
   if (seconds > 0 && seconds < 60) {
@@ -169,49 +162,6 @@ function localizedBuiltInVoiceName(voice: VoiceProfile | null | undefined, local
   }
   return (voice.name || '').replace(/\s*·\s*/g, ' ')
 }
-
-const KARAOKE_SCENE_TEMPLATES = [
-  {
-    id: 'stage-lights',
-    label: 'Stage lights',
-    settings: { scene_template: 'stage-lights', aspect_ratio: '16:9', primary_color: '#080c18', accent_color: '#67d8ff', background_theme: 'midnight', background_effect: 'stage', background_motion: true, sung_color: '#ffd166', unsung_color: '#eaf4ff', font_size: 72, lane_spacing: 82, lyric_position: 'bottom', lyric_bold: true, outline_width: 5, shadow_depth: 2, letter_spacing: 1, visualizer: 'waveform', visualizer_color: '#67d8ff', visualizer_height: 170, visualizer_opacity: 0.38, visualizer_position: 'center', show_title: true, show_brand: true },
-  },
-  {
-    id: 'aurora-pop',
-    label: 'Aurora pop',
-    settings: { scene_template: 'aurora-pop', aspect_ratio: '16:9', primary_color: '#06130d', accent_color: '#7aa8ff', background_theme: 'forest', background_effect: 'aurora', background_motion: true, sung_color: '#8cffd6', unsung_color: '#edf7ff', font_size: 64, lane_spacing: 78, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 2, visualizer: 'spectrum', visualizer_color: '#7aa8ff', visualizer_height: 150, visualizer_opacity: 0.44, visualizer_position: 'top', show_title: true, show_brand: true },
-  },
-  {
-    id: 'broadcast-clean',
-    label: 'Broadcast clean',
-    settings: { scene_template: 'broadcast-clean', aspect_ratio: '16:9', primary_color: '#080808', accent_color: '#ffffff', background_theme: 'monochrome', background_effect: 'broadcast', background_motion: true, sung_color: '#ffffff', unsung_color: '#d5d9e0', font_size: 58, lane_spacing: 64, lyric_position: 'bottom', lyric_bold: false, outline_width: 3, shadow_depth: 1, letter_spacing: 0, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: true },
-  },
-  {
-    id: 'minimal-focus',
-    label: 'Minimal focus',
-    settings: { scene_template: 'minimal-focus', aspect_ratio: '16:9', primary_color: '#080c18', accent_color: '#58a6ff', background_theme: 'midnight', background_effect: 'clean', background_motion: false, sung_color: '#ffffff', unsung_color: '#aeb8c8', font_size: 64, lane_spacing: 76, lyric_position: 'center', lyric_bold: true, outline_width: 0, shadow_depth: 0, letter_spacing: 1, visualizer: 'off', visualizer_color: '#58a6ff', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: false, show_brand: false },
-  },
-  {
-    id: 'minimal-lyric-card',
-    label: 'Minimal Lyric Card',
-    settings: { scene_template: 'minimal-lyric-card', aspect_ratio: '16:9', primary_color: '#111722', accent_color: '#7dd3fc', background_theme: 'midnight', background_effect: 'minimal_card', background_motion: true, sung_color: '#ffffff', unsung_color: '#b9c4d4', font_size: 70, lane_spacing: 78, lyric_position: 'center', lyric_bold: true, outline_width: 0, shadow_depth: 1, letter_spacing: 1, visualizer: 'off', visualizer_color: '#7dd3fc', visualizer_height: 140, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: false },
-  },
-  {
-    id: 'vertical-karaoke',
-    label: 'Vertical Karaoke 9:16',
-    settings: { scene_template: 'vertical-karaoke', aspect_ratio: '9:16', primary_color: '#090d18', accent_color: '#54e6c7', background_theme: 'midnight', background_effect: 'vertical_card', background_motion: true, sung_color: '#54ffd9', unsung_color: '#edf4ff', font_size: 76, lane_spacing: 90, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 1, visualizer: 'waveform', visualizer_color: '#54e6c7', visualizer_height: 150, visualizer_opacity: 0.34, visualizer_position: 'top', show_title: true, show_brand: true },
-  },
-  {
-    id: 'vinyl-spectrum',
-    label: 'Vinyl Spectrum',
-    settings: { scene_template: 'vinyl-spectrum', aspect_ratio: '16:9', primary_color: '#17111f', accent_color: '#e0aa54', background_theme: 'ember', background_effect: 'vinyl', background_motion: true, sung_color: '#ffd98a', unsung_color: '#f0e8dc', font_size: 68, lane_spacing: 78, lyric_position: 'bottom', lyric_bold: true, outline_width: 4, shadow_depth: 2, letter_spacing: 1, visualizer: 'off', visualizer_color: '#e0aa54', visualizer_height: 150, visualizer_opacity: 0.55, visualizer_position: 'bottom', show_title: true, show_brand: true },
-  },
-  {
-    id: 'live-stage-pulse',
-    label: 'Live Stage Pulse',
-    settings: { scene_template: 'live-stage-pulse', aspect_ratio: '16:9', primary_color: '#101426', accent_color: '#ff5f9e', background_theme: 'midnight', background_effect: 'stage_pulse', background_motion: true, sung_color: '#ffffff', unsung_color: '#cbd5ea', font_size: 76, lane_spacing: 82, lyric_position: 'bottom', lyric_bold: true, outline_width: 5, shadow_depth: 2, letter_spacing: 1, visualizer: 'off', visualizer_color: '#ff5f9e', visualizer_height: 170, visualizer_opacity: 0.5, visualizer_position: 'center', show_title: true, show_brand: true },
-  },
-]
 
 function RenderPanel(props: Props) {
   const { locale, t } = useI18n()
@@ -243,10 +193,6 @@ function RenderPanel(props: Props) {
   const [mediaMenuFile, setMediaMenuFile] = useState('')
   const [jobStatusFilter, setJobStatusFilter] = useState<'all' | 'active' | 'failed'>('all')
   const [dismissedJobIds, setDismissedJobIds] = useState<string[]>([])
-  const [karaokeModalOpen, setKaraokeModalOpen] = useState(false)
-  const [customKaraokeFontMode, setCustomKaraokeFontMode] = useState(false)
-  const [coverPreviewTimedOut, setCoverPreviewTimedOut] = useState(false)
-  const [coverPreviewRetryNonce, setCoverPreviewRetryNonce] = useState(0)
   const [exportProgressPhase, setExportProgressPhase] = useState<'idle' | 'preparing' | 'rendering' | 'writing'>('idle')
   const [samples, setSamples] = useState<any[]>([])
   const [sampleSearch, setSampleSearch] = useState('')
@@ -315,10 +261,6 @@ function RenderPanel(props: Props) {
   const [videoBitrate, setVideoBitrate] = useState('8M')
   const [videoAudioBitrate, setVideoAudioBitrate] = useState('320k')
   const [useSourceCodecs, setUseSourceCodecs] = useState(false)
-  const [coverPreviewUrl, setCoverPreviewUrl] = useState('')
-  const [coverPreviewBusy, setCoverPreviewBusy] = useState(false)
-  const [coverPreviewError, setCoverPreviewError] = useState('')
-  const coverPreviewRequestRef = useRef(0)
   const [desktopExportBusy, setDesktopExportBusy] = useState('')
   const [desktopExportResult, setDesktopExportResult] = useState<DesktopExportResult | null>(null)
   const activeProjectIdRef = useRef(props.project.id)
@@ -348,8 +290,6 @@ function RenderPanel(props: Props) {
     referenceUploadSeqRef.current += 1
     setSoundReferenceAudio('')
     setSoundReferenceName('')
-    setCoverPreviewUrl('')
-    setCoverPreviewError('')
     setBusy(null)
     setDsBusy(null)
     setPolishNotice('')
@@ -1980,45 +1920,6 @@ function RenderPanel(props: Props) {
     if (!presetLanguage && props.track?.language) setPresetLanguage(props.track.language)
   }, [presetLanguage, props.track?.language])
 
-  const karaokeStyle = {
-    font_size: 66,
-    lane_spacing: 76,
-    sung_color: '#ffb000',
-    unsung_color: '#d9d9d9',
-    aspect_ratio: '16:9',
-    primary_color: '#151a2a',
-    accent_color: '#58a6ff',
-    background_theme: 'midnight',
-    background_motion: true,
-    show_title: true,
-    show_brand: true,
-    font_family: 'Noto Sans CJK SC',
-    lyric_position: 'bottom',
-    lyric_bold: true,
-    outline_width: 4,
-    shadow_depth: 1,
-    letter_spacing: 1,
-    lane_font_step: 5,
-    background_effect: 'clean',
-    visualizer: 'off',
-    visualizer_color: '#58a6ff',
-    visualizer_height: 140,
-    visualizer_opacity: 0.55,
-    visualizer_position: 'bottom',
-    ...((props.project.metadata?.karaoke_style && typeof props.project.metadata.karaoke_style === 'object') ? props.project.metadata.karaoke_style : {}),
-  }
-
-  const coverPreviewStyle = Object.fromEntries(Object.entries(karaokeStyle).sort(([left], [right]) => left.localeCompare(right)))
-  const coverPreviewSignature = JSON.stringify(coverPreviewStyle)
-
-  function updateKaraokeStyle(patch: Record<string, unknown>) {
-    const truthfulPatch = 'scene_template' in patch ? patch : { ...patch, scene_template: 'custom' }
-    props.updateProject(project => {
-      project.metadata = { ...(project.metadata || {}) }
-      project.metadata.karaoke_style = { ...karaokeStyle, ...truthfulPatch }
-    }, false)
-  }
-
   const playbackLoop = (() => {
     const raw = props.project.metadata?.playback_loop
     if (!raw || typeof raw.start !== 'number' || typeof raw.end !== 'number' || raw.end <= raw.start) return null
@@ -2182,46 +2083,6 @@ function RenderPanel(props: Props) {
 
   const [internalTab, setInternalTab] = useState<StudioDrawerTab>('voice')
   const currentTab = props.activeTab ?? internalTab
-
-  useEffect(() => {
-    if (currentTab !== 'export') return
-    const requestId = ++coverPreviewRequestRef.current
-    setCoverPreviewTimedOut(false)
-    let timeoutHandle: number | null = null
-    const timer = window.setTimeout(() => {
-      setCoverPreviewBusy(true)
-      setCoverPreviewError('')
-      timeoutHandle = window.setTimeout(() => {
-        if (coverPreviewRequestRef.current === requestId) setCoverPreviewTimedOut(true)
-      }, 8000)
-      api.lyricsCoverFrame(props.project.id, coverPreviewStyle)
-        .then(blob => {
-          if (coverPreviewRequestRef.current !== requestId) return
-          setCoverPreviewTimedOut(false)
-          setCoverPreviewUrl(URL.createObjectURL(blob))
-        })
-        .catch(previewError => {
-          if (coverPreviewRequestRef.current !== requestId) return
-          setCoverPreviewUrl('')
-          setCoverPreviewError(readableError(previewError))
-        })
-        .finally(() => {
-          if (timeoutHandle !== null) window.clearTimeout(timeoutHandle)
-          if (coverPreviewRequestRef.current === requestId) setCoverPreviewBusy(false)
-        })
-    }, 520)
-    return () => {
-      window.clearTimeout(timer)
-      if (timeoutHandle !== null) window.clearTimeout(timeoutHandle)
-      coverPreviewRequestRef.current += 1
-    }
-  }, [currentTab, props.project.id, props.project.updated_at, coverPreviewSignature, coverPreviewRetryNonce])
-
-  useEffect(() => {
-    return () => {
-      if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl)
-    }
-  }, [coverPreviewUrl])
 
   const setTab = (tab: StudioDrawerTab) => {
     setInternalTab(tab)
@@ -4326,65 +4187,7 @@ function RenderPanel(props: Props) {
           </div>
         )}
 
-        {/* 3. Lyric Video: 2x4 equal grid + Cover preview + Wide customize modal (PD-24, Curated #38-40) */}
-        <div className="karaoke-style-editor">
-          <div className="panel-title-row">
-            <div className="panel-subtitle">{t('Karaoke video style')}</div>
-            <button type="button" className="karaoke-customize-btn" onClick={() => setKaraokeModalOpen(true)}>
-              <Sliders size={12} aria-hidden="true" />
-              <span>{t('Customize style')}</span>
-            </button>
-          </div>
-          <div className="karaoke-template-grid" title={t('Apply lyric video visual preset')}>
-            {KARAOKE_SCENE_TEMPLATES.map(template => (
-              <button
-                type="button"
-                key={template.id}
-                className={karaokeStyle.scene_template === template.id ? 'active' : ''}
-                onClick={() => updateKaraokeStyle(template.settings)}
-              >
-                {t(template.label)}
-              </button>
-            ))}
-          </div>
-          <div className="karaoke-cover-preview" data-testid="karaoke-cover-preview" title={t('Real ffmpeg-rendered static cover frame')}>
-            <div className={karaokeStyle.aspect_ratio === '9:16' ? 'karaoke-cover-frame vertical' : 'karaoke-cover-frame'}>
-              {coverPreviewUrl ? (
-                <img src={coverPreviewUrl} alt={t('Real rendered karaoke cover preview')} />
-              ) : (
-                <div className="karaoke-cover-loading">
-                  {coverPreviewBusy && !coverPreviewTimedOut && <span className="karaoke-spinner" aria-hidden="true" />}
-                  <span>
-                    {coverPreviewError
-                      ? t('Cover preview failed')
-                      : coverPreviewTimedOut
-                        ? t('Cover preview timed out')
-                        : coverPreviewBusy
-                          ? t('Generating cover preview…')
-                          : t('Preview renders from project audio and lyrics')}
-                  </span>
-                  {(coverPreviewTimedOut || coverPreviewError) && (
-                    <button
-                      type="button"
-                      className="karaoke-retry-btn"
-                      onClick={() => {
-                        setCoverPreviewError('')
-                        setCoverPreviewTimedOut(false)
-                        setCoverPreviewRetryNonce(n => n + 1)
-                      }}
-                    >
-                      <RefreshCw size={11} aria-hidden="true" />
-                      <span>{t('Retry preview')}</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-            {coverPreviewBusy && coverPreviewUrl && (
-              <div className="karaoke-cover-meta"><em>{t('Refreshing preview…')}</em></div>
-            )}
-          </div>
-        </div>
+        <MvPanel project={props.project} playing={Boolean(props.playing)} playheadTicks={props.playheadTicks} active={currentTab === 'export'} updateProject={props.updateProject} />
       </section>
       </div>
       <div className="inspector-sticky-footer export-sticky-footer">
@@ -4433,193 +4236,6 @@ function RenderPanel(props: Props) {
             setSpeechHasBlankRow(rows.some(row => !row.text.trim()))
           }}
         />
-      </DawModal>
-
-      {/* Centered Wide Lyric Video Customizer Modal (PD-24, Curated #40) */}
-      <DawModal
-        open={karaokeModalOpen}
-        title={t('Customize Lyric Video Style')}
-        width={720}
-        className="karaoke-customizer-modal"
-        onClose={() => setKaraokeModalOpen(false)}
-      >
-        <div className="karaoke-modal-grid">
-          <div className="karaoke-modal-group">
-            <div className="karaoke-modal-group-title">{t('Typography & Layout')}</div>
-            <label>{t('Lyric font')}
-              <DawSelect
-                compact
-                ariaLabel={t('Lyric font')}
-                value={KARAOKE_FONT_PRESETS.includes(karaokeStyle.font_family) && !customKaraokeFontMode ? karaokeStyle.font_family : '__custom__'}
-                onChange={value => {
-                  if (value === '__custom__') {
-                    setCustomKaraokeFontMode(true)
-                  } else {
-                    setCustomKaraokeFontMode(false)
-                    updateKaraokeStyle({ font_family: value })
-                  }
-                }}
-                options={[
-                  ...KARAOKE_FONT_PRESETS.map(font => ({ value: font, label: font })),
-                  { value: '__custom__', label: t('Custom font…') },
-                ]}
-              />
-            </label>
-            {(customKaraokeFontMode || !KARAOKE_FONT_PRESETS.includes(karaokeStyle.font_family)) && (
-              <label>{t('Custom font name')}
-                <input value={karaokeStyle.font_family} onChange={event => updateKaraokeStyle({ font_family: event.target.value })} />
-              </label>
-            )}
-            <label>{t('Aspect')}
-              <DawSelect
-                compact
-                ariaLabel={t('Karaoke aspect ratio')}
-                value={karaokeStyle.aspect_ratio}
-                onChange={value => updateKaraokeStyle({ aspect_ratio: value })}
-                options={[
-                  { value: '16:9', label: t('Landscape 16:9') },
-                  { value: '9:16', label: t('Vertical 9:16') },
-                ]}
-              />
-            </label>
-            <label>{t('Position')}
-              <DawSelect
-                compact
-                ariaLabel={t('Karaoke lyric position')}
-                value={karaokeStyle.lyric_position}
-                onChange={value => updateKaraokeStyle({ lyric_position: value })}
-                options={[
-                  { value: 'bottom', label: t('Bottom') },
-                  { value: 'center', label: t('Center') },
-                  { value: 'top', label: t('Top') },
-                ]}
-              />
-            </label>
-            <label>{t('Font size')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={36} max={96} integer value={karaokeStyle.font_size} onCommit={val => updateKaraokeStyle({ font_size: val })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">px</span>
-              </span>
-            </label>
-            <label>{t('Lane spacing')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={52} max={112} integer value={karaokeStyle.lane_spacing} onCommit={val => updateKaraokeStyle({ lane_spacing: val })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">px</span>
-              </span>
-            </label>
-            <label>{t('Outline')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={0} max={8} integer value={karaokeStyle.outline_width} onCommit={val => updateKaraokeStyle({ outline_width: val })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">px</span>
-              </span>
-            </label>
-            <label>{t('Shadow')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={0} max={6} integer value={karaokeStyle.shadow_depth} onCommit={val => updateKaraokeStyle({ shadow_depth: val })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">px</span>
-              </span>
-            </label>
-            <label>{t('Letter spacing')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={0} max={8} integer value={karaokeStyle.letter_spacing} onCommit={val => updateKaraokeStyle({ letter_spacing: val })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">px</span>
-              </span>
-            </label>
-            <label>{t('Multi-track font step')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={0} max={12} integer value={karaokeStyle.lane_font_step} onCommit={val => updateKaraokeStyle({ lane_font_step: val })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">px</span>
-              </span>
-            </label>
-          </div>
-
-          <div className="karaoke-modal-group">
-            <div className="karaoke-modal-group-title">{t('Colors & Background')}</div>
-            <label>{t('Sung')}<DawColorSwatch showHex value={karaokeStyle.sung_color} onChange={val => updateKaraokeStyle({ sung_color: val })} ariaLabel={t('Sung')} /></label>
-            <label>{t('Unsung')}<DawColorSwatch showHex value={karaokeStyle.unsung_color} onChange={val => updateKaraokeStyle({ unsung_color: val })} ariaLabel={t('Unsung')} /></label>
-            <label>{t('Primary')}<DawColorSwatch showHex ariaLabel={t('Karaoke primary color')} value={karaokeStyle.primary_color} onChange={val => updateKaraokeStyle({ primary_color: val })} /></label>
-            <label>{t('Accent')}<DawColorSwatch showHex ariaLabel={t('Karaoke accent color')} value={karaokeStyle.accent_color} onChange={val => updateKaraokeStyle({ accent_color: val })} /></label>
-            <label>{t('Theme')}
-              <DawSelect
-                compact
-                ariaLabel={t('Karaoke background theme')}
-                value={karaokeStyle.background_theme}
-                onChange={value => updateKaraokeStyle({ background_theme: value })}
-                options={[
-                  { value: 'midnight', label: t('Midnight') },
-                  { value: 'ember', label: t('Ember') },
-                  { value: 'forest', label: t('Forest') },
-                  { value: 'monochrome', label: t('Monochrome') },
-                ]}
-              />
-            </label>
-            <label>{t('Effect')}
-              <DawSelect
-                compact
-                ariaLabel={t('Karaoke background effect')}
-                value={karaokeStyle.background_effect}
-                onChange={value => updateKaraokeStyle({ background_effect: value })}
-                options={[
-                  { value: 'clean', label: t('Clean gradient') },
-                  { value: 'texture', label: t('Animated texture') },
-                  { value: 'grid', label: t('Studio grid') },
-                  { value: 'stage', label: t('Stage light beams') },
-                  { value: 'aurora', label: t('Aurora ribbons') },
-                  { value: 'broadcast', label: t('Broadcast scanline') },
-                  { value: 'minimal_card', label: t('Minimal lyric card') },
-                  { value: 'vertical_card', label: t('Vertical lyric card') },
-                  { value: 'vinyl', label: t('Vinyl spectrum') },
-                  { value: 'stage_pulse', label: t('Live stage pulse') },
-                ]}
-              />
-            </label>
-            <label>{t('Visualizer')}
-              <DawSelect
-                compact
-                ariaLabel={t('Karaoke visualizer')}
-                value={karaokeStyle.visualizer}
-                onChange={value => updateKaraokeStyle({ visualizer: value })}
-                options={[
-                  { value: 'off', label: t('Off') },
-                  { value: 'waveform', label: t('Audio waveform') },
-                  { value: 'spectrum', label: t('Frequency spectrum') },
-                ]}
-              />
-            </label>
-            <label>{t('Visual color')}<DawColorSwatch showHex value={karaokeStyle.visualizer_color} onChange={val => updateKaraokeStyle({ visualizer_color: val })} ariaLabel={t('Visual color')} /></label>
-            <label>{t('Visual height')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={72} max={240} integer value={karaokeStyle.visualizer_height} onCommit={val => updateKaraokeStyle({ visualizer_height: val })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">px</span>
-              </span>
-            </label>
-            <label>{t('Visual opacity')}
-              <span className="bdf-unit-input">
-                <DraftNumberInput min={20} max={90} integer value={Math.round(karaokeStyle.visualizer_opacity * 100)} onCommit={val => updateKaraokeStyle({ visualizer_opacity: Number((val / 100).toFixed(2)) })} />
-                <span className="bdf-unit-suffix" aria-hidden="true">%</span>
-              </span>
-            </label>
-            <label>{t('Visual position')}
-              <DawSelect
-                compact
-                ariaLabel={t('Karaoke visual position')}
-                value={karaokeStyle.visualizer_position}
-                onChange={value => updateKaraokeStyle({ visualizer_position: value })}
-                options={[
-                  { value: 'bottom', label: t('Bottom') },
-                  { value: 'center', label: t('Center') },
-                  { value: 'top', label: t('Top') },
-                ]}
-              />
-            </label>
-          </div>
-        </div>
-        <div className="karaoke-modal-toggles">
-          <DawCheckbox className="check-row" checked={karaokeStyle.lyric_bold} onChange={checked => updateKaraokeStyle({ lyric_bold: checked })} label={t('Bold')} />
-          <DawCheckbox className="check-row" checked={karaokeStyle.background_motion} onChange={checked => updateKaraokeStyle({ background_motion: checked })} label={t('Motion')} />
-          <DawCheckbox className="check-row" checked={karaokeStyle.show_title} onChange={checked => updateKaraokeStyle({ show_title: checked })} label={t('Title')} />
-          <DawCheckbox className="check-row" checked={karaokeStyle.show_brand} onChange={checked => updateKaraokeStyle({ show_brand: checked })} label={t('Brand')} />
-        </div>
       </DawModal>
     </aside>
   )

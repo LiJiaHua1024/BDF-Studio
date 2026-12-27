@@ -75,7 +75,6 @@ from bdf_studio.core.instrument_unison import (
     update_instrument_unison_layer,
 )
 from bdf_studio.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from bdf_studio.core.karaoke_style import patch_project_karaoke_style
 from bdf_studio.core.media_library import (
     delete_media_file,
     delete_smart_collection,
@@ -113,6 +112,7 @@ from bdf_studio.core.models import (
     set_project_room_size,
 )
 from bdf_studio.core.musicxml_imports import place_imported_musicxml_project
+from bdf_studio.core.mv_scene import patch_project_mv_scene, project_mv_scene
 from bdf_studio.core.partial_clips import (
     copy_vocal_clip,
     copy_vocal_note_range,
@@ -212,10 +212,8 @@ from bdf_studio.engines.vram import vram_manager
 from bdf_studio.exporters.abc_score import export_abc_file
 from bdf_studio.exporters.master import (
     export_compressed_master,
-    export_lyrics_video_master,
     export_master_wav,
     export_stems_zip,
-    karaoke_style_settings,
 )
 from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
 from bdf_studio.exporters.svp import export_svp
@@ -713,12 +711,27 @@ def cmd_organize_project(args) -> None:
     emit(project.model_dump(mode="json"))
 
 
-def cmd_set_karaoke_style(args) -> None:
+def cmd_set_mv_style(args) -> None:
     store, _ = services()
     project = store.get(args.project)
-    style = patch_project_karaoke_style(project, json_payload(args.style_json))
+    scene = patch_project_mv_scene(project, json_payload(args.style_json))
     save_and_notify(store, project)
-    emit({"project": project.id, "karaoke_style": style, "effective_style": karaoke_style_settings(project)})
+    emit({"project": project.id, "mv": scene.model_dump()})
+
+
+def cmd_mv_still(args) -> None:
+    from bdf_studio.exporters.mv_video import render_mv_stills
+
+    store, _ = services()
+    project = store.get(args.project)
+    times = [float(item) for item in str(args.at).split(",") if item.strip()]
+    scene = project_mv_scene(project)
+    if args.style_json:
+        from bdf_studio.core.mv_scene import validate_mv_scene_patch
+
+        scene = validate_mv_scene_patch(json_payload(args.style_json), scene)
+    paths = render_mv_stills(project, times, Path(args.output_dir).expanduser(), scene=scene)
+    emit({"project": project.id, "stills": [str(p) for p in paths]})
 
 
 def cmd_set_playback_loop(args) -> None:
@@ -1769,7 +1782,9 @@ def cmd_export(args) -> None:
     elif args.format in {"mp3", "flac", "ogg"}:
         export_compressed_master(project, output, args.format, start_ticks=args.start_ticks, end_ticks=args.end_ticks)
     elif args.format == "mp4":
-        export_lyrics_video_master(project, output)
+        from bdf_studio.exporters.mv_video import export_mv_video
+
+        export_mv_video(project, output)
     elif args.format == "video":
         settings = VideoExportSettings(
             file_type=args.video_file_type,
@@ -3028,10 +3043,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--folders", help="comma-separated project folders")
     p.set_defaults(func=cmd_organize_project)
 
-    p = sub.add_parser("set-karaoke-style")
+    p = sub.add_parser("set-mv-style", help="patch the lyric-video (MV) scene: archetype, aspect, seed, palette, cover, ...")
     p.add_argument("project")
-    p.add_argument("--style-json", required=True, help="karaoke style patch JSON object or path")
-    p.set_defaults(func=cmd_set_karaoke_style)
+    p.add_argument("--style-json", required=True, help="MV scene patch JSON object or path")
+    p.set_defaults(func=cmd_set_mv_style)
+
+    p = sub.add_parser("mv-still", help="render lyric-video stills (PNG) at song times through the MV renderer")
+    p.add_argument("project")
+    p.add_argument("--at", required=True, help="comma-separated song times in seconds, e.g. 12.5,40")
+    p.add_argument("--output-dir", required=True)
+    p.add_argument("--style-json", default=None, help="optional unsaved MV scene patch to preview")
+    p.set_defaults(func=cmd_mv_still)
 
     p = sub.add_parser("set-playback-loop")
     p.add_argument("project")

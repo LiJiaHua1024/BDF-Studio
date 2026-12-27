@@ -96,10 +96,10 @@ def test_rest_mp4_export_rerenders_current_master_instead_of_reusing_stale_wav(t
     from bdf_studio.core.project_store import ProjectStore
 
     store = ProjectStore(tmp_path / "projects")
-    project = store.create("Fresh karaoke")
+    project = store.create("Fresh lyric video")
     exports = tmp_path / "exports"
     exports.mkdir()
-    stale_wav = exports / "Fresh karaoke.wav"
+    stale_wav = exports / "Fresh lyric video.wav"
     stale_wav.write_bytes(b"stale cached master")
     monkeypatch.setattr(app_module, "store", store)
     monkeypatch.setattr(app_module, "EXPORTS", exports)
@@ -111,14 +111,15 @@ def test_rest_mp4_export_rerenders_current_master_instead_of_reusing_stale_wav(t
         master_calls.append((target_project.id, output))
         output.write_bytes(b"fresh master")
 
-    def fake_lyrics_video(target_project, wav, output):
-        video_calls.append((target_project.id, wav, output))
-        assert wav.read_bytes() == b"fresh master"
+    def fake_mv_video(target_project, output, *, master_wav=None, **kwargs):
+        video_calls.append((target_project.id, master_wav, output))
+        assert master_wav is not None
+        assert master_wav.read_bytes() == b"fresh master"
         output.write_bytes(b"fresh mp4")
         return output
 
     monkeypatch.setattr(app_module, "export_master_wav", fake_master_wav)
-    monkeypatch.setattr(app_module, "export_lyrics_video", fake_lyrics_video)
+    monkeypatch.setattr(app_module, "export_mv_video", fake_mv_video)
     client = TestClient(app_module.app)
     response = client.get(f"/api/projects/{project.id}/export/mp4")
 

@@ -226,25 +226,6 @@ def test_round11_draft_numeric_inputs_and_tracklist_clip_e2e(tmp_path):
                     lambda: httpx.get(f"{base}/api/projects/{project.id}", timeout=1).json().get("metadata", {}).get("audio_input_channels", {}).get(audio_track.id) == 64,
                     message="Mixer audio channel '65' did not clamp to 64 cleanly",
                 )
-
-                # W11-03: Karaoke Font size preserves clearing/typing and clamps to [36, 96] on commit
-                page.locator(".bdf-dock-pill").click()
-                page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
-                page.locator(".v2-drawer-tabs button", has_text="Export").click()
-                page.wait_for_selector(".karaoke-style-editor", timeout=4000)
-                font_input = page.locator(".karaoke-style-editor").get_by_label("Font size", exact=True)
-                font_input.click()
-                font_input.select_text()
-                font_input.press("Backspace")
-                assert font_input.input_value() == ""
-                font_input.press_sequentially("200", delay=15)
-                assert font_input.input_value() == "200"
-                font_input.press("Enter")
-                assert font_input.input_value() == "96"
-                _wait_for(
-                    lambda: httpx.get(f"{base}/api/projects/{project.id}", timeout=1).json().get("metadata", {}).get("karaoke_style", {}).get("font_size") == 96,
-                    message="Karaoke font_size '200' did not clamp cleanly to 96",
-                )
             finally:
                 browser.close()
     finally:

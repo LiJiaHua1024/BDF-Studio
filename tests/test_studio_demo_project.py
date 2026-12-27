@@ -13,13 +13,14 @@ from bdf_studio.core.demo_projects import (
     build_studio_demo_project,
 )
 from bdf_studio.core.models import AudioClip, Note, Project, Track, TrackType
+from bdf_studio.core.mv_scene import MvScene, project_mv_scene
+from bdf_studio.core.mv_timeline import build_lyric_lines
 from bdf_studio.core.phonemes import phonemes_for_text
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.timing import validate_absolute_beat_anchor
 from bdf_studio.core.vocal_rendering import build_vocal_clip_render_plan
 from bdf_studio.core.voice_library import VoiceLibrary
 from bdf_studio.engines.soulx import resolve_soulx_control_mode
-from bdf_studio.exporters.master import build_karaoke_ass
 from bdf_studio.exporters.midi_lrc import export_lrc
 
 
@@ -114,7 +115,14 @@ def test_balance_studio_demo_mix_lowers_bgm_and_carves_vocal_pocket():
     assert bgm.effects[0].eq3.mid.gain_db == pytest.approx(-2.0)
 
 
-def test_karaoke_ass_and_lrc_fold_melisma_hyphens_into_prior_syllable(tmp_path):
+def test_studio_demo_project_stores_mv_scene_instead_of_karaoke_style():
+    project = build_studio_demo_project("demo-mv")
+    assert "karaoke_style" not in project.metadata
+    stored = MvScene.model_validate(project.metadata["mv"])
+    assert project_mv_scene(project) == stored
+
+
+def test_mv_lines_and_lrc_fold_melisma_hyphens_into_prior_syllable(tmp_path):
     project = Project(title="Melisma Test", bpm=120.0)
     track = Track(name="Vocal")
     track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
@@ -125,25 +133,23 @@ def test_karaoke_ass_and_lrc_fold_melisma_hyphens_into_prior_syllable(tmp_path):
     track.add_note(Note(start_ticks=2880, duration_ticks=480, pitch=67, lyric="self-made"))
     project.add_track(track)
 
-    ass = build_karaoke_ass(project, 5.0)
-    assert "{\\kf100}你{\\kf50}好" in ass
-    assert "0:00:00.00,0:00:01.50,Lyrics" in ass
-    assert "self-made" in ass
-    lyrics_dialogues = [
-        line for line in ass.splitlines() if line.startswith("Dialogue:") and ",Lyrics," in line
-    ]
-    assert lyrics_dialogues
-    assert all("}-" not in line for line in lyrics_dialogues)
+    lines = build_lyric_lines(project)
+    words = [word for line in lines for word in line["words"]]
+    assert [word["text"] for word in words] == ["你", "好", "self-made"]
+    # The melisma note extends 你 to 1.0 s; the line ends with 好 at 1.5 s.
+    assert words[0]["start"] == pytest.approx(0.0)
+    assert words[0]["end"] == pytest.approx(1.0)
+    assert lines[0]["text"] == "你好"
+    assert lines[0]["end"] == pytest.approx(1.5)
+    assert any(line["text"].endswith("self-made") for line in lines)
 
-    demo = build_studio_demo_project("demo-ass")
-    demo_ass = build_karaoke_ass(demo, 80.0)
-    demo_dialogues = [
-        line for line in demo_ass.splitlines() if line.startswith("Dialogue:") and ",Lyrics" in line
-    ]
-    assert len(demo_dialogues) == 12
-    assert all("}-" not in line and not line.endswith("-") for line in demo_dialogues)
-    assert any("窗" in line and "台" in line for line in demo_dialogues)
-    assert any("银" in line and "河" in line for line in demo_dialogues)
+    demo = build_studio_demo_project("demo-lines")
+    demo_lines = build_lyric_lines(demo)
+    assert len(demo_lines) == 12
+    assert all("-" not in line["text"] for line in demo_lines)
+    assert all(line["role"] == "lead" for line in demo_lines)
+    assert any("窗台" in line["text"] for line in demo_lines)
+    assert any("银河" in line["text"] for line in demo_lines)
 
     lrc = export_lrc(demo, tmp_path / "demo.lrc").read_text(encoding="utf-8")
     assert not any(line.endswith("]-") for line in lrc.splitlines())

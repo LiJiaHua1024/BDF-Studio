@@ -1,9 +1,11 @@
 import { EDITORS_ZH_CN } from './editors'
+import { MV_ZH_CN } from './mv'
 import { SHELL_ZH_CN } from './shell'
 import { STUDIO_INSPECTOR_ZH_CN } from './studioInspector'
 import { TRACKS_MIXER_ZH_CN } from './tracksMixer'
 
 export const ZH_CN_MESSAGES: Record<string, string> = {
+  ...MV_ZH_CN,
   ...SHELL_ZH_CN,
   ...TRACKS_MIXER_ZH_CN,
   ...EDITORS_ZH_CN,

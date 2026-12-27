@@ -58,7 +58,7 @@ test('W36-D3: ArrangementView button-scoped window/canvas drags & object-copied 
   assert.match(tb, /setBpmDraft\(null\)\s*\n\s*bpmEditBaselineRef\.current = null\s*\n\s*setSignatureEdit\(null\)\s*\n\s*setSignatureEditError\(''\)/)
 })
 
-test('W36-D4: DawDialogProvider settledRef, RenderPanel upload seqs & cover reset, SystemDiagnosticsPanel catalog seqs & retry disabled, FlashScorePanel/VideoMonitor/HandoffPanel guards', () => {
+test('W36-D4: DawDialogProvider settledRef, RenderPanel upload seqs, SystemDiagnosticsPanel catalog seqs & retry disabled, FlashScorePanel/VideoMonitor/HandoffPanel guards', () => {
   const dlg = read('components/daw/DawDialogProvider.tsx')
   assert.match(dlg, /settledRef\.current\.has\(current\)/)
   assert.match(dlg, /setQueue\(prev => \(prev\[0\] === current \? prev\.slice\(1\) : prev\)\)/)
@@ -68,7 +68,6 @@ test('W36-D4: DawDialogProvider settledRef, RenderPanel upload seqs & cover rese
   assert.match(rp, /const referenceUploadSeqRef = useRef\(0\)/)
   assert.match(rp, /sourceUploadSeqRef\.current !== uploadSeq/)
   assert.match(rp, /referenceUploadSeqRef\.current !== uploadSeq/)
-  assert.match(rp, /setCoverPreviewUrl\(''\)\s*\n\s*setCoverPreviewError\(readableError\(previewError\)\)/)
 
   const diag = read('components/SystemDiagnosticsPanel.tsx')
   assert.match(diag, /const sfRefreshSeqRef = useRef\(0\)/)

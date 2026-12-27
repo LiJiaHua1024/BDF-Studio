@@ -1,4 +1,4 @@
-"""Stage A2 regression tests for master true-peak limiting, karaoke video templates, and USTX export."""
+"""Stage A2 regression tests for master true-peak limiting and USTX export."""
 from __future__ import annotations
 
 import re
@@ -12,7 +12,6 @@ import yaml
 from PIL import Image
 
 from bdf_studio.core.effects import apply_master_limiter
-from bdf_studio.core.karaoke_style import validate_karaoke_style_patch
 from bdf_studio.core.models import (
     AudioClip,
     EffectInstance,
@@ -23,12 +22,7 @@ from bdf_studio.core.models import (
     Track,
     TrackType,
 )
-from bdf_studio.exporters.master import (
-    export_lyrics_video,
-    export_master_wav,
-    karaoke_style_settings,
-    render_lyrics_cover_frame,
-)
+from bdf_studio.exporters.master import export_master_wav
 from bdf_studio.exporters.ustx import export_ustx
 from bdf_studio.importers.ustx import import_ustx
 
@@ -87,64 +81,6 @@ def test_fs4_isp_and_peaky_impulse_train_stay_below_minus_1_dbtp(tmp_path: Path)
     assert master_out.exists() and master_out.stat().st_size > 1000
     peaky_tp = _measure_ebur128_true_peak_db(master_out)
     assert peaky_tp <= -1.0, f"peaky impulse master true peak exceeded -1.0 dBTP: {peaky_tp}"
-
-
-def test_karaoke_style_bool_coercion_scene_whitelist_and_cyan_waveform(tmp_path: Path):
-    proj = Project(title="Karaoke Check", bpm=120)
-    vt = proj.add_track(Track(name="Lead", type=TrackType.VOCAL))
-    vt.notes.append(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你"))
-    proj.metadata["karaoke_style"] = {
-        "background_motion": "false",
-        "show_title": "false",
-        "show_brand": "false",
-        "lyric_bold": "false",
-        "scene_template": "UNKNOWN_XYZ_" + ("A" * 100),
-    }
-    effective = karaoke_style_settings(proj)
-    assert effective["background_motion"] is False
-    assert effective["show_title"] is False
-    assert effective["show_brand"] is False
-    assert effective["lyric_bold"] is False
-    assert effective["scene_template"] == "custom"
-
-    with pytest.raises(ValueError, match="scene_template"):
-        validate_karaoke_style_patch({"scene_template": "UNKNOWN_XYZ"})
-
-    # Verify stage-lights waveform renders cyan (#67d8ff) rather than dark maroon
-    wav = tmp_path / "tone.wav"
-    t = np.arange(48000) / 48000.0
-    x = (0.4 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
-    sf.write(str(wav), np.column_stack([x, x]), 48000)
-    proj.metadata["karaoke_style"] = {
-        "scene_template": "stage-lights",
-        "background_theme": "midnight",
-        "background_effect": "stage",
-        "visualizer": "waveform",
-        "visualizer_color": "#67d8ff",
-        "visualizer_position": "bottom",
-    }
-    mp4 = tmp_path / "stage_lights.mp4"
-    export_lyrics_video(proj, wav, mp4)
-    png = tmp_path / "stage_frame.png"
-    subprocess.run(
-        ["ffmpeg", "-y", "-nostdin", "-ss", "0.5", "-i", str(mp4), "-frames:v", "1", str(png)],
-        check=True,
-        capture_output=True,
-    )
-    arr = np.array(Image.open(png))[868:1008, :, :3]
-    p95 = np.percentile(arr.reshape(-1, 3), 95, axis=0)
-    assert p95[2] > p95[0] + 40, f"expected cyan waveform (B >> R), got p95 RGB {p95.tolist()}"
-
-    # Scaled 270x480 stage_pulse cover frame renders cleanly
-    proj.metadata["karaoke_style"] = {
-        "scene_template": "live-stage-pulse",
-        "aspect_ratio": "9:16",
-        "background_effect": "stage_pulse",
-        "accent_color": "#ff5f9e",
-    }
-    cover = tmp_path / "stage_pulse_cover.png"
-    render_lyrics_cover_frame(proj, wav, cover)
-    assert Image.open(cover).size == (270, 480)
 
 
 def test_ustx_octave_jump_roundtrip_negative_curve_and_no_parent_traversal(tmp_path: Path):

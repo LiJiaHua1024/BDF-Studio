@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -136,7 +137,6 @@ from bdf_studio.core.instrument_unison import (
     update_instrument_unison_layer,
 )
 from bdf_studio.core.instruments import AI_INSTRUMENTS, create_ai_instrument_track
-from bdf_studio.core.karaoke_style import validate_karaoke_style_patch
 from bdf_studio.core.media_library import (
     delete_smart_collection,
     load_smart_collections,
@@ -177,6 +177,8 @@ from bdf_studio.core.models import (
     set_project_room_size,
 )
 from bdf_studio.core.musicxml_imports import place_imported_musicxml_project
+from bdf_studio.core.mv_scene import MvScene, project_mv_scene
+from bdf_studio.core.mv_timeline import analyze_audio, build_mv_timeline
 from bdf_studio.core.partial_clips import (
     copy_vocal_clip,
     copy_vocal_note_range,
@@ -304,16 +306,16 @@ from bdf_studio.engines.plugins import (
 )
 from bdf_studio.engines.vram import VRAMBusyError, vram_manager
 from bdf_studio.exporters.abc_score import export_abc_file, project_to_abc
+from bdf_studio.exporters.master import _resolve as _resolve_export_media_path
 from bdf_studio.exporters.master import (
     export_compressed_master,
-    export_lyrics_video,
     export_master_wav,
     export_media_root_fence,
     export_stems_zip,
-    karaoke_lyric_phrases,
-    render_lyrics_cover_frame,
 )
 from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
+from bdf_studio.exporters.mv_video import VIDEO_SUFFIXES as MV_VIDEO_SUFFIXES
+from bdf_studio.exporters.mv_video import export_mv_video
 from bdf_studio.exporters.svp import export_svp
 from bdf_studio.exporters.ufdata import export_ufdata
 from bdf_studio.exporters.ustx import export_ustx
@@ -3668,9 +3670,12 @@ def update_project(project_id: str, payload: dict[str, Any], request: Request):
         validate_chord_track(project)
         validate_video_track(project)
         if project.metadata:
-            raw_ks = project.metadata.get("karaoke_style")
-            if raw_ks is not None:
-                validate_karaoke_style_patch(raw_ks)
+            raw_mv = project.metadata.get("mv")
+            if raw_mv is not None:
+                try:
+                    MvScene.model_validate(raw_mv)
+                except ValidationError as mv_exc:
+                    raise ValueError(f"invalid MV scene metadata: {mv_exc.errors(include_url=False)[0].get('msg', 'invalid value')}") from mv_exc
             raw_pl = project.metadata.get("playback_loop")
             if raw_pl is not None:
                 if not isinstance(raw_pl, dict):
@@ -7521,7 +7526,7 @@ def _write_project_export(
                     wav = Path(temporary) / "master.wav"
                     export_master_wav(project, wav)
                     path = export_dir / f"{safe_title}.mp4"
-                    export_lyrics_video(project, wav, path)
+                    export_mv_video(project, path, master_wav=wav)
             elif fmt == "video":
                 settings = VideoExportSettings(
                     file_type=file_type,
@@ -7723,57 +7728,82 @@ async def import_flash_session_endpoint(project_id: str, session_id: str, reques
     }
 
 
-class LyricsCoverPreviewRequest(StrictRequestModel):
-    model_config = ConfigDict(extra="forbid")
-
-    karaoke_style: dict[str, Any] = Field(default_factory=dict)
+_MV_ANALYSIS_CACHE: dict[str, tuple[str, dict[str, Any]]] = {}
+_MV_ANALYSIS_LOCK = threading.Lock()
 
 
-@app.post("/api/projects/{project_id}/export/lyrics-cover-frame")
-def lyrics_cover_frame(project_id: str, request: LyricsCoverPreviewRequest):
-    """Render a bounded real cover-frame preview through the MP4 composition path.
+def _mv_media_roots() -> tuple[Path, ...]:
+    return (
+        (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT)
+        if is_remote_mode()
+        else (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT, store.root.parent)
+    )
 
-    The request carries the current unsaved Export-panel style draft. It is applied to
-    a deep copy only, so previewing never persists or touches project undo state.
+
+def _mv_audio_fingerprint(project: Project) -> str:
+    payload = project.model_dump(mode="json", exclude={"metadata", "updated_at", "render_job_awareness"})
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _mv_asset_path(project: Project, kind: str) -> Path | None:
+    scene = project_mv_scene(project)
+    raw = scene.cover if kind == "cover" else scene.background_media if kind == "background" else None
+    if not raw:
+        return None
+    with export_media_root_fence(_mv_media_roots()):
+        try:
+            path = _resolve_export_media_path(raw)
+        except ValueError:
+            return None
+    return path if path.is_file() else None
+
+
+@app.get("/api/projects/{project_id}/mv/timeline")
+def get_mv_timeline(project_id: str, analysis: bool = True):
+    """Scene, music timeline and asset URLs for the in-app MV preview.
+
+    Audio analysis needs a rendered master; it is cached per project and recomputed only
+    when something other than project metadata changes. `analysis=false` skips the master
+    render (and uses a cached analysis if one exists) so the preview can show lyrics at once.
     """
     project = get_project(project_id)
-    preview_project = project.model_copy(deep=True)
-    metadata = dict(preview_project.metadata or {})
-    style = dict(metadata.get("karaoke_style") or {})
-    if request.karaoke_style:
-        try:
-            validate_karaoke_style_patch(request.karaoke_style)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        style.update(request.karaoke_style)
-    metadata["karaoke_style"] = style
-    preview_project.metadata = metadata
+    scene = project_mv_scene(project)
+    fingerprint = _mv_audio_fingerprint(project)
+    with _MV_ANALYSIS_LOCK:
+        cached = _MV_ANALYSIS_CACHE.get(project_id)
+    audio = cached[1] if cached and cached[0] == fingerprint else None
     try:
-        with tempfile.TemporaryDirectory(prefix="bdf-studio-cover-preview-") as temporary:
-            tempdir = Path(temporary)
-            wav = tempdir / "master.wav"
-            png = tempdir / "cover.png"
-            phrases = karaoke_lyric_phrases(preview_project)
-            first_lyric_start = min((phrase[0][0] for _track_id, phrase in phrases), default=0.0)
-            desired_start = max(0.0, first_lyric_start - 0.02)
-            start_tick = preview_project.seconds_to_ticks(desired_start)
-            end_tick = preview_project.seconds_to_ticks(desired_start + 0.9)
-            if end_tick <= start_tick:
-                start_tick = 0
-                end_tick = preview_project.seconds_to_ticks(0.9)
-            actual_start = preview_project.ticks_to_seconds(start_tick)
-            preview_roots = (
-                (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT)
-                if is_remote_mode()
-                else (DATA, UPLOADS, RENDERS, PREMADE_VOICE_ROOT, store.root.parent)
-            )
-            with export_media_root_fence(preview_roots):
-                export_master_wav(preview_project, wav, start_ticks=start_tick, end_ticks=end_tick)
-                render_lyrics_cover_frame(preview_project, wav, png, master_start_seconds=actual_start)
-            payload = png.read_bytes()
+        if audio is None and analysis:
+            with tempfile.TemporaryDirectory(prefix="bdf-studio-mv-preview-") as temporary:
+                wav = Path(temporary) / "master.wav"
+                with export_media_root_fence(_mv_media_roots()):
+                    export_master_wav(project, wav)
+                audio = analyze_audio(wav) if sf.info(str(wav)).frames > 0 else None
+            if audio is not None:
+                with _MV_ANALYSIS_LOCK:
+                    _MV_ANALYSIS_CACHE[project_id] = (fingerprint, audio)
+        cover = _mv_asset_path(project, "cover")
+        background = _mv_asset_path(project, "background")
+        timeline = build_mv_timeline(project, cover_path=cover, title=scene.title, artist=scene.artist, analysis=audio)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
-    return Response(content=payload, media_type="image/png", headers={"Cache-Control": "no-store"})
+    assets: dict[str, Any] = {"cover": None, "background": None, "backgroundKind": None}
+    if cover is not None:
+        assets["cover"] = f"/api/projects/{project_id}/mv/assets/cover?v={int(cover.stat().st_mtime)}"
+    if background is not None:
+        assets["background"] = f"/api/projects/{project_id}/mv/assets/background?v={int(background.stat().st_mtime)}"
+        assets["backgroundKind"] = "video" if background.suffix.lower() in MV_VIDEO_SUFFIXES else "image"
+    return {"scene": scene.model_dump(), "timeline": timeline, "assets": assets, "analyzed": audio is not None}
+
+
+@app.get("/api/projects/{project_id}/mv/assets/{kind}")
+def get_mv_asset(project_id: str, kind: str):
+    if kind not in {"cover", "background"}:
+        raise HTTPException(404, "unknown MV asset")
+    path = _mv_asset_path(get_project(project_id), kind)
+    if path is None:
+        raise HTTPException(404, "MV asset not set or not readable")
+    return FileResponse(str(path), headers={"Cache-Control": "no-store"})
 
 
 def mount_frontend() -> None:

@@ -25,11 +25,9 @@ test('FlashScorePanel bumps sessionEpochRef and restarts poll safely on retake w
   assert.equal((flash.match(/disabled=\{retaking \|\| submitting \|\| importing\}/g) || []).length, 2)
 })
 
-test('Shared DraftNumberInput handles trim, repaint, karaoke style, VideoLane fades, TrackList doubles, TransportBar latency, and Mixer audio channel (W11-03..W11-07)', () => {
+test('Shared DraftNumberInput handles trim, repaint, VideoLane fades, TrackList doubles, TransportBar latency, and Mixer audio channel (W11-03..W11-07)', () => {
   const rp = readFileSync(join(frontendDir, 'src/components/RenderPanel.tsx'), 'utf-8')
   assert.match(rp, /import \{[^}]*\bDawCheckbox\b[^}]*\bDawSelect\b[^}]*\bDawSlider\b[^}]*\bDraftNumberInput\b[^}]*\} from '\.\/daw'/)
-  assert.match(rp, /<label>\{t\('Font size'\)\}[\s\S]{0,120}<DraftNumberInput min=\{36\} max=\{96\} integer/)
-  assert.match(rp, /<label>\{t\('Visual opacity'\)\}[\s\S]{0,120}<DraftNumberInput min=\{20\} max=\{90\} integer/)
   assert.match(rp, /<label>\{t\('Start'\)\}[\s\S]{0,120}<DraftNumberInput min=\{0\}/)
   assert.match(rp, /<label>\{t\('Start'\)\}[\s\S]{0,120}<DraftNumberInput min=\{0\} max=\{3600\}/)
 

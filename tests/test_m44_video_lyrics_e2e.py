@@ -152,30 +152,18 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
                 assert reloaded["fade_out_ms"] == 120
 
                 open_studio_tab(page, "export")
-                page.wait_for_selector(".karaoke-template-row", timeout=5000)
-                assert page.locator(".karaoke-template-row button").count() >= 8
-                page.locator(".karaoke-template-row button", has_text="Vinyl Spectrum").click()
-                wait_for(
-                    lambda: (lambda size: size if size and size[0] == 480 and size[1] == 270 else None)(
-                        page.locator("[data-testid='karaoke-cover-preview'] img").evaluate("img => img && img.complete ? [img.naturalWidth, img.naturalHeight] : null")
-                    ),
-                    timeout=16,
-                    message="landscape vinyl cover PNG never rendered",
+                page.wait_for_selector(".mv-panel .mv-preview canvas", timeout=5000)
+                archetypes = page.locator(".mv-archetypes button")
+                assert archetypes.count() >= 6
+                page.locator(".mv-archetypes button[aria-pressed='false']").first.click()
+                saved_mv = wait_project_state(
+                    base,
+                    project.id,
+                    lambda payload: (payload.get("metadata") or {}).get("mv", {}).get("archetype") not in (None, "cover_lyrics"),
                 )
-                vinyl_src = page.locator("[data-testid='karaoke-cover-preview'] img").get_attribute("src") or ""
-                assert vinyl_src.startswith("blob:")
-                page.locator(".karaoke-template-row button", has_text="Vertical Karaoke 9:16").click()
-                wait_for(
-                    lambda: (lambda size: size if size and size[0] == 270 and size[1] == 480 else None)(
-                        page.locator("[data-testid='karaoke-cover-preview'] img").evaluate("img => img && img.complete ? [img.naturalWidth, img.naturalHeight] : null")
-                    ),
-                    timeout=16,
-                    message="vertical cover PNG never rendered",
-                )
-                style = httpx.get(f"{base}/api/projects/{project.id}", timeout=2, headers=loopback_auth_headers()).json()["metadata"]["karaoke_style"]
-                assert style["scene_template"] == "vertical-karaoke"
-                assert style["aspect_ratio"] == "9:16"
-                page.screenshot(path=str(artifacts / "m44-export-cover.png"), full_page=True)
+                style = saved_mv["metadata"]["mv"]
+                assert "karaoke_style" not in saved_mv["metadata"]
+                page.screenshot(path=str(artifacts / "m44-export-mv.png"), full_page=True)
 
                 page.set_viewport_size({"width": 1100, "height": 780})
                 page.goto(f"{base}/?qa=m44-zh-{time.time()}&lang=zh-CN", wait_until="networkidle")
@@ -184,18 +172,18 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
                     export_trigger.click(timeout=5000)
                 else:
                     open_studio_tab(page, "export")
-                page.wait_for_selector("[data-testid='karaoke-cover-preview']", timeout=5000)
+                page.wait_for_selector(".mv-panel", timeout=5000)
                 page.wait_for_timeout(500)
                 layout = page.evaluate(
                     """() => ({
                       innerWidth,
                       bodyWidth: document.body.scrollWidth,
                       documentWidth: document.documentElement.scrollWidth,
-                      templateButtons: document.querySelectorAll('.karaoke-template-row button').length,
-                      coverVisible: Boolean(document.querySelector('[data-testid="karaoke-cover-preview"]'))
+                      archetypeButtons: document.querySelectorAll('.mv-archetypes button').length,
+                      previewVisible: Boolean(document.querySelector('.mv-panel .mv-preview canvas'))
                     })"""
                 )
-                assert layout["templateButtons"] >= 8 and layout["coverVisible"]
+                assert layout["archetypeButtons"] >= 6 and layout["previewVisible"]
                 assert layout["bodyWidth"] <= layout["innerWidth"] + 2, layout
                 page.screenshot(path=str(artifacts / "m44-zh-narrow.png"), full_page=True)
 
@@ -204,7 +192,7 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
                 assert not failed, f"failed responses: {failed[:4]}"
                 (artifacts / "results.json").write_text(json.dumps({
                     "clip": reloaded,
-                    "cover_style": style,
+                    "mv_scene": style,
                     "layout": layout,
                     "alpha": {"early": alpha_early, "later": alpha_later},
                 }, indent=2, ensure_ascii=False))

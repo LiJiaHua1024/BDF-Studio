@@ -18,8 +18,7 @@ from bdf_studio.core.models import (
     TrackType,
     Vibrato,
 )
-from bdf_studio.core.platform_utils import default_karaoke_font_family
-from bdf_studio.exporters.master import export_lyrics_video, export_master_wav
+from bdf_studio.exporters.master import export_master_wav
 from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
 from bdf_studio.exporters.svp import export_svp
 from bdf_studio.exporters.ustx import export_ustx
@@ -413,91 +412,6 @@ def test_vpr_is_zip_with_project_sequence(tmp_path):
     assert data["masterTrack"]["samplingRate"] == 44100
 
 
-def test_mp4_lyric_video_is_timed_and_matches_audio_duration(tmp_path):
-    import subprocess
-
-    import numpy as np
-
-    from bdf_studio.core.audio import write_wav
-    from bdf_studio.exporters.master import export_lyrics_video
-
-    project = sample_project()
-    sr = 48000
-    audio = np.zeros((sr, 2), dtype=np.float32)
-    wav = tmp_path / "master.wav"
-    write_wav(wav, audio, sr)
-    mp4 = export_lyrics_video(project, wav, tmp_path / "lyrics.mp4")
-    assert mp4.exists() and mp4.stat().st_size > 1000
-    ass_text = (tmp_path / "lyrics.ass").read_text(encoding="utf-8")
-    assert "{\\kf50}你{\\kf50}好" in ass_text
-    assert "Style: Title" in ass_text
-    assert "BDF STUDIO" in ass_text
-    assert "BDF_STUDIO" not in ass_text
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(mp4)],
-        check=True,
-        stdout=subprocess.PIPE,
-        encoding="utf-8",
-    )
-    assert abs(float(probe.stdout.strip()) - 1.0) < 0.15
-
-    frame = tmp_path / "karaoke-frame.png"
-    subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", "0.6", "-i", str(mp4), "-frames:v", "1", str(frame)],
-        check=True,
-    )
-    import matplotlib.image as mpimg
-
-    image = mpimg.imread(frame)
-    if image.dtype != np.uint8:
-        image = (image[..., :3] * 255).astype(np.uint8)
-    else:
-        image = image[..., :3]
-    red, green, blue = image[..., 0], image[..., 1], image[..., 2]
-    y_coordinates = np.arange(image.shape[0])[:, None]
-    amber = (red > 180) & (green > 90) & (green < 210) & (blue < 100)
-    neutral = (
-        (red > 120)
-        & (np.abs(red.astype(int) - green.astype(int)) < 25)
-        & (np.abs(green.astype(int) - blue.astype(int)) < 25)
-    )
-    lyric_pixels = (amber | neutral) & (y_coordinates > 850)
-    _ys, xs = np.where(lyric_pixels)
-    assert len(xs) > 500
-    x_start, x_end = xs.min(), xs.max() + 1
-    midpoint = (x_start + x_end) // 2
-    first_amber = int(amber[:, x_start:midpoint].sum())
-    second_amber = int(amber[:, midpoint:x_end].sum())
-    second_neutral = int(neutral[:, midpoint:x_end].sum())
-    assert first_amber > 300
-    assert first_amber > second_amber * 2
-    assert second_neutral > 150
-
-
-def test_lyrics_video_separates_overlapping_multi_track_phrases(tmp_path):
-    from bdf_studio.core.audio import write_wav
-
-    project = Project(title="Layered Karaoke", bpm=120)
-    lead = Track(name="Lead")
-    lead.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="主"))
-    harmony = Track(name="Harmony")
-    harmony.add_note(Note(start_ticks=240, duration_ticks=480, pitch=64, lyric="和"))
-    project.add_track(lead)
-    project.add_track(harmony)
-    sr = 48000
-    wav = tmp_path / "master.wav"
-    write_wav(wav, np.zeros((sr, 2), dtype=np.float32), sr)
-    export_lyrics_video(project, wav, tmp_path / "layered.mp4")
-    ass_text = (tmp_path / "layered.ass").read_text(encoding="utf-8")
-    font_family = default_karaoke_font_family()
-    assert f"Style: Lyrics,{font_family},66" in ass_text
-    assert f"Style: LyricsLane1,{font_family},61" in ass_text
-    assert "154,154,96,1" in ass_text
-    assert "154,154,172,1" in ass_text
-    assert ",Lyrics,," in ass_text
-    assert ",LyricsLane1,," in ass_text
-
-
 def test_master_export_honors_clip_source_offset_and_duration(tmp_path):
     from bdf_studio.core.audio import read_audio, write_wav
     from bdf_studio.core.models import AudioClip, Project, Track, TrackType
@@ -681,54 +595,6 @@ def test_project_duplicate_and_delete_endpoints(tmp_path):
     assert client.delete(f"/api/projects/{copy['id']}").status_code == 404
 
 
-def test_karaoke_style_customization_changes_ass_and_visibility(tmp_path):
-    from bdf_studio.core.audio import write_wav
-
-    project = sample_project()
-    project.metadata = {
-        "karaoke_style": {
-            "font_size": 80,
-            "lane_spacing": 100,
-            "sung_color": "#12ab34",
-            "unsung_color": "#eeeeee",
-            "background_theme": "ember",
-            "background_motion": False,
-            "show_title": False,
-            "show_brand": False,
-        }
-    }
-    harmony = Track(name="Harmony")
-    harmony.add_note(Note(start_ticks=0, duration_ticks=480, pitch=64, lyric="和"))
-    project.add_track(harmony)
-    sr = 48000
-    wav = tmp_path / "master.wav"
-    write_wav(wav, np.zeros((sr, 2), dtype=np.float32), sr)
-    export_lyrics_video(project, wav, tmp_path / "custom.mp4")
-    ass_text = (tmp_path / "custom.ass").read_text(encoding="utf-8")
-    assert f"Style: Lyrics,{default_karaoke_font_family()},80,&H0034AB12,&H00EEEEEE" in ass_text
-    assert "154,154,96,1" in ass_text
-    assert "154,154,196,1" in ass_text
-    assert "Style: Title" in ass_text  # style definition remains available
-    assert ",Title,," not in ass_text
-    assert ",Brand,," not in ass_text
-
-
-def test_karaoke_style_settings_clamp_invalid_metadata():
-    from bdf_studio.exporters.master import karaoke_style_settings
-
-    project = sample_project()
-    project.metadata = {"karaoke_style": {"font_size": "bad", "lane_spacing": 999, "sung_color": "red", "background_theme": "unknown", "visualizer": "bad", "visualizer_height": 999, "visualizer_opacity": "nan"}}
-    style = karaoke_style_settings(project)
-    assert style["font_size"] == 66
-    assert style["lane_spacing"] == 112
-    assert style["sung_color"] == "#ffb000"
-    assert style["background_theme"] == "midnight"
-    assert style["visualizer"] == "off"
-    assert style["visualizer_height"] == 240
-    assert style["visualizer_opacity"] == pytest.approx(0.55)
-
-
-
 def test_ustx_export_uses_empty_host_singer_for_unmapped_bdf_studio_voice(tmp_path):
     import yaml
 
@@ -787,15 +653,18 @@ def test_cli_and_mcp_export_atoms_support_mp4(tmp_path, monkeypatch):
     store.save(project)
     calls = []
 
-    def fake_mp4_export(target, output):
+    def fake_mp4_export(target, output, **kwargs):
         calls.append((target.id, output))
         output.write_bytes(b"ftyp-mp4")
         return output
 
+    import bdf_studio.exporters.mv_video as mv_video
+
     monkeypatch.setattr(cli, "services", lambda: (store, None))
-    monkeypatch.setattr(cli, "export_lyrics_video_master", fake_mp4_export)
     monkeypatch.setattr(mcp, "store", store)
-    monkeypatch.setattr(mcp, "export_lyrics_video_master", fake_mp4_export)
+    # CLI and MCP import export_mv_video lazily from the module, so patching the
+    # module attribute covers both paths without launching a browser.
+    monkeypatch.setattr(mv_video, "export_mv_video", fake_mp4_export)
 
     cli_output = tmp_path / "cli.mp4"
     cli.cmd_export(SimpleNamespace(project=project.id, format="mp4", output=str(cli_output), start_ticks=None, end_ticks=None))
@@ -806,164 +675,6 @@ def test_cli_and_mcp_export_atoms_support_mp4(tmp_path, monkeypatch):
     assert payload["bytes"] == len(b"ftyp-mp4")
     assert mcp_output.read_bytes() == b"ftyp-mp4"
     assert [call[0] for call in calls] == [project.id, project.id]
-
-
-def test_karaoke_typography_position_and_background_effects_are_real(tmp_path):
-    import numpy as np
-
-    from bdf_studio.core.audio import write_wav
-    from bdf_studio.exporters.master import export_lyrics_video, karaoke_style_settings
-
-    project = sample_project()
-    project.metadata = {"karaoke_style": {
-        "font_family": "Noto Sans CJK SC",
-        "lyric_position": "center",
-        "lyric_bold": False,
-        "outline_width": 6,
-        "shadow_depth": 2,
-        "letter_spacing": 3,
-        "lane_font_step": 8,
-        "background_effect": "texture",
-    }}
-    wav = tmp_path / "master.wav"
-    write_wav(wav, np.zeros((12000, 2), dtype=np.float32), 24000)
-    out = export_lyrics_video(project, wav, tmp_path / "typography.mp4")
-    assert out.exists() and out.stat().st_size > 1000
-    ass_text = (tmp_path / "typography.ass").read_text(encoding="utf-8")
-    assert "Style: Lyrics,Noto Sans CJK SC,66" in ass_text
-    assert ",0,0,0,0,100,100,3,0,1,6,2,5,154,154,96,1" in ass_text
-    style = karaoke_style_settings(project)
-    assert style["lyric_position"] == "center"
-    assert style["background_effect"] == "texture"
-
-
-def _mp4_frame_rgb(path: Path, seconds: float) -> np.ndarray:
-    import subprocess
-
-    result = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-ss", f"{seconds:.2f}", "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-        check=True,
-        capture_output=True,
-    )
-    return np.frombuffer(result.stdout, dtype=np.uint8).reshape((1080, 1920, 3))
-
-
-@pytest.mark.timeout(900)  # 1080p x264 encode is minutes-slow on contended/weak CPUs
-def test_karaoke_audio_visualizer_is_real_and_reactive(tmp_path):
-    from bdf_studio.core.audio import write_wav
-    from bdf_studio.exporters.master import karaoke_style_settings
-
-    project = sample_project()
-    project.metadata = {"karaoke_style": {
-        "background_theme": "monochrome",
-        "background_motion": False,
-        "show_title": False,
-        "show_brand": False,
-        "visualizer": "waveform",
-        "visualizer_color": "#00ff00",
-        "visualizer_height": 160,
-        "visualizer_opacity": 0.85,
-        "visualizer_position": "bottom",
-    }}
-    sr = 24000
-    audio = np.zeros(int(sr * 1.2), dtype=np.float32)
-    loud = np.arange(int(sr * 0.4), dtype=np.float32) / sr
-    audio[int(sr * 0.4):int(sr * 0.8)] = 0.7 * np.sin(2 * np.pi * 440 * loud)
-    wav = tmp_path / "reactive.wav"
-    write_wav(wav, audio, sr)
-    out = export_lyrics_video(project, wav, tmp_path / "reactive.mp4")
-    assert out.exists() and out.stat().st_size > 1000
-
-    def green_visualizer_count(seconds: float) -> int:
-        frame = _mp4_frame_rgb(out, seconds)
-        band = frame[830:1040]
-        mask = (band[:, :, 1] > 70) & (band[:, :, 1] > band[:, :, 0] * 1.25) & (band[:, :, 1] > band[:, :, 2] * 1.25)
-        return int(mask.sum())
-
-    quiet_count = green_visualizer_count(0.2)
-    loud_count = green_visualizer_count(0.6)
-    assert loud_count > quiet_count * 2
-
-    style = karaoke_style_settings(project)
-    assert style["visualizer"] == "waveform"
-    assert style["visualizer_color"] == "#00ff00"
-    assert style["visualizer_height"] == 160
-    assert style["visualizer_opacity"] == pytest.approx(0.85)
-
-
-@pytest.mark.timeout(900)
-def test_karaoke_spectrum_visualizer_exports_successfully(tmp_path):
-    from bdf_studio.core.audio import write_wav
-
-    project = sample_project()
-    project.metadata = {"karaoke_style": {"visualizer": "spectrum", "visualizer_position": "top", "visualizer_height": 120}}
-    sr = 24000
-    t = np.arange(int(sr * 0.5), dtype=np.float32) / sr
-    wav = tmp_path / "tone.wav"
-    write_wav(wav, 0.4 * np.sin(2 * np.pi * 440 * t), sr)
-    project.metadata["karaoke_style"]["visualizer_color"] = "#00ff00"
-    out = export_lyrics_video(project, wav, tmp_path / "spectrum.mp4")
-    assert out.exists() and out.stat().st_size > 1000
-    frame = _mp4_frame_rgb(out, 0.25)
-    band = frame[72:220]
-    green = int(((band[:, :, 1] > 50) & (band[:, :, 1] > band[:, :, 0] * 1.2) & (band[:, :, 1] > band[:, :, 2] * 1.2)).sum())
-    assert green > 100
-
-
-@pytest.mark.parametrize("effect", ["stage", "aurora", "broadcast"])
-def test_karaoke_scene_effects_render_real_animated_video(tmp_path, effect):
-    from bdf_studio.core.audio import write_wav
-    from bdf_studio.exporters.master import export_lyrics_video, karaoke_style_settings
-
-    project = sample_project()
-    project.metadata = {"karaoke_style": {
-        "background_effect": effect,
-        "background_motion": True,
-        "show_title": False,
-        "show_brand": False,
-        "visualizer": "off",
-    }}
-    sr = 24000
-    wav = tmp_path / "scene.wav"
-    write_wav(wav, np.zeros(int(sr * 0.9), dtype=np.float32), sr)
-    out = export_lyrics_video(project, wav, tmp_path / f"{effect}.mp4")
-    assert out.exists() and out.stat().st_size > 1000
-    early = _mp4_frame_rgb(out, 0.10).astype(np.int16)
-    late = _mp4_frame_rgb(out, 0.70).astype(np.int16)
-    mean_difference = float(np.mean(np.abs(early - late)))
-    assert mean_difference > 0.8
-    if effect in {"aurora", "stage"}:
-        assert float(np.percentile(early, 95)) < 110.0
-        assert float(np.mean(early)) < 45.0
-    style = karaoke_style_settings(project)
-    assert style["background_effect"] == effect
-
-
-def test_karaoke_scene_motion_toggle_freezes_scene_layers(tmp_path):
-    from bdf_studio.core.audio import write_wav
-    from bdf_studio.exporters.master import export_lyrics_video
-
-    project = sample_project()
-    project.metadata = {"karaoke_style": {
-        "background_effect": "stage",
-        "background_motion": False,
-        "show_title": False,
-        "show_brand": False,
-        "visualizer": "off",
-    }}
-    sr = 24000
-    wav = tmp_path / "scene-static.wav"
-    write_wav(wav, np.zeros(int(sr * 0.9), dtype=np.float32), sr)
-    out = export_lyrics_video(project, wav, tmp_path / "stage-static.mp4")
-    early = _mp4_frame_rgb(out, 0.10).astype(np.int16)
-    late = _mp4_frame_rgb(out, 0.70).astype(np.int16)
-    # Noise still animates slightly, but the large fixed cyan/orange light columns
-    # must remain in the same broad screen regions when scene motion is disabled.
-    def cyan_centroid(frame):
-      mask = (frame[:, :, 2] > frame[:, :, 0] + 8) & (frame[:, :, 1] > frame[:, :, 0] + 3)
-      xs = np.where(mask)[1]
-      return float(xs.mean()) if xs.size else 0.0
-    assert abs(cyan_centroid(early) - cyan_centroid(late)) < 80
 
 
 def test_disabled_audio_clips_are_omitted_from_master_and_crossfades(tmp_path):
@@ -1010,16 +721,11 @@ def test_disabled_audio_clips_are_omitted_from_master_and_crossfades(tmp_path):
         assert len(disabled_data) <= int(0.55 * sr)
 
 
-def test_karaoke_ass_and_exporter_brand_strings(tmp_path):
+def test_exporter_brand_strings(tmp_path):
     from bdf_studio.exporters.abc_score import project_to_abc
-    from bdf_studio.exporters.master import build_karaoke_ass
 
-    legacy_upper = "OPEN" + "ACE"
     legacy_mixed = "Open" + "ACE"
     project = sample_project()
-    ass_text = build_karaoke_ass(project, duration=2.0)
-    assert "Brand,,0,0,0,,BDF STUDIO" in ass_text
-    assert legacy_upper not in ass_text
 
     lrc_text = export_lrc(project, tmp_path / "brand.lrc").read_text(encoding="utf-8")
     assert "[ar:BDF Studio]" in lrc_text

@@ -7551,6 +7551,7 @@ export default function App() {
               project={project}
               track={selectedTrack}
               playheadTicks={coarsePlayheadTicks}
+              playing={playing}
               jobs={jobs}
               soundPoolSyncVersion={soundPoolSyncVersion}
               speechStoryboardSyncVersion={speechStoryboardSyncVersion}

@@ -229,32 +229,6 @@ def test_round12_draft_escape_gm_playhead_clip_and_frozen_audio_editor_e2e(tmp_p
                 assert page.evaluate("() => localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "40"
                 page.get_by_label("Close recording preferences", exact=True).click()
 
-                page.locator(".bdf-dock-pill").click()
-                page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
-                page.locator(".v2-drawer-tabs button", has_text="Export").click()
-                page.wait_for_selector(".karaoke-style-editor", timeout=4000)
-                font_input = page.locator(".karaoke-style-editor").get_by_label("Font size", exact=True)
-                original_font = font_input.input_value()
-                font_input.click()
-                font_input.select_text()
-                font_input.press_sequentially("4", delay=15)
-                assert font_input.input_value() == "4"
-                font_input.press("Escape")
-                assert font_input.input_value() == original_font
-                page.wait_for_timeout(320)
-                assert httpx.get(f"{base}/api/projects/{project.id}", timeout=1).json().get("metadata", {}).get("karaoke_style", {}).get("font_size") in (None, int(original_font))
-                font_input.click()
-                font_input.select_text()
-                font_input.press("Backspace")
-                font_input.press_sequentially("200", delay=15)
-                font_input.press("Enter")
-                assert font_input.input_value() == "96"
-                _wait_for(
-                    lambda: httpx.get(f"{base}/api/projects/{project.id}", timeout=1).json().get("metadata", {}).get("karaoke_style", {}).get("font_size") == 96,
-                    message="karaoke font_size did not clamp cleanly to 96",
-                )
-                page.get_by_label("Close studio drawer", exact=True).click()
-
                 # W12-06: Opening Audio Clip Editor on a frozen track's cached audio clip stays open
                 page.locator(".track-menu-button").first.click()
                 page.wait_for_selector(".track-context-menu", timeout=3000)

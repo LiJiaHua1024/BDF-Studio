@@ -620,63 +620,6 @@ def test_bootstrap_py313_relaxes_pins_even_on_linux_ampere(tmp_path: Path, monke
     assert "transformers\n" in text
 
 
-def test_karaoke_export_bounds_gradient_duration_and_decouples_visualizer_input(tmp_path: Path, monkeypatch):
-    import subprocess
-
-    import numpy as np
-
-    from bdf_studio.core.audio import write_wav
-    from bdf_studio.core.models import Note, Project, Track
-    from bdf_studio.exporters.master import export_lyrics_video
-
-    project = Project(title="Karaoke Regression", bpm=120)
-    track = Track(name="Lead")
-    track.add_note(Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="la"))
-    project.add_track(track)
-    project.metadata = {
-        "karaoke_style": {
-            "background_effect": "stage",
-            "visualizer": "waveform",
-            "visualizer_position": "bottom",
-        }
-    }
-
-    wav = tmp_path / "master.wav"
-    write_wav(wav, np.zeros(14400, dtype=np.float32), 24000, normalize=False)
-
-    captured: list[list[str]] = []
-
-    def fake_run(cmd, **kwargs):
-        captured.append(list(cmd))
-        Path(cmd[-1]).write_bytes(b"mp4")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    export_lyrics_video(project, wav, tmp_path / "out.mp4")
-
-    assert len(captured) == 1
-    cmd = captured[0]
-    assert "-nostdin" in cmd
-    preset_idx = cmd.index("-preset")
-    assert cmd[preset_idx + 1] == "veryfast"
-
-    lavfi_idx = cmd.index("-f")
-    assert cmd[lavfi_idx + 1] == "lavfi"
-    assert cmd[lavfi_idx - 2 : lavfi_idx] == ["-t", "0.600"]
-    gradient_arg = cmd[lavfi_idx + 3]
-    assert cmd[lavfi_idx + 2] == "-i"
-    assert "s=640x360" in gradient_arg
-    assert ":d=0.600" in gradient_arg
-
-    fc = cmd[cmd.index("-filter_complex") + 1]
-    assert "[0:v]scale=1920:1080:flags=bilinear,format=rgba[bg]" in fc
-    assert "[4:a]showwaves=" in fc
-    assert "[1:a]showwaves" not in fc
-    assert ",fps=30" not in fc
-    assert "[scenebg][visualizer]overlay=0:" in fc
-    assert ":format=auto:eof_action=pass[scene]" in fc
-
-
 def test_strip_and_sanitize_windows_verbatim_paths(tmp_path: Path, monkeypatch):
     from bdf_studio.core import platform_utils
 

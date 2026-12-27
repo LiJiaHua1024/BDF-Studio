@@ -254,16 +254,11 @@ def build_studio_demo_project(
                 "root": 5,
                 "scale": "major",
             },
-            "karaoke_style": {
-                "background_theme": "midnight",
-                "background_effect": "aurora",
-                "background_motion": True,
-                "visualizer": "spectrum",
-                "visualizer_position": "bottom",
-                "visualizer_height": 150,
-                "visualizer_opacity": 0.58,
-                "font_size": 68,
-                "lyric_position": "bottom",
+            "mv": {
+                "version": 1,
+                "archetype": "cover_lyrics",
+                "aspect": "16:9",
+                "seed": 7,
             }
         },
     }

@@ -9,11 +9,8 @@ const monitor = read('../src/components/VideoMonitor.tsx')
 const lane = read('../src/components/VideoLane.tsx')
 const pictureControls = read('../src/components/VideoPictureControls.tsx')
 const renderPanel = read('../src/components/RenderPanel.tsx')
-const api = read('../src/api.ts')
 const css = read('../src/styles/inspector-modals.css') + read('../src/styles/v2-studio.css')
-const zhInspector = read('../src/i18n/zhCN/studioInspector.ts')
 const zhShell = read('../src/i18n/zhCN/shell.ts')
-const master = read('../../bdf_studio/exporters/master.py')
 const exporter = read('../../bdf_studio/exporters/video.py')
 
 test('video transform schema, monitor preview, lane/monitor controls, and ffmpeg export are wired', () => {
@@ -44,28 +41,7 @@ test('video transform schema, monitor preview, lane/monitor controls, and ffmpeg
   assert.ok(zhShell.includes('视频画面变换控制'), 'zh-CN transform copy')
 })
 
-test('four required zero-copyright lyric MV templates expose real render settings and cover preview', () => {
-  for (const id of ['minimal-lyric-card', 'vertical-karaoke', 'vinyl-spectrum', 'live-stage-pulse']) {
-    assert.ok(renderPanel.includes(`id: '${id}'`), id)
-  }
-  assert.match(renderPanel, /background_effect: 'minimal_card'/)
-  assert.match(renderPanel, /background_effect: 'vertical_card'/)
-  assert.match(renderPanel, /aspect_ratio: '9:16'/)
-  assert.match(renderPanel, /background_effect: 'vinyl'/)
-  assert.match(renderPanel, /background_effect: 'stage_pulse'/)
-  assert.match(renderPanel, /primary_color/)
-  assert.match(renderPanel, /accent_color/)
-  assert.match(renderPanel, /api\.lyricsCoverFrame\(props\.project\.id, coverPreviewStyle\)/)
-  assert.match(renderPanel, /Real ffmpeg-rendered static cover frame/)
-  assert.doesNotMatch(renderPanel, /placehold\.co|picsum|dummyimage|fake cover/i)
-  assert.match(api, /export\/lyrics-cover-frame/)
-  assert.match(master, /def karaoke_video_geometry/)
-  assert.match(master, /def render_lyrics_cover_frame/)
-  assert.match(master, /_write_vinyl_png/)
-  assert.match(master, /blend=all_mode=multiply/)
-  assert.match(master, /showvolume/)
-  assert.match(master, /1080, 1920/)
-  assert.ok(css.includes('.karaoke-cover-preview'), 'cover preview css')
-  assert.ok(zhInspector.includes('竖屏 9:16 卡拉OK'), 'zh-CN vertical template copy')
-  assert.ok(zhInspector.includes('黑胶唱片频谱'), 'zh-CN vinyl template copy')
+test('export drawer renders the lyric-video (MV) panel', () => {
+  assert.match(renderPanel, /import MvPanel from '\.\/MvPanel'/)
+  assert.match(renderPanel, /<MvPanel\b/)
 })
