@@ -3618,6 +3618,12 @@ export default function PianoRoll(props: Props) {
   }
   cancelCanvasDragsRef.current = cancelActiveCanvasDrags
 
+  // An ordinary pointer-up releases the capture too. Only a drag that is still running was interrupted;
+  // cancelling after every click would forget the first half of a double-click.
+  function onLostPointerCapture(event: React.PointerEvent) {
+    if (hasActivePianoDrag()) onPointerCancel(event)
+  }
+
   function onPointerCancel(event: React.PointerEvent) {
     cancelActiveCanvasDrags()
     try {
@@ -5131,7 +5137,7 @@ export default function PianoRoll(props: Props) {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel}
-          onLostPointerCapture={onPointerCancel}
+          onLostPointerCapture={onLostPointerCapture}
           onDoubleClick={onDoubleClick}
           onContextMenu={onContextMenu}
         />

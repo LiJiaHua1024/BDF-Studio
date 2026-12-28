@@ -2025,6 +2025,12 @@ export default function GeneralMidiEditor(props: Props) {
     }
   }
 
+  // A pointer-up releases the capture by itself. Cancel only when a drag was still running, or the
+  // first click of a double-click would be forgotten and no note could be created that way.
+  function onLostPointerCapture(event: React.PointerEvent) {
+    if (dragRef.current || controlDragRef.current || noteMarqueeRef.current || controlMarqueeRef.current || pendingAdditiveNoteRef.current) onPointerCancel(event)
+  }
+
   function onPointerCancel(event: React.PointerEvent) {
     rightPressRef.current = null
     emptyGridClickRef.current = null
@@ -2677,7 +2683,7 @@ export default function GeneralMidiEditor(props: Props) {
             safeStorageSet('bdf_studio_scale_background', 'on')
           }}
         />
-        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
+        <canvas ref={canvasRef} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onLostPointerCapture} onDoubleClick={onDoubleClick} onContextMenu={event => event.preventDefault()} />
         {contextMenu && clip && (
           <div ref={contextMenuRef} className="piano-context-menu general-midi-context-menu" style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }} onContextMenu={event => event.preventDefault()}>
             <button disabled={!activeSelectedNoteIds.length} onClick={() => { copySelectedNotes(); setContextMenu(null) }}>{t('Copy notes')}</button>
