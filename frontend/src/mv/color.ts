@@ -40,6 +40,12 @@ export function oklchToRgb([L, C, H]: [number, number, number]): RGB {
   return [toSrgb(Math.max(0, r)), toSrgb(Math.max(0, g)), toSrgb(Math.max(0, b))].map(v => Math.min(1, Math.max(0, v))) as RGB
 }
 
+/** A tone of `hex` for surfaces and shadows. Grey stays grey: chroma is never forced onto it. */
+export function shade(hex: string, l: number, minC: number, maxC: number): string {
+  const [, C] = rgbToOklch(hexToRgb(hex))
+  return tone(hex, { l, c: C < 0.02 ? C : Math.min(maxC, Math.max(minC, C)) })
+}
+
 /** Return the colour with OKLCH lightness/chroma replaced (or clamped) to target ranges. */
 export function tone(hex: string, opts: { l?: number; c?: number; maxC?: number; minC?: number; h?: number }): string {
   const [L, C, H] = rgbToOklch(hexToRgb(hex))
@@ -47,6 +53,14 @@ export function tone(hex: string, opts: { l?: number; c?: number; maxC?: number;
   if (opts.maxC !== undefined) c = Math.min(c, opts.maxC)
   if (opts.minC !== undefined) c = Math.max(c, opts.minC)
   return rgbToHex(oklchToRgb([opts.l ?? L, c, opts.h ?? H]))
+}
+
+/** Blend in OKLCH along the shorter hue arc, so two-hue gradients never turn muddy in the middle. */
+export function mixOklch(a: string, b: string, t: number): string {
+  const [l1, c1, h1] = rgbToOklch(hexToRgb(a))
+  const [l2, c2, h2] = rgbToOklch(hexToRgb(b))
+  const dh = Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1))
+  return rgbToHex(oklchToRgb([l1 + (l2 - l1) * t, c1 + (c2 - c1) * t, h1 + dh * t]))
 }
 
 export function mixHex(a: string, b: string, t: number): string {
@@ -99,21 +113,37 @@ export function presetPalette(name: string): Palette {
   return PRESETS[name] ?? PRESETS.dusk
 }
 
-/** Build a dark, readable palette from cover colours (most populous first). */
-export function paletteFromCover(colors: string[]): Palette | null {
-  if (!colors.length) return null
+/** Saturation counts most at mid lightness, so a pale glow or a near-black never wins the theme. */
+const liveliness = (s: { L: number; C: number }) => s.C * (1 - Math.abs(s.L - 0.65))
+
+export function isGreyArt(colors: string[]): boolean {
+  return colors.length > 0 && colors.every(hex => rgbToOklch(hexToRgb(hex))[1] < 0.025)
+}
+
+// Black-and-white art gets a black-and-white video: paper, night, white.
+const NEUTRALS: Palette[] = [
+  { base: '#e9e6e0', mid: '#d6d2cb', accent: '#2a2a2c', ink: '#151515', light: true },
+  { base: '#151517', mid: '#2d2d31', accent: '#d9d6cf', ink: '#f0eee9', light: false },
+  { base: '#f7f5f1', mid: '#e6e2db', accent: '#716d67', ink: '#1d1c1b', light: true },
+]
+
+export function neutralPalette(index: number): Palette {
+  return NEUTRALS[((index % NEUTRALS.length) + NEUTRALS.length) % NEUTRALS.length]
+}
+
+/** The cover's liveliest colour and the most contrasting hue next to it, for two-tone looks. */
+export function pickDuo(colors: string[], fallback: { vivid: string; second: string }): { vivid: string; second: string } {
+  if (!colors.length) return fallback
   const scored = colors.map(hex => {
-    const [L, C] = rgbToOklch(hexToRgb(hex))
-    return { hex, L, C }
+    const [L, C, H] = rgbToOklch(hexToRgb(hex))
+    return { hex, L, C, H }
   })
-  const dominant = scored[0]
-  const vivid = [...scored].sort((a, b) => b.C * (1 - Math.abs(a.L - 0.65)) - a.C * (1 - Math.abs(b.L - 0.65)))[0]
-  const second = scored.find(s => s.hex !== dominant.hex) ?? dominant
-  const base = tone(dominant.hex, { l: 0.17, maxC: 0.06 })
-  const mid = tone(second.hex, { l: 0.36, maxC: 0.1 })
-  const accent = tone(vivid.hex, { l: 0.8, minC: 0.06, maxC: 0.14 })
-  const ink = tone(vivid.hex, { l: 0.97, c: 0.012 })
-  return { base, mid, accent, ink, light: false }
+  const vivid = [...scored].sort((a, b) => liveliness(b) - liveliness(a))[0]
+  if (vivid.C < 0.02) return fallback
+  const apart = (h: number) => Math.abs(Math.atan2(Math.sin(h - vivid.H), Math.cos(h - vivid.H)))
+  const second = [...scored].filter(s => s.C > 0.035).sort((a, b) => apart(b.H) * Math.min(b.C, 0.1) - apart(a.H) * Math.min(a.C, 0.1))[0]
+  // A neighbouring hue only muddies the dark tones: stay with one hue unless the art has a real second one.
+  return { vivid: vivid.hex, second: second && apart(second.H) > Math.PI / 3 ? second.hex : vivid.hex }
 }
 
 export function customPalette(colors: string[], fallback: Palette): Palette {

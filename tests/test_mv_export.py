@@ -13,7 +13,8 @@ import soundfile as sf
 from PIL import Image
 
 from bdf_studio.core.models import Note, Project, Track, TrackType
-from bdf_studio.core.mv_scene import MvScene
+from bdf_studio.core.mv_scene import MV_ARCHETYPES, MvScene
+from bdf_studio.core.mv_timeline import build_mv_timeline
 from bdf_studio.exporters import mv_video
 from bdf_studio.exporters.mv_video import (
     MvRenderError,
@@ -88,6 +89,34 @@ def test_render_mv_stills_geometry_and_same_seed_determinism(tmp_path):
             arr = np.array(img.convert("RGB"))
             assert int(arr.max()) - int(arr.min()) > 30  # non-blank frame
         assert hashlib.sha256(p1.read_bytes()).hexdigest() == hashlib.sha256(p2.read_bytes()).hexdigest()
+
+
+@pytest.mark.skipif(not _has_renderer_runtime(), reason="requires built frontend/dist, Chromium-family browser, and ffmpeg/ffprobe")
+@pytest.mark.parametrize("archetype", MV_ARCHETYPES)
+def test_mv_frames_do_not_jump_at_syllable_and_line_boundaries(tmp_path, archetype):
+    """Sampled 1 ms apart, the change across a boundary must be no bigger than the motion beside it."""
+    project = Project(title="连续性", bpm=120.0)
+    track = Track(name="Lead", type=TrackType.VOCAL)
+    for index, ch in enumerate("夜风吹过星海为你"):
+        start = 960 + index * 360 + (960 if index >= 4 else 0)
+        track.add_note(Note(start_ticks=start, duration_ticks=360, pitch=60 + (index * 3) % 7, lyric=ch))
+    project.add_track(track)
+    wav = _sample_wav(tmp_path / "master.wav", seconds=8.0)
+    lines = build_mv_timeline(project, master_wav=wav)["lines"]
+    assert len(lines) == 2
+
+    events = sorted({round(t, 4) for line in lines for word in line["words"] for t in (word["start"], word["end"])})
+    offsets = (-0.0015, -0.0005, 0.0005, 0.0015)
+    scene = MvScene(archetype=archetype, resolution="720p", seed=3)
+    paths = render_mv_stills(project, [t + d for t in events for d in offsets], tmp_path / "frames", master_wav=wav, scene=scene)
+
+    jumps = {}
+    for n, event in enumerate(events):
+        frames = [np.asarray(Image.open(p).convert("RGB"), dtype=np.int16) for p in paths[4 * n:4 * n + 4]]
+        before, across, after = (int((np.abs(b - a).max(axis=2) > 20).sum()) for a, b in zip(frames, frames[1:], strict=False))
+        if across - 2 * max(before, after) > 150:
+            jumps[event] = (before, across, after)
+    assert not jumps, f"{archetype} frames jump at {jumps}"
 
 
 @pytest.mark.skipif(not _has_renderer_runtime(), reason="requires built frontend/dist, Chromium-family browser, and ffmpeg/ffprobe")

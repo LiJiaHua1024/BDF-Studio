@@ -4,6 +4,7 @@ import base64
 import numpy as np
 import pytest
 import soundfile as sf
+from PIL import Image
 
 from bdf_studio.core.editing import set_signature_map
 from bdf_studio.core.models import Note, Project, Track, TrackType
@@ -16,6 +17,7 @@ from bdf_studio.core.mv_timeline import (
     build_lyric_lines,
     build_mv_timeline,
     build_sections,
+    extract_palette,
 )
 
 # 120 BPM at 480 PPQ: 960 ticks per second, a beat is 0.5 s, line-break rest is 0.3 s.
@@ -223,6 +225,23 @@ def test_build_mv_timeline_uses_audio_duration_and_covers_it_with_sections(tmp_p
     for left, right in zip(sections, sections[1:], strict=False):
         assert left["end"] == right["start"]
     assert timeline["palette"] == []
+
+
+def test_extract_palette_keeps_a_small_accent_colour(tmp_path):
+    # A flat cream sleeve with a red block and a smaller teal one: the teal must not be
+    # averaged away, the two-tone looks are built from it.
+    cover = tmp_path / "cover.png"
+    image = Image.new("RGB", (200, 200), (249, 246, 236))
+    image.paste((228, 78, 53), (0, 100, 100, 200))
+    image.paste((24, 73, 78), (140, 20, 180, 60))
+    image.save(cover)
+
+    palette = extract_palette(cover)
+
+    def near(target):
+        return any(sum(abs(int(c[i:i + 2], 16) - t) for i, t in zip((1, 3, 5), target, strict=True)) < 40 for c in palette)
+
+    assert near((228, 78, 53)) and near((24, 73, 78))
 
 
 def test_build_mv_timeline_without_audio_falls_back_to_project_length():

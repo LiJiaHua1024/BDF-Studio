@@ -1,6 +1,6 @@
 // Shared MV types. Mirrors bdf_studio/core/mv_scene.py and mv_timeline.py.
 
-export type MvArchetype = 'cover_lyrics' | 'cinema' | 'vinyl' | 'kinetic' | 'portrait' | 'visualizer'
+export type MvArchetype = 'cover_lyrics' | 'cinema' | 'vinyl' | 'kinetic' | 'portrait' | 'visualizer' | 'score' | 'cassette'
 export type MvAspect = '16:9' | '9:16' | '1:1'
 export type MvBackground = 'auto' | 'cover_blur' | 'fluid' | 'stardust' | 'rain' | 'grid' | 'media'
 export type MvLyricStyle = 'auto' | 'scroll' | 'focus' | 'subtitle' | 'kinetic'
@@ -34,7 +34,7 @@ export interface MvScene {
   background_media: string | null
 }
 
-export const MV_ARCHETYPES: MvArchetype[] = ['cover_lyrics', 'portrait', 'kinetic', 'cinema', 'vinyl', 'visualizer']
+export const MV_ARCHETYPES: MvArchetype[] = ['cover_lyrics', 'portrait', 'kinetic', 'cinema', 'score', 'vinyl', 'visualizer', 'cassette']
 
 export const DEFAULT_MV_SCENE: MvScene = {
   version: 1,

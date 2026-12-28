@@ -19,8 +19,8 @@ MV_SCENE_VERSION = 1
 MV_METADATA_KEY = "mv"
 LEGACY_KARAOKE_KEY = "karaoke_style"
 
-Archetype = Literal["cover_lyrics", "cinema", "vinyl", "kinetic", "portrait", "visualizer"]
-MV_ARCHETYPES: tuple[str, ...] = ("cover_lyrics", "cinema", "vinyl", "kinetic", "portrait", "visualizer")
+Archetype = Literal["cover_lyrics", "cinema", "vinyl", "kinetic", "portrait", "visualizer", "score", "cassette"]
+MV_ARCHETYPES: tuple[str, ...] = ("cover_lyrics", "cinema", "vinyl", "kinetic", "portrait", "visualizer", "score", "cassette")
 MV_BACKGROUNDS: tuple[str, ...] = ("auto", "cover_blur", "fluid", "stardust", "rain", "grid", "media")
 MV_LYRIC_STYLES: tuple[str, ...] = ("auto", "scroll", "focus", "subtitle", "kinetic")
 MV_VISUALIZERS: tuple[str, ...] = ("auto", "none", "bars", "wave", "ring", "melody")
@@ -32,7 +32,10 @@ _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 class MvScene(BaseModel):
-    """Validated MV scene. ``auto`` values resolve per archetype in the renderer."""
+    """Validated MV scene. ``auto`` values resolve per archetype in the renderer.
+
+    ``background`` and ``lyrics`` are accepted for older projects; every look now draws its own.
+    """
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 

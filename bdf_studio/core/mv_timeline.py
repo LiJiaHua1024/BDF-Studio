@@ -371,13 +371,14 @@ def build_sections(bars: list[float], duration: float, energy: dict[str, Any] | 
     return sections
 
 
-def extract_palette(image_path: Path, count: int = 5) -> list[str]:
+def extract_palette(image_path: Path, count: int = 10) -> list[str]:
     """Dominant colours of a cover image, most populous first."""
     from PIL import Image
 
     with Image.open(image_path) as img:
         small = img.convert("RGB").resize((96, 96))
-        quant = small.quantize(colors=max(count * 2, 8), method=Image.Quantize.MEDIANCUT)
+        # Fine-grained buckets so a small accent colour is not averaged into a grey neighbour.
+        quant = small.quantize(colors=max(count * 2, 24), method=Image.Quantize.MEDIANCUT)
         pal = quant.getpalette() or []
         counts = sorted(quant.getcolors() or [], reverse=True)
     out: list[str] = []

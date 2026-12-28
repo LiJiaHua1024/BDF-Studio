@@ -848,7 +848,7 @@ def organize_project(project_id: str, pinned: bool | None = None, tags: list[str
 
 
 def set_mv_style(project_id: str, style: dict) -> str:
-    """Patch the lyric-video (MV) scene. Keys: archetype (cover_lyrics|portrait|kinetic|cinema|vinyl|visualizer), aspect (16:9|9:16|1:1), resolution, fps, seed, intensity (calm|groove|stage), background, lyrics, visualizer, palette, colors, font, font_family, finish, lyric_scale, show_title, title, artist, cover (image path), background_media (image/video path). Values set to "auto" follow the archetype."""
+    """Patch the lyric-video (MV) scene. Keys: archetype (cover_lyrics film strip | portrait arched window, made for 9:16 | kinetic big-type poster | cinema framed artwork in a gallery | score melody capsules | vinyl record arc | visualizer rings | cassette tape), aspect (16:9|9:16|1:1), resolution, fps, seed, intensity (calm|groove|stage), visualizer (visualizer look only), palette, colors, font, font_family, finish, lyric_scale, show_title, title, artist, cover (image path), background_media (image/video that replaces the cover as the big picture). Values set to "auto" follow the archetype."""
     store_obj = _store()
     with _project_mutation_lock(project_id):
         project = store_obj.get(project_id)

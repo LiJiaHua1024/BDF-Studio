@@ -17,12 +17,14 @@ interface Props {
 }
 
 const ARCHETYPE_LABELS: Record<MvScene['archetype'], string> = {
-  cover_lyrics: 'Cover lyrics',
-  portrait: 'Vertical short',
-  kinetic: 'Kinetic type',
-  cinema: 'Cinema subtitles',
+  cover_lyrics: 'Film strip',
+  portrait: 'Arch window',
+  kinetic: 'Poster type',
+  cinema: 'Gallery',
+  score: 'Melody capsules',
   vinyl: 'Vinyl',
   visualizer: 'Music visualizer',
+  cassette: 'Cassette',
 }
 
 const PREVIEW_SIZE: Record<MvScene['aspect'], [number, number]> = {
@@ -31,9 +33,11 @@ const PREVIEW_SIZE: Record<MvScene['aspect'], [number, number]> = {
   '1:1': [600, 600],
 }
 
-function newSeed() {
-  return Math.floor(Math.random() * 2_000_000_000) + 1
+/** Stepping the seed by one guarantees the next composition and colour scheme. */
+function nextSeed(seed: number) {
+  return (seed % 2_000_000_000) + 1
 }
+
 
 function fileName(path: string | null) {
   return path ? path.split(/[\\/]/).pop() || path : ''
@@ -228,7 +232,7 @@ function MvPanel(props: Props) {
             </button>
           )}
         </div>
-        <button type="button" className="mv-action" onClick={() => patch({ seed: newSeed() })} title={t('Same style, new layout and color variation')}>
+        <button type="button" className="mv-action" onClick={() => patch({ seed: nextSeed(scene.seed) })} title={t('Same style, new layout and color variation')}>
           <Shuffle size={12} aria-hidden="true" />
           <span>{t('New variation')}</span>
         </button>
@@ -240,26 +244,7 @@ function MvPanel(props: Props) {
 
       <DawModal open={settingsOpen} title={t('Lyric video settings')} width={640} className="mv-settings-modal" onClose={() => setSettingsOpen(false)}>
         <div className="mv-settings-grid">
-          <label>{t('Background')}
-            <DawSelect compact ariaLabel={t('Background')} value={scene.background} onChange={value => patch({ background: value as MvScene['background'] })} options={[
-              { value: 'auto', label: t('Auto') },
-              { value: 'cover_blur', label: t('Blurred cover') },
-              { value: 'fluid', label: t('Flowing color') },
-              { value: 'stardust', label: t('Stardust') },
-              { value: 'rain', label: t('Rain') },
-              { value: 'grid', label: t('Flat grid') },
-              { value: 'media', label: t('Background image or video') },
-            ]} />
-          </label>
-          <label>{t('Lyric display')}
-            <DawSelect compact ariaLabel={t('Lyric display')} value={scene.lyrics} onChange={value => patch({ lyrics: value as MvScene['lyrics'] })} options={[
-              { value: 'auto', label: t('Auto') },
-              { value: 'scroll', label: t('Scrolling list') },
-              { value: 'focus', label: t('Current and next line') },
-              { value: 'subtitle', label: t('Subtitle') },
-              { value: 'kinetic', label: t('Kinetic type') },
-            ]} />
-          </label>
+          {scene.archetype === 'visualizer' && (
           <label>{t('Audio visual')}
             <DawSelect compact ariaLabel={t('Audio visual')} value={scene.visualizer} onChange={value => patch({ visualizer: value as MvScene['visualizer'] })} options={[
               { value: 'auto', label: t('Auto') },
@@ -270,6 +255,7 @@ function MvPanel(props: Props) {
               { value: 'melody', label: t('Melody line') },
             ]} />
           </label>
+          )}
           <label>{t('Colors')}
             <DawSelect compact ariaLabel={t('Colors')} value={scene.palette} onChange={value => patch({ palette: value as MvScene['palette'] })} options={[
               { value: 'auto', label: t('Auto') },
