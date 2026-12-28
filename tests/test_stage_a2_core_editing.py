@@ -12,7 +12,17 @@ import pytest
 
 from bdf_studio.core import breath as breath_mod
 from bdf_studio.core import crossfade as crossfade_mod
-from bdf_studio.core import editing, expression, japanese_kanji, midi_clips, partial_clips, phonemes, platform_utils, pronunciation, video_composer
+from bdf_studio.core import (
+    editing,
+    expression,
+    japanese_kanji,
+    midi_clips,
+    partial_clips,
+    phonemes,
+    platform_utils,
+    pronunciation,
+    video_composer,
+)
 from bdf_studio.core.freeze import FrozenTrackLockError
 from bdf_studio.core.models import (
     AudioClip,
@@ -34,7 +44,10 @@ from bdf_studio.core.models import (
 from bdf_studio.core.payload_validation import coerce_vocal_paste_notes
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.templates import LocalTemplateLibrary
-from bdf_studio.engines.diffsinger_phonemes import DsPhonemeResources, resolve_note_diffsinger_phonemes
+from bdf_studio.engines.diffsinger_phonemes import (
+    DsPhonemeResources,
+    resolve_note_diffsinger_phonemes,
+)
 from bdf_studio.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
 from bdf_studio.importers.musicxml import import_musicxml
 from bdf_studio.importers.svp import MAX_SVP_FILE_BYTES, import_svp
@@ -42,7 +55,7 @@ from bdf_studio.importers.ufdata import MAX_UFDATA_FILE_BYTES, import_ufdata
 
 
 def test_note_pitch_modulation_rejects_bool():
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         Note.model_validate({"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "啊", "pitch_modulation": True})
     with pytest.raises(ValueError, match="pitch_modulation"):
         coerce_vocal_paste_notes([{"start_ticks": 0, "duration_ticks": 480, "pitch": 60, "lyric": "啊", "pitch_modulation": True}])
@@ -148,7 +161,7 @@ def test_partial_clips_and_ripple_delete_invariants():
     # Vocal clip split clears index 0 cache; resize shrink cleans breaths; expand leaves orphan note unswallowed
     p2 = Project(title="VocalClip", bpm=120, ppq=480)
     vt1 = p2.add_track(Track(name="V1", language="zh"))
-    vt2 = p2.add_track(Track(name="V2", language="zh"))
+    p2.add_track(Track(name="V2", language="zh"))
     vc = VocalClip(name="VC", start_ticks=0, duration_ticks=1920, render_path="old.wav", render_fingerprint="fp", render_revision=3, render_preroll_seconds=0.5)
     vc.automation.dynamic = [EnvelopePoint(ticks=240, value=0.8)]
     vt1.vocal_clips = [vc]

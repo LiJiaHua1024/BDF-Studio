@@ -47,22 +47,22 @@ def test_mcp_existing_project_mutations_keep_save_and_notify_inside_lock() -> No
         if node.name in _NEW_PROJECT_CREATORS or node.name in _NOTIFY_HELPERS:
             continue
 
-        def _walk(cur: ast.AST, locked: bool = False) -> None:
+        def _walk(cur: ast.AST, locked: bool = False, owner: str = node.name) -> None:
             if isinstance(cur, ast.With):
                 acquires_proj_lock = any(
                     "project_mutation_lock" in ast.unparse(item.context_expr)
                     for item in cur.items
                 )
                 for stmt in cur.body:
-                    _walk(stmt, locked or acquires_proj_lock)
+                    _walk(stmt, locked or acquires_proj_lock, owner)
                 return
             if isinstance(cur, ast.Call):
                 fn_name = ast.unparse(cur.func)
                 if fn_name in {"notify_web", "save_and_notify"} or fn_name.endswith(".save"):
                     if not locked:
-                        unlocked_calls.append((node.name, cur.lineno, ast.unparse(cur)))
+                        unlocked_calls.append((owner, cur.lineno, ast.unparse(cur)))
             for child in ast.iter_child_nodes(cur):
-                _walk(child, locked)
+                _walk(child, locked, owner)
 
         _walk(node, False)
 

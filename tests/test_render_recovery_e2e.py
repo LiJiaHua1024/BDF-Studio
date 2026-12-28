@@ -6,6 +6,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+
 from tests.browser_utils import loopback_auth_headers
 
 ROOT = Path(__file__).resolve().parents[1]

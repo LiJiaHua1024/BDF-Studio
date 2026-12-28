@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "gap_breath_clip_qa"

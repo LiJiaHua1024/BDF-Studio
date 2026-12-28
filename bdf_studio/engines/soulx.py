@@ -22,6 +22,7 @@ from pypinyin import Style, lazy_pinyin
 from scipy import signal as scipy_signal
 
 from bdf_studio.core.audio import read_audio
+from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.expression import _seconds_to_ticks_array, _ticks_to_seconds_array
 from bdf_studio.core.models import Note, Phoneme, Project, Track, effective_note_language
 from bdf_studio.core.phonemes import (
@@ -46,7 +47,6 @@ from bdf_studio.core.timing import validate_absolute_beat_anchor
 from .base import EngineUnavailable
 from .downloader import external_dir
 from .processes import CancellationToken, run_cancellable
-from bdf_studio.core.desktop_logging import redact_log_text
 from .soulx_worker import (
     WORKER_BACKEND_ENV,
     SoulXWorkerManager,

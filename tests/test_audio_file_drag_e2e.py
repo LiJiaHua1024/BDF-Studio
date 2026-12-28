@@ -11,8 +11,8 @@ import pytest
 from bdf_studio.core.models import Project, TempoPoint, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
 from tests.browser_utils import (
-    loopback_auth_headers,
     default_browser_executable,
+    loopback_auth_headers,
     undo_depth,
     wait_for_clip_error,
     wait_for_undo_ready,

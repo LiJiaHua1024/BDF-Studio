@@ -6,16 +6,15 @@ import math
 import re
 import subprocess
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
 
 from bdf_studio.core.models import Project
 from bdf_studio.core.platform_utils import atomic_replace, subprocess_no_window_kwargs
 from bdf_studio.core.video import validate_video_track
+from bdf_studio.exporters.master import _resolve as _resolve_master_media_path
 from bdf_studio.exporters.master import (
-    _ALLOWED_EXPORT_MEDIA_ROOTS,
-    _resolve as _resolve_master_media_path,
     export_master_wav,
 )
 

@@ -6,8 +6,8 @@ import os
 import re
 import shutil
 import stat
-import sys
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath

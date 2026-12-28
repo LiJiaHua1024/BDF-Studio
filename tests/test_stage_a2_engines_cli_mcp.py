@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
-import os
-import subprocess
 import sys
 import types
 import zipfile
@@ -17,7 +14,14 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from bdf_studio.core import diffsinger_library, fx_library, instrument_library, media_library, open_catalog, sound_pool, voice_library
+from bdf_studio.core import (
+    diffsinger_library,
+    fx_library,
+    instrument_library,
+    media_library,
+    sound_pool,
+    voice_library,
+)
 from bdf_studio.core.freeze import FrozenTrackLockError, freeze_context_hash, freeze_source_hash
 from bdf_studio.core.models import (
     AudioClip,
@@ -36,9 +40,18 @@ from bdf_studio.core.models import (
     VocalClip,
 )
 from bdf_studio.core.project_store import ProjectStore
-from bdf_studio.engines import _acestep_runner, acestep, downloader, fixture, fluidsynth, plugins, separation, soulx, vram
+from bdf_studio.engines import (
+    _acestep_runner,
+    acestep,
+    downloader,
+    fixture,
+    fluidsynth,
+    plugins,
+    separation,
+    soulx,
+    vram,
+)
 from bdf_studio.engines.processes import CancellationToken, JobCancelled
-from bdf_studio.server.events import event_bus
 from bdf_studio.server.render_service import MAX_PERSISTED_TERMINAL_JOBS, RenderService
 
 

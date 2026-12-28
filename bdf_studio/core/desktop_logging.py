@@ -1,11 +1,10 @@
 """Rotating UTF-8 runtime logging for the desktop shell."""
 from __future__ import annotations
 
-import re
-
 import io
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading

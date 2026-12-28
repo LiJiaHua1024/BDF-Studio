@@ -7,10 +7,10 @@ import subprocess
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Iterator, Sequence
 
 import numpy as np
 import soundfile as sf
@@ -56,7 +56,6 @@ from bdf_studio.core.vocal_rendering import (
     independent_vocal_mix_audio,
     position_vocal_clip_audio,
 )
-
 
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]{1,15}:")
 _ALLOWED_EXPORT_MEDIA_ROOTS: ContextVar[tuple[Path, ...] | None] = ContextVar(

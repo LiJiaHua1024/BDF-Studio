@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 
 import numpy as np
+
 try:
     from numba import njit
 except ModuleNotFoundError:

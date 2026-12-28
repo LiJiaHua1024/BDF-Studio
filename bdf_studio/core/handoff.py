@@ -21,7 +21,6 @@ from bdf_studio.core.audio import read_audio
 from bdf_studio.core.crossfade import apply_automatic_crossfades
 from bdf_studio.core.desktop_files import copy_file_atomic
 from bdf_studio.core.desktop_logging import redact_log_text
-from bdf_studio.core.runtime_diagnostics import _redact_string_paths
 from bdf_studio.core.models import (
     AudioClip,
     Project,
@@ -37,6 +36,7 @@ from bdf_studio.core.platform_utils import (
     read_text_shared,
     sanitize_filename_component,
 )
+from bdf_studio.core.runtime_diagnostics import _redact_string_paths
 from bdf_studio.exporters.master import _apply_clip_fades, export_master_wav, export_stems_zip
 from bdf_studio.exporters.midi_lrc import export_lrc, export_midi
 

@@ -197,7 +197,7 @@ def apply_midi_pitch_bend(q_pitch: Any, instrument: Any, *, frame_rate: int = FR
             else:
                 break
         ranges_at_bend.append(active_r)
-    semitones = np.array([float(item.pitch) / 8192.0 * r for item, r in zip(ordered, ranges_at_bend)], dtype=np.float64)
+    semitones = np.array([float(item.pitch) / 8192.0 * r for item, r in zip(ordered, ranges_at_bend, strict=True)], dtype=np.float64)
     frame_times = np.arange(n_frames, dtype=np.float64) / float(frame_rate)
     bend_curve = np.interp(frame_times, times, semitones, left=0.0, right=float(semitones[-1])).astype(np.float32)
     voiced = output[0, :, 0] > 0.0

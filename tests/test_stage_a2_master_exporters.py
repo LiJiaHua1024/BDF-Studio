@@ -6,10 +6,8 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-import pytest
 import soundfile as sf
 import yaml
-from PIL import Image
 
 from bdf_studio.core.effects import apply_master_limiter
 from bdf_studio.core.models import (

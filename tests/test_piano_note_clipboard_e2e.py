@@ -9,9 +9,9 @@ import httpx
 import pytest
 
 from tests.browser_utils import (
-    loopback_auth_headers,
     click_tempo_signature_toggle,
     default_browser_executable,
+    loopback_auth_headers,
     open_clip_editor_actions,
 )
 
