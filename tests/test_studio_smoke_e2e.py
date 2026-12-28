@@ -10,7 +10,7 @@ import pytest
 
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "studio_smoke"
@@ -66,6 +66,8 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             console_errors = []
             page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+            # The assertions below use the English labels, whatever language this machine prefers.
+            page.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'en')")
             page.goto(f"{base}/?qa=studio-smoke", wait_until="networkidle")
             page.wait_for_selector(".arrangement-view canvas", timeout=5000)
 
@@ -86,7 +88,7 @@ def test_studio_startup_inspector_arrangement_mixer_and_reload_smoke(tmp_path):
             range_select.select_option("loop")
             wav_href = page.locator(".export-grid .export-button", has_text="WAV").get_attribute("href")
             assert wav_href and "start_ticks=0" in wav_href and "end_ticks=960" in wav_href
-            assert "Audio, stem, MIDI, and UFDATA exports follow loop ticks" in page.locator(".export-range-hint").first.inner_text()
+            assert "Loop range active for audio, stems, MIDI, and UFDATA." in page.locator(".export-range-hint").first.inner_text()
             range_select.select_option("full")
 
             # Arrangement clip editing: double-click empty vocal lane space to create a durable clip.

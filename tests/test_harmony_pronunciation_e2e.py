@@ -166,7 +166,7 @@ def test_m22_pronunciation_quick_pick_and_harmony_browser(tmp_path):
 
             # Harmony creation is nondestructive and produces a normal editable vocal track.
             page.locator(".track-card").first.click(button="right")
-            page.get_by_role("button", name="Create harmony…").click()
+            page.get_by_role("menuitem", name="Create harmony…").click()
             page.wait_for_selector('[data-testid="harmony-dialog"]', timeout=5000)
             dialog_text = page.locator('[data-testid="harmony-dialog"]').inner_text()
             assert "Upper third" in dialog_text and "Voice delay" in dialog_text and "Fallback key" in dialog_text
@@ -240,8 +240,8 @@ def test_m22_pronunciation_quick_pick_and_harmony_browser(tmp_path):
             page.goto(base + "/?lang=zh-CN", wait_until="networkidle")
             page.wait_for_selector(".track-card", timeout=8000)
             page.locator(".track-card").first.click(button="right")
-            assert page.get_by_role("button", name="智能和声…").is_visible()
-            page.get_by_role("button", name="智能和声…").click()
+            assert page.get_by_role("menuitem", name="智能和声…").is_visible()
+            page.get_by_role("menuitem", name="智能和声…").click()
             zh_dialog = page.locator('[data-testid="harmony-dialog"]')
             zh_dialog.wait_for(timeout=5000)
             zh_text = zh_dialog.inner_text()

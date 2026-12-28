@@ -189,17 +189,20 @@ def test_round11_draft_numeric_inputs_and_tracklist_clip_e2e(tmp_path):
             try:
                 context = browser.new_context(viewport={"width": 1360, "height": 880})
                 page = context.new_page()
-                page.add_init_script("localStorage.setItem('bdf_studio.locale', 'en')")
+                page.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'en')")
                 page.goto(f"{base}/?round11-qa={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
-                # W11-09: .tracks-lane-clip uses marginTop rather than paddingTop so overflow clips at content box
-                clip_styles = page.locator(".tracks-lane-clip").evaluate("""el => {
-                    const style = getComputedStyle(el)
-                    return { paddingTop: style.paddingTop, marginTop: parseFloat(style.marginTop || '0') }
+                # W11-09: .tracks-lane-clip offsets with marginTop, not paddingTop, so overflow clips at the content box.
+                # Global lanes sit above both the rail and the arrangement, so the offset can be zero; what
+                # has to hold is that the first track card starts where the first lane starts (ruler is 24px).
+                clip_geometry = page.locator(".tracks-lane-clip").evaluate("""el => {
+                    const card = el.querySelector('.track-card').getBoundingClientRect()
+                    const arrangement = document.querySelector('.arrangement-view').getBoundingClientRect()
+                    return { paddingTop: getComputedStyle(el).paddingTop, misalignment: card.top - (arrangement.top + 24) }
                 }""")
-                assert clip_styles["paddingTop"] == "0px", clip_styles
-                assert clip_styles["marginTop"] > 0, clip_styles
+                assert clip_geometry["paddingTop"] == "0px", clip_geometry
+                assert abs(clip_geometry["misalignment"]) <= 1, clip_geometry
 
                 # W11-06: Latency comp input accepts clearing + sequential typing without snapping to 0
                 page.locator(".record-prefs-toggle").click()
@@ -216,6 +219,7 @@ def test_round11_draft_numeric_inputs_and_tracklist_clip_e2e(tmp_path):
                 # W11-07: Mixer audio input channel preserves out-of-range typing and clamps to 64 on blur instead of resetting to Auto
                 page.get_by_label("Toggle mixer", exact=True).click()
                 page.wait_for_selector(".mixer-panel", timeout=4000)
+                page.locator(f'.mixer-strip[data-track-id="{audio_track.id}"] .channel-io-btn').click()
                 channel_input = page.get_by_label("Audio Input Track audio input channel", exact=True)
                 channel_input.click()
                 channel_input.press_sequentially("65", delay=15)

@@ -193,7 +193,7 @@ def test_round12_draft_escape_gm_playhead_clip_and_frozen_audio_editor_e2e(tmp_p
             try:
                 context = browser.new_context(viewport={"width": 1400, "height": 900})
                 page = context.new_page()
-                page.add_init_script("localStorage.setItem('bdf_studio.locale', 'en')")
+                page.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'en')")
                 page.goto(f"{base}/?round12-qa={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".general-midi-editor .general-midi-canvas-wrap canvas", timeout=7000)
 
@@ -232,7 +232,7 @@ def test_round12_draft_escape_gm_playhead_clip_and_frozen_audio_editor_e2e(tmp_p
                 # W12-06: Opening Audio Clip Editor on a frozen track's cached audio clip stays open
                 page.locator(".track-menu-button").first.click()
                 page.wait_for_selector(".track-context-menu", timeout=3000)
-                page.get_by_role("button", name="Freeze track", exact=True).click()
+                page.get_by_role("menuitem", name="Freeze track", exact=True).click()
                 _wait_for(
                     lambda: bool(httpx.get(f"{base}/api/projects/{project.id}", timeout=1).json()["tracks"][0].get("frozen")),
                     timeout=12.0,

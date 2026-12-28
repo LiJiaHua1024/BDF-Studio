@@ -13,7 +13,7 @@ from bdf_studio.core.audio import write_wav
 from bdf_studio.core.models import AudioClip, Note, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.video import import_video_clip
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 from tests.test_video_track import make_fixture_video
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -96,18 +96,24 @@ def test_m44_video_transforms_and_dynamic_lyrics_browser_slice(tmp_path):
                 failed = []
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.on("response", lambda response: failed.append(f"{response.status} {response.url}") if response.status >= 400 else None)
+                # English labels, whatever language this machine prefers; the zh pass below asks by query.
+                page.add_init_script("localStorage.setItem('bdf_studio_ui_locale', 'en')")
                 page.goto(f"{base}/?qa=m44-{time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".video-lane", timeout=6000)
 
                 lane_box = page.locator(".video-lane canvas").bounding_box()
                 assert lane_box
-                page.mouse.dblclick(lane_box["x"] + 110, lane_box["y"] + 30)
+                # The track header covers the left end of the canvas, so aim just past it, on the clip.
+                header_box = page.locator(".video-lane-controls").bounding_box()
+                assert header_box
+                page.mouse.dblclick(header_box["x"] + header_box["width"] + 60, lane_box["y"] + 30)
                 page.wait_for_selector(".video-monitor .video-canvas-preview video", timeout=5000)
-                page.locator(".video-picture-mini > .bdf-disclosure-summary").click()
-                lane_picture = page.locator(".video-picture-popover")
+                # The picture transform is open by default inside the monitor.
+                lane_picture = page.locator(".video-monitor .video-picture-controls")
                 lane_picture.locator("input[aria-label='Video picture scale']").fill("1.4")
-                lane_picture.locator("input[aria-label='Video picture offset X']").fill("0.25")
-                lane_picture.locator("input[aria-label='Video picture offset Y']").fill("-0.1")
+                # Offsets are typed in picture pixels; the 160x90 fixture stores them as 0.25 and -0.1.
+                lane_picture.locator("input[aria-label='Video picture offset X']").fill("40")
+                lane_picture.locator("input[aria-label='Video picture offset Y']").fill("-9")
                 lane_picture.locator("input[aria-label='Video visual fade in milliseconds']").fill("700")
                 lane_picture.locator("input[aria-label='Video visual fade out milliseconds']").fill("0")
                 saved = wait_project_state(

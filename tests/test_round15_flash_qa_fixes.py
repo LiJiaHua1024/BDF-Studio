@@ -37,7 +37,7 @@ from bdf_studio.server import app as server_app
 from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 AUTO_KEY_WIDTH = 64
 GM_KEY_WIDTH = 58
 RULER_HEIGHT = 24
@@ -233,7 +233,7 @@ def test_round15_browser_editors_and_frozen_range_e2e(tmp_path):
                 page = ctx.new_page()
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
                 page.add_init_script(
-                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project.id}');"
+                    f"localStorage.setItem('bdf_studio_ui_locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project.id}');"
                 )
                 page.goto(f"{base}/?round15-qa=1", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=8000)

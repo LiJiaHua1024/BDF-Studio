@@ -327,7 +327,7 @@ def test_round17_daw_select_subwindow_and_frozen_mixer_browser(tmp_path):
                 #    but explicit project_switch overrides remembered project ID.
                 sub_ctx = browser.new_context(viewport={"width": 980, "height": 580})
                 sub_ctx.add_init_script(
-                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project_a.id}');"
+                    f"localStorage.setItem('bdf_studio_ui_locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{project_a.id}');"
                 )
                 sub_page = sub_ctx.new_page()
                 sub_page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)

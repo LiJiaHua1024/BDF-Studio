@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 import time
@@ -106,7 +107,7 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
             page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
             open_track_menu(page)
-            page.get_by_role("button", name="Freeze track", exact=True).click()
+            page.get_by_role("menuitem", name="Freeze track", exact=True).click()
             saved = wait_saved(lambda item: item["tracks"][0].get("frozen"), "frozen track state", timeout=12)
             frozen_clip_id = saved["tracks"][0]["frozen"]["audio_clip_id"]
             assert saved["tracks"][0]["frozen"]["sample_rate"] == 48000
@@ -139,12 +140,11 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
             assert arrangement
             page.mouse.click(arrangement["x"] + 150, arrangement["y"] + 48, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
-            page.get_by_role("button", name="Delete", exact=True).click()
-            page.wait_for_selector(".error-banner.global", timeout=3000)
-            assert "frozen" in page.locator(".error-banner.global").inner_text().lower()
+            page.get_by_role("button", name=re.compile(r"^Delete\b")).click()
+            page.wait_for_selector(".arrangement-tool-feedback .clip-tool-error", timeout=3000)
+            assert "frozen" in page.locator(".arrangement-tool-feedback .clip-tool-error").inner_text().lower()
             saved_after_blocked_delete = saved_project()
             assert any(clip["id"] == frozen_clip_id for clip in saved_after_blocked_delete["tracks"][0]["clips"])
-            page.locator(".error-banner.global").click()
 
             # Fresh frozen playback uses the decoded cache through the normal transport;
             # the real mixer analyser must meter it rather than merely starting silently.
@@ -159,10 +159,11 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
             meter_deadline = time.time() + 4
             metered = False
             while time.time() < meter_deadline and not metered:
-                transforms = page.locator(f'.mixer-strip[data-track-id="{keys.id}"] .level-meter-fill').evaluate_all(
-                    "nodes => nodes.map(node => node.style.transform || '')"
+                # Vertical mixer meters fill by clipping from the top: inset(100% ...) is silence.
+                clips = page.locator(f'.mixer-strip[data-track-id="{keys.id}"] .level-meter-fill').evaluate_all(
+                    "nodes => nodes.map(node => node.style.clipPath || '')"
                 )
-                metered = any("scaleX(" in value and float(value.split("scaleX(")[1].split(")")[0] or 0) > 0.01 for value in transforms)
+                metered = any(value.startswith("inset(") and float(value[len("inset("):].split("%")[0]) < 99 for value in clips)
                 if not metered:
                     page.wait_for_timeout(80)
             assert metered, "frozen cache playback did not reach the track meter"
@@ -183,7 +184,7 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
             page.wait_for_selector(".freeze-badge.stale", timeout=4000)
 
             open_track_menu(page)
-            page.get_by_role("button", name="Re-freeze track", exact=True).click()
+            page.get_by_role("menuitem", name="Re-freeze track", exact=True).click()
             saved = wait_saved(
                 lambda item: item["tracks"][0].get("frozen") and item["tracks"][0]["frozen"]["audio_clip_id"] != frozen_clip_id,
                 "replacement freeze cache after tempo change",
@@ -193,7 +194,7 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
             page.wait_for_selector(".freeze-badge:not(.stale)", timeout=4000)
 
             open_track_menu(page)
-            page.get_by_role("button", name="Unfreeze track", exact=True).click()
+            page.get_by_role("menuitem", name="Unfreeze track", exact=True).click()
             saved = wait_saved(lambda item: item["tracks"][0].get("frozen") is None, "unfrozen track")
             assert len(saved["tracks"][0]["midi_clips"]) == 2
             assert all(clip["id"] != refrozen_clip_id for clip in saved["tracks"][0]["clips"])
@@ -225,7 +226,7 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
             # Whole-track bounce to a new audio lane copies the live mix chain and leaves
             # no active duplicate source notes/clips on the original lane.
             open_track_menu(page)
-            page.get_by_role("button", name="Bounce track to new audio track", exact=True).click()
+            page.get_by_role("menuitem", name="Bounce track to new audio track", exact=True).click()
             saved = wait_saved(lambda item: len(item["tracks"]) == 2, "new bounce audio track", timeout=12)
             assert saved["tracks"][1]["type"] == "audio"
             assert len(saved["tracks"][1]["clips"]) == 1

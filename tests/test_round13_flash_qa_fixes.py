@@ -115,7 +115,7 @@ def test_round13_merge_undo_tempo_escape_and_frozen_audio_editor_e2e(tmp_path):
                 page1 = ctx1.new_page()
                 attach_probes(page1)
                 page1.add_init_script(
-                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{p1.id}');"
+                    f"localStorage.setItem('bdf_studio_ui_locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{p1.id}');"
                 )
                 page1.goto(f"{base}/?round13-qa=part1", wait_until="networkidle")
                 page1.wait_for_selector(".piano-roll-canvas", timeout=8000)
@@ -174,14 +174,14 @@ def test_round13_merge_undo_tempo_escape_and_frozen_audio_editor_e2e(tmp_path):
                 page2 = ctx2.new_page()
                 attach_probes(page2)
                 page2.add_init_script(
-                    f"localStorage.setItem('bdf_studio.locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{p2.id}');"
+                    f"localStorage.setItem('bdf_studio_ui_locale', 'en'); localStorage.setItem('bdf_studio_current_project_id', '{p2.id}');"
                 )
                 page2.goto(f"{base}/?round13-qa=part2", wait_until="networkidle")
                 page2.wait_for_selector(".arrangement-view canvas", timeout=8000)
 
                 page2.locator(".track-menu-button").first.click()
                 page2.wait_for_selector(".track-context-menu", timeout=3000)
-                page2.get_by_role("button", name="Freeze track", exact=True).click()
+                page2.get_by_role("menuitem", name="Freeze track", exact=True).click()
                 _wait_for(
                     lambda: bool(httpx.get(f"{base}/api/projects/{p2.id}", timeout=1).json()["tracks"][0].get("frozen")),
                     timeout=12.0,

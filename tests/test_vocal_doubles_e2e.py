@@ -60,7 +60,7 @@ def test_vocal_doubles_panel_creates_editable_humanized_tracks(tmp_path):
             page.wait_for_selector(".track-card")
 
             page.locator(".track-card").first.click(button="right")
-            page.get_by_role("button", name="Create vocal doubles").click()
+            page.get_by_role("menuitem", name="Create vocal doubles").click()
             page.wait_for_selector(".doubles-dialog")
             assert "Creates editable humanized vocal tracks with deterministic ±50% / ±75% stereo pan placement." in page.locator(".doubles-dialog").inner_text()
             page.locator('input[aria-label="Double track count"]').fill("2")
