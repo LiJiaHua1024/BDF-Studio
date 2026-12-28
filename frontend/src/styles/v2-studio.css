@@ -4843,6 +4843,11 @@
   pointer-events: auto;
 }
 
+/* The setup nudge is passive: only its buttons take clicks, so the workspace under it stays usable. */
+.bdf-bottom-toast-stack > .bdf-setup-nudge {
+  pointer-events: none;
+}
+
 .bdf-top-toast-stack > .ui-zoom-toast,
 .bdf-top-toast-stack > .record-error,
 .bdf-bottom-toast-stack > .error-banner.global {
