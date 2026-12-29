@@ -214,6 +214,22 @@ def _download_github_zip(url: str, destination: Path) -> Path:
     raise RuntimeError(f"Failed to download source archive for {url} ({last_error}). {_git_install_hint()}")
 
 
+def _discard_partial_clone(destination: Path) -> None:
+    """Remove a checkout left behind by a killed `git clone` so the next run starts clean."""
+
+    def _clear_readonly(func, path, _exc_info):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            _log_stderr(f"could not remove partial clone file {path}; delete {destination} manually")
+
+    if destination.exists():
+        # Python 3.12 renamed `onerror` to `onexc`; both pass (function, path, error).
+        handler = "onexc" if sys.version_info >= (3, 12) else "onerror"
+        shutil.rmtree(destination, **{handler: _clear_readonly})
+
+
 def clone_or_update(url: str, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     git_exe = find_git()
@@ -243,13 +259,18 @@ def clone_or_update(url: str, destination: Path) -> Path:
     elif not destination.exists() or not any(destination.iterdir()):
         if git_exe is not None:
             _log_stderr(f"+ {git_exe} clone --depth 1 {url} {destination}")
-            subprocess.run(
-                [git_exe, "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)],
-                check=True,
-                env=utf8_subprocess_env(),
-                timeout=_GIT_CLONE_TIMEOUT_S,
-                **subprocess_no_window_kwargs(),
-            )
+            try:
+                subprocess.run(
+                    [git_exe, "clone", "-c", "core.autocrlf=false", "--depth", "1", url, str(destination)],
+                    check=True,
+                    env=utf8_subprocess_env(),
+                    timeout=_GIT_CLONE_TIMEOUT_S,
+                    **subprocess_no_window_kwargs(),
+                )
+            except subprocess.TimeoutExpired:
+                # The destination was missing or empty before this call, so nothing of the user's is lost.
+                _discard_partial_clone(destination)
+                raise
         else:
             _log_stderr(f"git not found; downloading source archive for {url}...")
             return _download_github_zip(url, destination)

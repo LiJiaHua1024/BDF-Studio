@@ -148,7 +148,7 @@ from bdf_studio.core.partial_clips import (
 from bdf_studio.core.partial_clips import split_clip_time_range as split_clip_time_range_operation
 from bdf_studio.core.payload_validation import coerce_vocal_paste_notes
 from bdf_studio.core.pitch import transpose_notes_preserve_intervals
-from bdf_studio.core.platform_utils import configure_utf8_stdio, env_get
+from bdf_studio.core.platform_utils import configure_utf8_stdio, env_get, uvicorn_loop_options
 from bdf_studio.core.playback_loop import patch_playback_loop
 from bdf_studio.core.project_store import (
     ProjectStore,
@@ -3829,9 +3829,11 @@ def main() -> None:
                         return
                 await starlette_app(scope, receive, send)
 
-            uvicorn.run(_auth_asgi, host=args.host, port=args.port, log_level="warning")
+            uvicorn.run(_auth_asgi, host=args.host, port=args.port, log_level="warning", **uvicorn_loop_options())
         else:
-            mcp.run(transport="streamable-http")
+            import uvicorn
+
+            uvicorn.run(mcp.streamable_http_app(), host=args.host, port=args.port, log_level="info", **uvicorn_loop_options())
 
 
 if __name__ == "__main__":

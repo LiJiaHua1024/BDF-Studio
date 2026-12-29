@@ -134,6 +134,10 @@ def _wait_quiet(process: subprocess.Popen, timeout: float) -> None:
 
 
 def terminate_process_tree(process: subprocess.Popen) -> None:
+    if not callable(getattr(process, "terminate", None)):
+        # Not a process handle (e.g. a stand-in left on a worker at interpreter exit).
+        # Return before its `pid` reaches taskkill/killpg, which could hit an unrelated process.
+        return
     win_pid = _valid_pid(getattr(process, "pid", None)) if is_windows() else None
     pgid = _resolve_posix_pgid(process)
     if process.poll() is not None:

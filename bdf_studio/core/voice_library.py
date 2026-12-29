@@ -16,6 +16,7 @@ import numpy as np
 import soundfile as sf
 from pydantic import BaseModel
 
+from bdf_studio.core.audio import check_audio_file_budget
 from bdf_studio.core.models import new_id
 from bdf_studio.core.platform_utils import (
     atomic_write_text,
@@ -269,9 +270,10 @@ def _estimate_vocal_pitch_range(mono: np.ndarray, sample_rate: int) -> dict[str,
 
 def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict:
     """Measure conservative reference-audio quality signals without judging model output."""
+    check_audio_file_budget(path)
     try:
-        data, sr = sf.read(str(path), always_2d=True)
-        mono = np.asarray(data, dtype=np.float64).mean(axis=1)
+        data, sr = sf.read(str(path), always_2d=True, dtype="float32")
+        mono = data.mean(axis=1, dtype=np.float64)
     except Exception:
         return {
             "peak_level": 0.0,
@@ -395,8 +397,9 @@ class VoiceLibrary:
         for voice in voices:
             if voice.pitch_median_midi is None and voice.voiced_seconds >= 0.25 and Path(voice.path).exists():
                 try:
-                    data, sr = sf.read(str(voice.path), always_2d=True)
-                    mono = np.asarray(data, dtype=np.float64).mean(axis=1)
+                    check_audio_file_budget(Path(voice.path))
+                    data, sr = sf.read(str(voice.path), always_2d=True, dtype="float32")
+                    mono = data.mean(axis=1, dtype=np.float64)
                     pitch_info = _estimate_vocal_pitch_range(mono, int(sr))
                     if pitch_info["pitch_median_midi"] is not None:
                         voice = voice.model_copy(update=pitch_info)
@@ -523,8 +526,9 @@ class VoiceLibrary:
         allowed_external = self.is_premade_voice(source_voice) and source_path in premade_voice_paths()
         if (root not in source_path.parents and not allowed_external) or not source_path.exists():
             raise ValueError("reference voice audio not found")
+        check_audio_file_budget(source_path)
         try:
-            data, sample_rate = sf.read(str(source_path), always_2d=True)
+            data, sample_rate = sf.read(str(source_path), always_2d=True, dtype="float32")
         except Exception as exc:
             raise ValueError("reference voice is not readable audio") from exc
         start_frame = int(round(start_seconds * sample_rate))

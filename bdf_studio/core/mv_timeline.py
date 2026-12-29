@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 
+from bdf_studio.core.audio import check_audio_file_budget
 from bdf_studio.core.models import Project
 
 TIMELINE_VERSION = 1
@@ -247,6 +248,7 @@ def analyze_audio(path: Path) -> dict[str, Any]:
     """Band energy envelopes, onsets and a compact visualizer spectrum from a master WAV."""
     import soundfile as sf
 
+    check_audio_file_budget(path)
     audio, sr = sf.read(str(path), dtype="float32", always_2d=True)
     mono = audio.mean(axis=1) if audio.size else np.zeros(1, dtype=np.float32)
     duration = len(mono) / float(sr) if sr else 0.0

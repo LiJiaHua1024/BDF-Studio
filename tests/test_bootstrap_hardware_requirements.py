@@ -1,6 +1,9 @@
 import importlib.util
+import subprocess
 from pathlib import Path
 from unittest.mock import call, patch
+
+import pytest
 
 SPEC = importlib.util.spec_from_file_location(
     "bootstrap_models", Path(__file__).resolve().parents[1] / "scripts" / "bootstrap_models.py"
@@ -219,3 +222,24 @@ def test_pip_install_prints_msvc_winget_hint_on_windows_failure_without_msvc(tmp
     assert "winget install Microsoft.VisualStudio.2022.BuildTools" in out
 
 
+def test_clone_or_update_removes_the_partial_checkout_after_a_clone_timeout(tmp_path: Path):
+    from bdf_studio.engines import downloader
+
+    destination = tmp_path / "repo"
+
+    def _killed_clone(cmd, **kwargs):
+        assert kwargs["timeout"] == downloader._GIT_CLONE_TIMEOUT_S
+        pack = destination / ".git" / "objects" / "pack"
+        pack.mkdir(parents=True)
+        partial = pack / "tmp_pack"
+        partial.write_bytes(b"partial")
+        partial.chmod(0o444)
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    with patch.object(downloader, "find_git", return_value="git"), patch.object(
+        downloader.subprocess, "run", side_effect=_killed_clone
+    ):
+        with pytest.raises(subprocess.TimeoutExpired):
+            downloader.clone_or_update("https://example.invalid/repo.git", destination)
+
+    assert not destination.exists()

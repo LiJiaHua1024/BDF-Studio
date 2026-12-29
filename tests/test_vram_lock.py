@@ -4,6 +4,8 @@ import sys
 import threading
 import time
 
+import pytest
+
 from bdf_studio.engines.vram import VRAMManager
 
 
@@ -195,3 +197,32 @@ def test_vram_already_resident_reuse_and_external_vram_hint(tmp_path, monkeypatc
         with manager.acquire("soulx-singer", estimated_gb=5.5):
             pass
     assert "ACE Music v1 Flash" not in str(exc_info.value)
+
+
+def test_vram_lock_path_rejects_relative_and_non_regular_targets(tmp_path, monkeypatch):
+    from bdf_studio.engines import vram
+
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", "vram.lock")
+    with pytest.raises(ValueError, match="absolute path"):
+        vram._vram_lock_path()
+
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(tmp_path))
+    with pytest.raises(ValueError, match="regular file"):
+        vram._vram_lock_path()
+
+    target = tmp_path / "other.txt"
+    target.write_bytes(b"keep")
+    link = tmp_path / "vram.lock"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pass  # Windows without Developer Mode cannot create symlinks.
+    else:
+        monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(link))
+        with pytest.raises(ValueError, match="regular file"):
+            vram._vram_lock_path()
+        assert target.read_bytes() == b"keep"
+
+    nested = tmp_path / "new" / "vram.lock"
+    monkeypatch.setenv("BDF_STUDIO_VRAM_LOCK_PATH", str(nested))
+    assert vram._vram_lock_path() == nested and nested.parent.is_dir()

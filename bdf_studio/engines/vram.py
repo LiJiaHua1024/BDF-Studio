@@ -33,6 +33,25 @@ class VRAMBusyError(RuntimeError):
     """Raised when GPU VRAM cannot be reserved within the caller's timeout."""
 
 
+def _vram_lock_path() -> Path:
+    """Return the validated cross-process lock path, creating its parent directory."""
+    configured = str(env_get("BDF_STUDIO_VRAM_LOCK_PATH", "") or "").strip()
+    lock_path = Path(configured) if configured else Path(tempfile.gettempdir()) / "bdf-studio-vram.lock"
+    if not lock_path.is_absolute():
+        # A relative path resolves per working directory, so processes would not share the lock.
+        raise ValueError(f"BDF_STUDIO_VRAM_LOCK_PATH must be an absolute path, got {configured!r}")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if lock_path.is_symlink() or (lock_path.exists() and not lock_path.is_file()):
+        raise ValueError(f"VRAM lock path must be a regular file, not a link or directory: {lock_path}")
+    return lock_path
+
+
+def _open_vram_lock(lock_path: Path):
+    # O_NOFOLLOW (POSIX) closes the gap between the link check above and this open.
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    return os.fdopen(os.open(lock_path, flags, 0o666), "a+b")
+
+
 def _acquire_file_lock(
     handle,
     cancel_check: Callable[[], bool] | None = None,
@@ -403,14 +422,13 @@ class VRAMManager:
         try:
             if cancel_check is not None and cancel_check():
                 raise JobCancelled(f"VRAM reservation cancelled for {engine}")
-            lock_path = Path(env_get("BDF_STUDIO_VRAM_LOCK_PATH", Path(tempfile.gettempdir()) / "bdf-studio-vram.lock"))
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = _vram_lock_path()
             self.evict_other_engines(keep_family=engine, keep_owner=owner_id)
             # Resolve the availability backend before entering the cross-process lock:
             # importing torch for the first time can take seconds, and doing that while
             # holding the lock needlessly serializes unrelated cooperating processes.
             self.available_gb()
-            handle = lock_path.open("a+b")
+            handle = _open_vram_lock(lock_path)
             remaining_timeout = max(0.0, deadline - time.monotonic()) if deadline is not None else None
             _acquire_file_lock(handle, cancel_check=cancel_check, timeout_s=remaining_timeout)
             avail = self.available_gb()

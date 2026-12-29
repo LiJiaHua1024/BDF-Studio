@@ -12,7 +12,7 @@ license = {text = "Apache-2.0"}
 authors = [{name = "BDF Studio contributors"}]
 dependencies = [
   "fastapi>=0.110",
-  "uvicorn[standard]>=0.29",
+  "uvicorn[standard]>=0.36",
   "pydantic>=2.6",
   "numpy>=1.24",
   "soundfile>=0.12.1",

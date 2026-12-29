@@ -506,6 +506,17 @@ def find_nvidia_smi() -> str | None:
     return None
 
 
+def uvicorn_loop_options() -> dict[str, str]:
+    """Extra `uvicorn.run` arguments that pick the event loop for this platform.
+
+    On Windows uvicorn defaults to the Proactor loop, whose accept loop closes the listening socket
+    when a queued client resets its connection (WinError 64). The server then stays alive but can no
+    longer be reached. The selector loop handles that per connection; BDF Studio servers do not use
+    asyncio subprocesses, which are the feature the selector loop lacks on Windows.
+    """
+    return {"loop": "asyncio:SelectorEventLoop"} if is_windows() else {}
+
+
 def find_git() -> str | None:
     """Locate ``git`` on PATH or standard Windows Git installation directories."""
     if shutil.which("git"):

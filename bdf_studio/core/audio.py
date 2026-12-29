@@ -18,6 +18,41 @@ from bdf_studio.core.platform_utils import (
 
 TARGET_LUFS = -14.0
 TRUE_PEAK_CEILING_DBTP = -1.0
+# Upper bound for one fully decoded float32 buffer (about 70 minutes of 48 kHz stereo).
+# A small low-bitrate file can expand to many gigabytes, so this is checked before decoding.
+MAX_DECODED_AUDIO_BYTES = 1536 * 1024 * 1024
+# libsndfile reports 2**63 - 1 frames for streams that never recorded their length (piped FLAC).
+_UNKNOWN_FRAMES = 2**62
+
+
+class AudioTooLargeError(ValueError):
+    """Decoding the file would need more memory than the loader allows."""
+
+
+def _max_decoded_frames(channels: int) -> int:
+    return MAX_DECODED_AUDIO_BYTES // (max(1, channels) * 4)
+
+
+def check_decode_budget(path: Path, frames: float, sample_rate: int, channels: int) -> None:
+    """Raise AudioTooLargeError when `frames` x `channels` of float32 would exceed the budget."""
+    if frames >= _UNKNOWN_FRAMES or frames <= _max_decoded_frames(channels):
+        return
+    needed_mb = frames * max(1, channels) * 4 / (1024 * 1024)
+    minutes = frames / max(1, sample_rate) / 60.0
+    raise AudioTooLargeError(
+        f"audio file {Path(path).name} is too large to load: about {minutes:.0f} min of {channels}-channel "
+        f"{sample_rate} Hz audio needs {needed_mb:.0f} MB in memory "
+        f"(limit {MAX_DECODED_AUDIO_BYTES // (1024 * 1024)} MB); split or trim the file and retry"
+    )
+
+
+def check_audio_file_budget(path: Path) -> None:
+    """Header-only budget check for callers that decode with soundfile themselves."""
+    try:
+        info = sf.info(str(path))
+    except Exception:
+        return  # not readable by libsndfile: the caller's own decode reports that
+    check_decode_budget(path, info.frames, info.samplerate, info.channels)
 
 
 def _ensure_finite_samples(samples: np.ndarray) -> np.ndarray:
@@ -145,7 +180,7 @@ def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
     probe = subprocess.run(
         [
             "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-print_format", "json",
-            "-show_entries", "stream=codec_type,sample_rate,channels", str(path),
+            "-show_entries", "stream=codec_type,sample_rate,channels,duration:format=duration", str(path),
         ],
         capture_output=True,
         text=True,
@@ -163,10 +198,21 @@ def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
     channels = int(stream.get("channels") or 0) if stream else 0
     if not stream or sample_rate <= 0 or channels <= 0:
         raise ValueError("audio file has no decodable audio stream")
+    for raw_duration in (stream.get("duration"), (payload.get("format") or {}).get("duration")):
+        try:
+            duration = float(raw_duration)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(duration) and duration > 0:
+            check_decode_budget(path, duration * sample_rate, sample_rate, channels)
+            break
+    # Container durations can be missing (browser recordings) or wrong, so ffmpeg output is
+    # also cut off one second past the budget and the decoded length is checked again.
+    cutoff_seconds = _max_decoded_frames(channels) / sample_rate + 1.0
     decoded = subprocess.run(
         [
             "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", str(path), "-vn", "-map", "0:a:0",
-            "-f", "f32le", "-acodec", "pcm_f32le", "-ac", str(channels), "-",
+            "-t", f"{cutoff_seconds:.3f}", "-f", "f32le", "-acodec", "pcm_f32le", "-ac", str(channels), "-",
         ],
         capture_output=True,
         timeout=120,
@@ -179,16 +225,26 @@ def _read_audio_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:
     frames = flat.size // channels
     if frames <= 0:
         raise ValueError("audio file has no decoded samples")
+    check_decode_budget(path, frames, sample_rate, channels)
     return np.asarray(flat[:frames * channels].reshape(frames, channels), dtype=np.float32), sample_rate
 
 
 def read_audio(path: Path) -> tuple[np.ndarray, int]:
     try:
-        data, sr = sf.read(str(path), always_2d=True)
+        info = sf.info(str(path))
+        if info.frames >= _UNKNOWN_FRAMES:
+            raise RuntimeError("stream does not record its length")  # ffmpeg output is bounded
+        check_decode_budget(path, info.frames, info.samplerate, info.channels)
+        # float32 directly: the soundfile default (float64) needs three times the memory.
+        data, sr = sf.read(str(path), always_2d=True, dtype="float32")
         return np.asarray(data, dtype=np.float32), int(sr)
+    except AudioTooLargeError:
+        raise
     except Exception as soundfile_error:
         try:
             return _read_audio_with_ffmpeg(path)
+        except AudioTooLargeError:
+            raise
         except Exception as ffmpeg_error:
             raise ValueError(f"unsupported or invalid audio file {path}: {soundfile_error}; {ffmpeg_error}") from ffmpeg_error
 

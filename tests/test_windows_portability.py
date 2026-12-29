@@ -664,3 +664,16 @@ def test_strip_and_sanitize_windows_verbatim_paths(tmp_path: Path, monkeypatch):
         with open(sanitized_dir + "/digest_cedict.pkl", "rb") as handle:
             assert handle.read() == b"g2pm-test-cedict"
 
+
+def test_terminate_process_tree_never_signals_the_pid_of_a_non_process(monkeypatch):
+    from bdf_studio.engines import processes
+
+    stand_in = SimpleNamespace(poll=lambda: None, pid=4321)
+    for windows in (True, False):
+        monkeypatch.setattr(processes, "is_windows", lambda value=windows: value)
+        with patch.object(processes.subprocess, "run") as run_mock, patch.object(
+            processes.os, "killpg", create=True
+        ) as killpg_mock:
+            processes.terminate_process_tree(stand_in)
+        run_mock.assert_not_called()
+        killpg_mock.assert_not_called()

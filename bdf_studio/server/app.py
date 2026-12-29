@@ -220,6 +220,7 @@ from bdf_studio.core.platform_utils import (
     safe_project_id,
     sanitize_filename_component,
     sanitize_windows_verbatim_runtime_paths,
+    uvicorn_loop_options,
 )
 from bdf_studio.core.project_store import (
     CorruptProjectError,
@@ -2982,15 +2983,27 @@ def download_handoff_file(path: str):
     return FileResponse(str(source), filename=source.name)
 
 
+SSE_KEEPALIVE_SECONDS = 15.0
+
+
 @app.get("/api/events")
 async def events():
     async def stream():
         queue = event_bus.subscribe()
+        next_event: asyncio.Future | None = None
         try:
             yield "event: hello\ndata: {\"ok\": true}\n\n"
             while True:
                 try:
-                    event = await queue.get()
+                    # The pending get survives keepalive timeouts, so no event is lost to a cancel.
+                    next_event = next_event or asyncio.ensure_future(queue.get())
+                    done, _ = await asyncio.wait({next_event}, timeout=SSE_KEEPALIVE_SECONDS)
+                    if not done:
+                        # Comment frame: EventSource ignores it, idle connections stay visibly alive.
+                        yield ": keepalive\n\n"
+                        continue
+                    event = next_event.result()
+                    next_event = None
                 except asyncio.CancelledError:
                     resync = getattr(queue, "resync_event", None)
                     if resync is not None:
@@ -2998,6 +3011,8 @@ async def events():
                     raise
                 yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False, allow_nan=False)}\n\n"
         finally:
+            if next_event is not None:
+                next_event.cancel()
             event_bus.unsubscribe(queue)
 
     return StreamingResponse(
@@ -7847,7 +7862,7 @@ def run(argv: list[str] | None = None) -> None:
     global _RUNTIME_BIND_TARGET
     _RUNTIME_BIND_TARGET = (args.host, args.port)
     try:
-        uvicorn.run(app, host=args.host, port=args.port, reload=False, timeout_keep_alive=30)
+        uvicorn.run(app, host=args.host, port=args.port, reload=False, timeout_keep_alive=30, **uvicorn_loop_options())
     finally:
         _RUNTIME_BIND_TARGET = None
         clear_loopback_discovery()

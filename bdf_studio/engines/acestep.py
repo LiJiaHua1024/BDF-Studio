@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from bdf_studio.core.audio import read_audio, resample_audio
+from bdf_studio.core.audio import check_audio_file_budget, read_audio, resample_audio
 from bdf_studio.core.platform_utils import (
     atomic_copy_file,
     atomic_replace,
@@ -329,6 +329,7 @@ def _repaint_source_channels(source: np.ndarray, channels: int) -> np.ndarray:
 
 def _read_audio_with_fallback(path: Path) -> tuple[np.ndarray, int]:
     """Read an audio file via libsndfile with FFmpeg fallback for compressed containers like M4A/AAC."""
+    check_audio_file_budget(path)
     try:
         return sf.read(str(path), always_2d=True)
     except Exception:

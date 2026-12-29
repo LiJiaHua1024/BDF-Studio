@@ -32,10 +32,13 @@ from bdf_studio.engines.downloader import (  # noqa: E402
     sync_acestep_model_code,
 )
 
+# Patch application and checkout only touch the local clone, so a stall means git itself is stuck.
+_GIT_LOCAL_TIMEOUT_S = 120.0
 
-def run(cmd, cwd=None, env=None):
+
+def run(cmd, cwd=None, env=None, timeout=None):
     print("+", " ".join(map(str, cmd)))
-    subprocess.run([str(x) for x in cmd], cwd=cwd, env=utf8_subprocess_env(env), check=True, **subprocess_no_window_kwargs())
+    subprocess.run([str(x) for x in cmd], cwd=cwd, env=utf8_subprocess_env(env), check=True, timeout=timeout, **subprocess_no_window_kwargs())
 
 
 def _probe_torch_cuda_subprocess() -> dict[str, object]:
@@ -595,6 +598,7 @@ def _git_apply_check(
         text=True,
         encoding="utf-8",
         errors="replace",
+        timeout=_GIT_LOCAL_TIMEOUT_S,
         check=False,
     )
 
@@ -608,12 +612,16 @@ def apply_git_patch(repo: Path, patch: Path) -> None:
     try:
         forward = _git_apply_check(repo, patch, git_exe=git_exe)
         if forward.returncode == 0:
-            run([git_exe, "apply", str(patch)], cwd=repo)
+            run([git_exe, "apply", str(patch)], cwd=repo, timeout=_GIT_LOCAL_TIMEOUT_S)
             print(f"Applied compatibility patch: {patch.name}")
             return
         forward_ws = _git_apply_check(repo, patch, ignore_whitespace=True, git_exe=git_exe)
         if forward_ws.returncode == 0:
-            run([git_exe, "apply", "--ignore-space-change", "--ignore-whitespace", str(patch)], cwd=repo)
+            run(
+                [git_exe, "apply", "--ignore-space-change", "--ignore-whitespace", str(patch)],
+                cwd=repo,
+                timeout=_GIT_LOCAL_TIMEOUT_S,
+            )
             print(f"Applied compatibility patch: {patch.name}")
             return
         reverse = _git_apply_check(repo, patch, reverse=True, git_exe=git_exe)
@@ -665,7 +673,7 @@ def apply_git_patch_stack(repo: Path, patches: list[Path]) -> None:
             "Detected conflicting patch state in upstream checkout; "
             f"restoring clean upstream files ({', '.join(rel_paths)}) and re-applying patch stack..."
         )
-        run([git_exe, "checkout", "--", *rel_paths], cwd=repo)
+        run([git_exe, "checkout", "--", *rel_paths], cwd=repo, timeout=_GIT_LOCAL_TIMEOUT_S)
         for patch in patches:
             apply_git_patch(repo, patch)
 

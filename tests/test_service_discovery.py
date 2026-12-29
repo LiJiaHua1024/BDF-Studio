@@ -81,7 +81,7 @@ def test_server_run_passes_in_module_app_to_uvicorn_and_clears_bind_target(monke
 
     seen = {}
 
-    def fake_uvicorn_run(target, host, port, reload, timeout_keep_alive):
+    def fake_uvicorn_run(target, host, port, reload, timeout_keep_alive, **_loop_options):
         seen["target"] = target
         seen["host"] = host
         seen["port"] = port

@@ -12,7 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
-from bdf_studio.core.audio import read_audio, resample_linear
+from bdf_studio.core.audio import check_decode_budget, read_audio, resample_linear
+from bdf_studio.core.audio_file_imports import probe_audio_file
 from bdf_studio.core.editing import validate_project
 from bdf_studio.core.models import Note, PitchPoint, Project, Track
 from bdf_studio.core.pitch import correct_octave_errors, hz_to_midi
@@ -75,6 +76,12 @@ def audio_to_midi_notes(audio_path: Path, project: Project | None = None, frame_
     except ImportError as exc:
         raise RuntimeError("audio-to-MIDI requires optional dependency librosa") from exc
     project = project or Project()
+    try:
+        info = probe_audio_file(Path(audio_path), decode_exact=False)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        info = None  # unprobeable input: let librosa report the decode error
+    if info:
+        check_decode_budget(audio_path, info["frames"], info["sample_rate"], info["channels"])
     y, sr = librosa.load(str(audio_path), sr=None, mono=True)
     hop = max(1, int(sr * frame_ms / 1000.0))
     actual_frame_seconds = hop / float(sr)
