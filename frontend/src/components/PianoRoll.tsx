@@ -756,7 +756,8 @@ export default function PianoRoll(props: Props) {
     const pitches = sourceNotes.length
       ? sourceNotes.map(note => note.pitch)
       : comfort
-        ? [comfort.lowMidi, comfort.highMidi]
+        // Measured ranges are fractional; a fractional top pitch would give drawn notes pitches the server rejects.
+        ? [Math.floor(comfort.lowMidi), Math.ceil(comfort.highMidi)]
         : [60, 67]
     const minPitch = Math.min(...pitches)
     const maxPitch = Math.max(...pitches)
