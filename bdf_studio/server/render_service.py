@@ -2256,10 +2256,9 @@ class RenderService:
                         return "diffsinger", None
             avail_fn = getattr(self.vocal_engine, "availability_error", None)
             soulx_err = avail_fn() if callable(avail_fn) else None
-            if soulx_err is not None and (
-                self.diffsinger_engine.availability_error(language=ds_lang) is None
-                or self.diffsinger_engine.availability_error() is None
-            ):
+            if soulx_err is not None:
+                # DiffSinger is the default engine. With neither one installed, its setup error
+                # is the useful message, not SoulX's.
                 return "diffsinger", None
         return "soulx", None
 

@@ -981,7 +981,11 @@ class DiffSingerLibrary:
     def select_voicebank(self, voicebank_id: str = "", language: str = "") -> DiffSingerVoicebank:
         banks = [b for b in self.list_voicebanks() if b.ready]
         if not banks:
-            raise ValueError("No ready DiffSinger ONNX voicebank is installed")
+            raise ValueError(
+                "No ready DiffSinger ONNX voicebank is installed. Install one in Setup, or run "
+                "`bdf-tool diffsinger catalog` and then `bdf-tool diffsinger install <item_id>` "
+                "(MCP: install_diffsinger_catalog_item). SoulX-Singer is only needed to clone a reference voice."
+            )
         requested = str(voicebank_id or "").strip()
         if requested:
             vb = next((b for b in banks if b.id == requested), None)

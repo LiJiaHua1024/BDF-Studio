@@ -416,7 +416,6 @@ export const SHELL_ZH_CN: Record<string, string> = {
 
   // Out-of-the-box setup nudge, live guide preview & render alerts
   'Live melody preview active · Install AI Vocal to sing': '已启用实时旋律试听 · 安装 AI 人声引擎后即可真人唱出',
-  'AI vocal engine is not installed yet. You can draw notes and listen to the live melody preview right away, or install SoulX-Singer in one click.': '本机尚未安装 AI 人声引擎。你现在画音符按空格即可先听旋律试听，或点下方按钮一键安装 AI 唱腔。',
   'AI vocal engine is not installed yet. Draw notes to hear the live melody preview right away, or install an open DiffSinger voicebank (CPU/GPU) or SoulX-Singer in one click.': '本机尚未安装 AI 人声引擎。你现在画音符按空格即可先听旋律试听，或点下方按钮一键安装开源 DiffSinger 声库（CPU/GPU 通用）或 SoulX-Singer。',
   'Use Preview': '先用试听',
   'Rendering AI…': 'AI 合成中…',

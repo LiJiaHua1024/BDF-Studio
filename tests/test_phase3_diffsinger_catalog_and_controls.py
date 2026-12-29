@@ -689,3 +689,22 @@ def test_render_service_auto_vocal_engine_prefers_diffsinger_when_soulx_missing(
     svc.fixture_mode = False
     svc.vocal_engine = _StubVocalEngine()
     assert svc._resolve_track_vocal_engine(proj.tracks[0]) == ("soulx", None)
+
+
+def test_auto_engine_reports_diffsinger_setup_when_no_engine_is_installed(tmp_path, monkeypatch):
+    monkeypatch.setenv("BDF_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BDF_STUDIO_CI_SYNTH_FIXTURE", "0")
+    monkeypatch.setenv("BDF_STUDIO_SOULX_REPO", str(tmp_path / "missing_soulx"))
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create("NoEngine")
+    project.tracks.append(Track(name="Lead", type="vocal", language="ja", notes=[Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="na")]))
+    service = RenderService(store, tmp_path / "renders")
+    library = DiffSingerLibrary(voicebanks_dir=tmp_path / "no-banks", vocoders_dir=tmp_path / "no-vocoders")
+    service.diffsinger_engine = DiffSingerEngine(library, data_dir=tmp_path, force_cpu=True)
+
+    assert service._resolve_track_vocal_engine(project.tracks[0]) == ("diffsinger", None)
+    assert "bdf-tool diffsinger install" in service.diffsinger_engine.availability_error(language="ja")
+
+    # An explicit choice of SoulX is still honoured.
+    project.tracks[0].vocal_engine = "soulx"
+    assert service._resolve_track_vocal_engine(project.tracks[0]) == ("soulx", None)
