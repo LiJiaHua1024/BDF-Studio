@@ -87,7 +87,7 @@ def test_m43_sound_pool_speech_storyboard_library_browser(tmp_path):
                 open_ai_section(page, "Sound Generator")
                 page.locator(".sound-preset-chip", has_text="4 beats").first.click()
                 page.locator(".sound-loop-checkbox").check()
-                assert page.locator(".sound-weight-note").inner_text()
+                assert page.locator(".sound-weight-note").count() == 0  # Stage 4A removed engine disclaimers from the UI
                 prompt = page.locator("textarea.sound-prompt-input")
                 assert prompt.count() == 1, "sound prompt textarea must be present in the AI tab"
                 prompt.fill("qa loop texture")

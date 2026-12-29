@@ -6457,8 +6457,9 @@ export default function App() {
         }
         return
       }
-      if (matchesShortcut(event, 'transport.continue-play')) { event.preventDefault(); continuePlayToggle() }
-      else if (matchesShortcut(event, 'transport.play-pause')) { event.preventDefault(); playToggle() }
+      const isInteractiveButton = Boolean(target?.closest?.('button, [role="button"], [role="menuitem"], summary'))
+      if (matchesShortcut(event, 'transport.continue-play') && !isInteractiveButton) { event.preventDefault(); continuePlayToggle() }
+      else if (matchesShortcut(event, 'transport.play-pause') && !isInteractiveButton) { event.preventDefault(); playToggle() }
       if (matchesShortcut(event, 'transport.back-to-start') && !target?.closest?.('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
       if (matchesShortcut(event, 'transport.toggle-loop')) { event.preventDefault(); toggleLoop() }
       if (matchesShortcut(event, 'mixer.toggle')) { event.preventDefault(); toggleMixer() }

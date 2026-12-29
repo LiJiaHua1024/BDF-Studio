@@ -114,6 +114,8 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_extended_chord_quality.png"), full_page=True)
 
+            # Space on a focused button activates that button, so drop focus before using the shortcut.
+            page.evaluate("document.activeElement?.blur()")
             page.keyboard.press(" ")
             page.wait_for_timeout(550)
             starts = page.evaluate("() => window.__bdfStudioStarts")

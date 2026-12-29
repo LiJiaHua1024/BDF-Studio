@@ -131,6 +131,8 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "03_chord_background.png"))
 
             # Muted chords must not schedule; unmute verifies the modeled piano source is really scheduled.
+            # Space on a focused button activates that button, so drop focus before using the shortcut.
+            page.evaluate("document.activeElement?.blur()")
             page.keyboard.press(" ")
             page.wait_for_selector(".play-button.playing", timeout=3000)
             page.wait_for_timeout(200)
@@ -139,6 +141,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             page.wait_for_function("() => !document.querySelector('.play-button.playing')", timeout=3000)
             page.locator(".chord-lane-controls button").click()
             page.wait_for_timeout(200)
+            page.evaluate("document.activeElement?.blur()")
             page.keyboard.press(" ")
             page.wait_for_function("expected => window.__bdfStudioStarts.length > expected", arg=muted_starts, timeout=5000)
             starts = page.evaluate("() => window.__bdfStudioStarts")

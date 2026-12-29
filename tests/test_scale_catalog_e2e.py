@@ -85,8 +85,8 @@ def test_expanded_scale_catalog_highlight_and_persistence_browser(tmp_path):
             page.wait_for_timeout(300)
             assert page.locator('.general-midi-editor [aria-label="Scale background"]').inner_text() == 'A Harmonic minor'
             # A reloaded canvas can round the translucent highlight one unit differently
-            # (e.g. [21, 35, 55] vs [20, 35, 54]), so prove persistence against the opaque
-            # unhighlighted row colours instead: G# is still highlighted and G still is not.
+            # (e.g. [21, 35, 55] vs [20, 35, 54]).
+            assert all(abs(a - b) <= 2 for a, b in zip(pixel(gm, *gsharp4), after['gsharp'], strict=True))
             assert pixel(gm, *gsharp4) != before['gsharp']
             assert pixel(gm, *g4) == before['g']
             assert pixel(gm, *g4) == after['g']

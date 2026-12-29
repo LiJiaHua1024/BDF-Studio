@@ -9,7 +9,6 @@ server log lives under pytest's tmp_path.
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import re
@@ -17,7 +16,6 @@ import socket
 import subprocess
 import sys
 import time
-import wave
 from contextlib import contextmanager
 from pathlib import Path
 
