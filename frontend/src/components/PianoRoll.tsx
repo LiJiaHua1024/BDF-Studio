@@ -428,8 +428,6 @@ async function readSystemPianoNoteClipboard(): Promise<{ notes: Note[] | null; e
 }
 function lyricLanguageMismatch(lyric: string, language: string): boolean {
   if (!lyric.trim() || lyric.trim() === '-' || lyric.trim() === '_') return false
-  const mode = language.toLowerCase()
-  if (['ja', 'jp', 'japanese'].includes(mode)) return false
   return Boolean(lyricLanguageProblem(lyric, language))
 }
 
@@ -4061,7 +4059,10 @@ export default function PianoRoll(props: Props) {
         const syncedProject = await api.getProject(reqProjectId)
         if (!isStillCurrent()) return
         props.onSyncServerSnapshot?.(syncedProject)
-      } catch {}
+      } catch (error) {
+        // The merge already succeeded; the local update below still applies it.
+        console.warn('Could not refresh the project after merging notes', error)
+      }
       if (!isStillCurrent()) return
       props.updateProject(project => {
         if (project.id !== reqProjectId) return

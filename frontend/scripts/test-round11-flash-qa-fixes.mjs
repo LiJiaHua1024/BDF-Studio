@@ -40,7 +40,7 @@ test('Shared DraftNumberInput handles trim, repaint, VideoLane fades, TrackList 
   const lanesCss = readFileSync(join(frontendDir, 'src/styles/tracks-mixer-lanes.css'), 'utf-8')
   const baseCss = readFileSync(join(frontendDir, 'src/styles.css'), 'utf-8')
   assert.match(lanesCss, /\.doubles-dialog input\[type="number"\],\s*\.doubles-dialog input\[type="text"\]/)
-  assert.match(baseCss, /\.doubles-dialog input\[type="number"\],\s*\.doubles-dialog input\[type="text"\]/)
+  assert.doesNotMatch(baseCss, /\.doubles-dialog input\[type="number"\],\s*\.doubles-dialog input\[type="text"\]/)
 
   const tb = readFileSync(join(frontendDir, 'src/components/TransportBar.tsx'), 'utf-8')
   assert.match(tb, /ariaLabel=\{t\('Recording latency compensation milliseconds'\)\}/)

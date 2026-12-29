@@ -26,7 +26,7 @@ test('W23-D2: AutomationLane pitch absolute_pitch, PianoRoll ja Kanji/phoneme cl
   assert.match(auto, /point\.absolute_pitch \+ appliedDelta \/ 100/)
 
   const pr = read('src/components/PianoRoll.tsx')
-  assert.match(pr, /if \(\['ja', 'jp', 'japanese'\]\.includes\(mode\)\) return false/)
+  assert.doesNotMatch(pr, /if \(\['ja', 'jp', 'japanese'\]\.includes\(mode\)\) return false/)
   assert.match(pr, /const targetsDiffSinger = props\.track\.vocal_engine !== 'soulx'/)
   assert.match(pr, /const clipLeft = Math\.max\(KEY_WIDTH, minPhX - 1\)/)
   assert.match(pr, /if \(tool === 'pencil' && !hit\) \{\s*const siblingHit = !event\.shiftKey \? hitSiblingNote\(x, y\) : null/)

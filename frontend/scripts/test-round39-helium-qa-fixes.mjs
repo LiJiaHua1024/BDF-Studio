@@ -30,7 +30,7 @@ test('W39-D1: App handles post-commit teardown in all 4 non-deferred schedulePla
 
 test('W39-D2: PianoRoll mergeSelectedNotes & insertClipboardNotes; GeneralMidiEditor stale paste/refs/resize; AutomationLane paste guard', () => {
   const pr = read('components/PianoRoll.tsx')
-  assert.match(pr, /const syncedProject = await api\.getProject\(reqProjectId\)\s*\n\s*if \(!isStillCurrent\(\)\) return\s*\n\s*props\.onSyncServerSnapshot\?\.\(syncedProject\)\s*\n\s*\} catch \{\}\s*\n\s*if \(!isStillCurrent\(\)\) return/)
+  assert.match(pr, /const syncedProject = await api\.getProject\(reqProjectId\)\s*\n\s*if \(!isStillCurrent\(\)\) return\s*\n\s*props\.onSyncServerSnapshot\?\.\(syncedProject\)\s*\n\s*\} catch \(error\) \{[^}]*console\.warn\([^)]*\)\s*\n\s*\}\s*\n\s*if \(!isStillCurrent\(\)\) return/)
   assert.match(pr, /for \(const scopeClipId of assignedClipIds\) \{\s*\n\s*resolveNoteOverlaps\(track, priorityIds, scopeClipId \?\? ''\)\s*\n\s*\}/)
 
   const gm = read('components/GeneralMidiEditor.tsx')
