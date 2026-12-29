@@ -200,6 +200,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
 
                 gain_input = page.locator("input[aria-label='Gain value']")
                 gain_input.fill("1.25")
+                gain_input.press("Enter")  # DraftNumberInput commits on Enter/blur
                 wait_project_state(
                     base,
                     project_id,

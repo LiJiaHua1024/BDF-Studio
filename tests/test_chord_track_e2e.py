@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, show_global_lanes
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/chord_track_qa"
@@ -44,6 +44,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            show_global_lanes(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
@@ -60,7 +61,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             box = page.locator(".chord-lane canvas").bounding_box()
             assert box
-            page.mouse.dblclick(box["x"] + 190, box["y"] + 30)
+            page.mouse.dblclick(box["x"] + 322, box["y"] + 30)
             page.wait_for_selector(".chord-editor-panel", timeout=5000)
             deadline = time.time() + 5
             saved = None
@@ -114,7 +115,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
               const canvas = document.querySelector('.piano-roll-canvas')
               const ctx = canvas.getContext('2d')
               const dpr = window.devicePixelRatio || 1
-              return Array.from(ctx.getImageData(Math.round(70*dpr), Math.round(40*dpr), Math.round(220*dpr), Math.round(180*dpr)).data)
+              return Array.from(ctx.getImageData(Math.round(80*dpr), Math.round(40*dpr), Math.round(220*dpr), Math.round(180*dpr)).data)
             }""")
             page.locator('[aria-label="Scale background settings"]').click()
             page.locator('select[aria-label="Scale mode"]').select_option("chord")
@@ -123,7 +124,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
               const canvas = document.querySelector('.piano-roll-canvas')
               const ctx = canvas.getContext('2d')
               const dpr = window.devicePixelRatio || 1
-              return Array.from(ctx.getImageData(Math.round(70*dpr), Math.round(40*dpr), Math.round(220*dpr), Math.round(180*dpr)).data)
+              return Array.from(ctx.getImageData(Math.round(80*dpr), Math.round(40*dpr), Math.round(220*dpr), Math.round(180*dpr)).data)
             }""")
             changed = sum(1 for index in range(0, len(before), 4) if before[index:index+4] != after[index:index+4])
             assert changed > 200, f"chord background did not alter enough piano-roll pixels: {changed}"
@@ -147,10 +148,10 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
 
             # The documented mixer exposes the same global Chord mute/volume state.
             page.locator(".mixer-toggle").click()
-            page.wait_for_selector('.mixer-chord-strip')
-            assert "Chord" in page.locator('.mixer-chord-strip').inner_text()
+            page.wait_for_selector('[aria-label="Chord mixer strip"]')
+            assert "Chord" in page.locator('[aria-label="Chord mixer strip"]').inner_text()
             page.locator('input[aria-label="Chord volume"]').fill("0.35")
-            page.locator('.mixer-chord-strip button', has_text="M").click()
+            page.locator('[aria-label="Chord mixer strip"] button', has_text="M").click()
             deadline = time.time() + 5
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -165,7 +166,7 @@ def test_chord_lane_editing_loop_piano_roll_and_playback(tmp_path):
             page.wait_for_selector('.chord-lane canvas')
             if not page.locator('.mixer-panel').count():
                 page.locator(".mixer-toggle").click()
-            page.wait_for_selector('.mixer-chord-strip')
+            page.wait_for_selector('[aria-label="Chord mixer strip"]')
             assert abs(float(page.locator('input[aria-label="Chord volume"]').input_value()) - 0.35) < 0.001
             page.locator('input[aria-label="Chord volume"]').press("End")
             page.wait_for_timeout(650)

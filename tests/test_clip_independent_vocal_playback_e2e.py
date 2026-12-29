@@ -30,7 +30,12 @@ def wait_health(base: str, timeout: float = 25.0):
 def wait_job(base: str, job_id: str, timeout: float = 25.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=3.0, headers=loopback_auth_headers()).json()
+        try:
+            job = httpx.get(f"{base}/api/jobs/{job_id}", timeout=5.0, headers=loopback_auth_headers()).json()
+        except httpx.HTTPError:
+            # The single-process server can briefly stall while rendering; retry polling.
+            time.sleep(0.2)
+            continue
         if job["status"] in {"completed", "failed", "canceled"}:
             return job
         time.sleep(0.12)

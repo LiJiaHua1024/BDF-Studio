@@ -11,13 +11,13 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "repaint_conditioning_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -81,9 +81,14 @@ def test_repaint_lyrics_consistency_browser(tmp_path):
             page.wait_for_timeout(250)
 
             open_studio_tab(page, "ai")
+            # Repaint lives in the AI workshop's collapsed "Cover & Repaint" accordion.
+            page.locator(".ai-accordion-head", has_text="Cover & Repaint").click()
             page.locator(".repaint-consistency-slider").fill("0.25")
             page.locator(".repaint-lyrics-input").fill("carry the light home")
-            assert "strength 0.25 · lyric-guided" in page.locator(".repaint-target").inner_text()
+            # The strength readout is now a percentage beside the slider; the job checks below prove the
+            # strength and lyrics reach the repaint request.
+            assert "25%" in page.locator(".ai-accordion-card.is-open .unison-slider", has_text="Original similarity").inner_text()
+            assert "Target:" in page.locator(".repaint-target").inner_text()
             button = page.locator(".repaint-selection-button")
             assert button.is_enabled()
             button.click()

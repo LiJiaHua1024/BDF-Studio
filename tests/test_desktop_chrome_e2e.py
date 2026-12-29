@@ -119,6 +119,15 @@ def _layout_metrics(page) -> dict:
     })()""")
 
 
+def _open_setup_disclosure(page, content_selector: str) -> None:
+    """Stage 4A moved runtime logs and setup commands into collapsed Setup disclosures."""
+    disclosure = page.locator(f".sys-diag-panel .sys-diag-details:has({content_selector})").first
+    disclosure.wait_for(state="attached", timeout=8000)
+    if disclosure.get_attribute("data-open") != "true":
+        disclosure.locator("> .bdf-disclosure-summary").click()
+    page.locator(f".sys-diag-panel {content_selector}").first.wait_for(timeout=5000)
+
+
 def test_desktop_splash_and_error_pages_render_without_overflow():
     playwright = pytest.importorskip("playwright.sync_api")
     chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
@@ -231,6 +240,8 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
                 native.close()
 
                 chinese = browser.new_page(viewport={"width": 1120, "height": 800})
+                # Frameless chrome only renders inside Tauri since 36ca9b89 hardened desktopBridge against URL spoofing.
+                chinese.add_init_script(TAURI_CONTROL_MOCK)
                 chinese.goto(f"{base}/?desktop=1&chrome=frameless&lang=zh", wait_until="networkidle")
                 chinese.wait_for_selector("button[aria-label='关闭窗口']", timeout=5000)
                 chinese.close()
@@ -271,7 +282,7 @@ def test_frameless_subwindow_chrome_replaces_legacy_close_topbar(tmp_path):
                 setup = browser.new_page(viewport={"width": 720, "height": 680})
                 setup.add_init_script(TAURI_CONTROL_MOCK)
                 setup.goto(f"{base}/?desktop=1&window=setup&chrome=frameless", wait_until="networkidle")
-                setup.wait_for_selector(".sys-log-view-btn", timeout=8000)
+                _open_setup_disclosure(setup, ".sys-log-view-btn")
                 assert setup.locator(".sys-log-open-dir-btn").count() == 1
                 setup.locator(".sys-log-view-btn").click()
                 setup.wait_for_selector(".sys-runtime-log-content", timeout=5000)
@@ -524,6 +535,8 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
                 page.goto(f"{base}/?desktop=1&chrome=frameless", wait_until="networkidle")
                 page.wait_for_selector("button.project-action", timeout=8000)
                 page.locator("button.project-action").click()
+                # Stage 4A split the project manager into Projects / Templates tabs.
+                page.locator(".project-manager-tab", has_text="Templates").click()
                 row = page.locator(".template-library-row", has_text="Native Template")
                 row.wait_for(timeout=5000)
                 row.locator(".template-export-button").click()
@@ -783,11 +796,11 @@ def test_desktop_zh_setup_no_overflow_titlebar_dblclick_and_copyable_logs(tmp_pa
                 page.wait_for_timeout(120)
 
                 # Expand runtime log & Quick Setup Commands, verify right-click & Ctrl+C copyability
+                _open_setup_disclosure(page, ".sys-log-view-btn")
                 page.locator(".sys-log-view-btn").click()
                 page.wait_for_selector(".sys-runtime-log-content", timeout=5000)
                 assert page.locator(".sys-log-copy-btn").count() == 1
-                page.locator(".sys-diag-panel .sys-diag-details-summary").first.click()
-                page.wait_for_selector(".sys-diag-panel .sys-diag-cmd-code", timeout=5000)
+                _open_setup_disclosure(page, ".sys-diag-cmd-code")
 
                 copy_state = page.evaluate("""(() => {
                   const logEl = document.querySelector('.sys-runtime-log-content')

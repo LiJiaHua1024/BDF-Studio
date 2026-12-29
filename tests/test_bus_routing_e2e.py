@@ -16,6 +16,17 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "bus_routing_qa"
 PORT = 8917
 
+# Vertical strip meters (Stage 4A) fill with clip-path inset(N% 0 0 0), where 100% is silent;
+# horizontal meters still use scaleX. Both map to a 0..1 level.
+METER_LEVELS_JS = """nodes => nodes.map(node => {
+  const transform = node.style.transform || ''
+  const scale = transform.match(/scaleX\\(([^)]*)\\)/)
+  if (scale) return Number(scale[1]) || 0
+  const inset = (node.style.clipPath || '').match(/inset\\(\\s*([\\d.]+)%/)
+  if (inset) return 1 - Number(inset[1]) / 100
+  return 0
+})"""
+
 
 def wait_health(base: str):
     deadline = time.time() + 10
@@ -174,7 +185,8 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             # add reverb and change its preset, verifying the durable project state.
             page.get_by_label("Reverb Bus bus insert effects", exact=True).click()
             page.wait_for_selector(".mixer-fx-drawer", timeout=3000)
-            page.get_by_title("Add Studio Reverb", exact=True).click()
+            # Stage 4A dropped the "Add Studio Reverb" title; the VERB badge adds the reverb insert.
+            page.locator(".mixer-fx-drawer .fx-verb-row .fx-basic-badge", has_text="VERB").click()
             wait_saved(
                 lambda item: any(effect.get("type") == "studio_reverb" for effect in item["buses"][0].get("effects", [])),
                 "bus reverb insert",
@@ -184,7 +196,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
                 lambda item: item["buses"][0]["effects"][0].get("studio_reverb", {}).get("preset") == "hall",
                 "bus reverb preset edit",
             )
-            page.get_by_title("Insert Limiter", exact=True).click()
+            page.get_by_title("Insert Peak Limiter", exact=True).click()
             wait_saved(
                 lambda item: any(effect.get("type") == "master_limiter" for effect in item["buses"][0].get("effects", [])),
                 "bus limiter insert",
@@ -214,9 +226,9 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             while time.time() < deadline and len(metered_buses) < 2:
                 for meter_bus in (bus1, bus2):
                     transforms = page.locator(f'.mixer-bus-strip[data-bus-id="{meter_bus["id"]}"] .level-meter-fill').evaluate_all(
-                        "nodes => nodes.map(node => node.style.transform || '')"
+                        METER_LEVELS_JS
                     )
-                    if any("scaleX(" in value and float(value.split("scaleX(")[1].split(")")[0] or 0) > 0.01 for value in transforms):
+                    if any(level > 0.01 for level in transforms):
                         metered_buses.add(meter_bus["id"])
                 if len(metered_buses) < 2:
                     page.wait_for_timeout(150)
@@ -352,9 +364,9 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             popup_metered = False
             while time.time() < deadline and not popup_metered:
                 transforms = popup.locator(f'.mixer-bus-strip[data-bus-id="{bus1["id"]}"] .level-meter-fill').evaluate_all(
-                    "nodes => nodes.map(node => node.style.transform || '')"
+                    METER_LEVELS_JS
                 )
-                popup_metered = any("scaleX(" in value and float(value.split("scaleX(")[1].split(")")[0] or 0) > 0.01 for value in transforms)
+                popup_metered = any(level > 0.01 for level in transforms)
                 if not popup_metered:
                     popup.wait_for_timeout(150)
             assert popup_metered, "popped-out mixer bus meter did not mirror live playback"
@@ -381,10 +393,12 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             assert "发送是叠加式" in routing_text
             assert "Pre-fader" not in routing_text
             bus_dock_metrics = zh.locator(".mixer-bus-dock").evaluate(
-                "el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, inputWidth: Math.round(el.querySelector('.mixer-bus-name-input')?.getBoundingClientRect().width || 0) })"
+                "el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, inputWidth: Math.round(el.querySelector('.mixer-bus-name-input')?.getBoundingClientRect().width || 0), stripWidth: Math.round(el.querySelector('.mixer-bus-strip')?.getBoundingClientRect().width || 0) })"
             )
             assert bus_dock_metrics["scrollWidth"] <= bus_dock_metrics["clientWidth"] + 1
-            assert 30 <= bus_dock_metrics["inputWidth"] <= 60
+            # Stage 4A mixer console uses 96px bus strips; the name field stays compact
+            # inside its strip rather than collapsing or spilling past the strip edges.
+            assert 30 <= bus_dock_metrics["inputWidth"] <= bus_dock_metrics["stripWidth"] - 8
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             zh.screenshot(path=str(ARTIFACTS / "zh-bus-routing.png"), full_page=False)
             zh.close()

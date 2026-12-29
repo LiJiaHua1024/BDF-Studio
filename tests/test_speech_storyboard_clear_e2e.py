@@ -45,6 +45,12 @@ def _wait_for(predicate, timeout=8, interval=0.15, message="condition timed out"
     raise AssertionError(message)
 
 
+def open_speech_section(page):
+    """The storyboard sits in the AI workshop's collapsed Speech & Narration accordion."""
+    open_studio_tab(page, "ai")
+    page.locator(".ai-accordion-head", has_text="Speech & Narration").click()
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_deleting_all_speech_storyboard_rows_survives_reload(tmp_path):
     pytest.importorskip("playwright.sync_api")
@@ -80,7 +86,7 @@ def test_deleting_all_speech_storyboard_rows_survives_reload(tmp_path):
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.goto(base + "/?qa=speech-storyboard-clear", wait_until="networkidle")
                 page.wait_for_timeout(700)
-                open_studio_tab(page, "ai")
+                open_speech_section(page)
                 def row_count():
                     return page.locator('[data-testid^="speech-row-"]').count()
                 _wait_for(lambda: row_count() == 2, message="seeded storyboard rows never rendered")
@@ -92,7 +98,7 @@ def test_deleting_all_speech_storyboard_rows_survives_reload(tmp_path):
 
                 page.goto(base + "/?qa=speech-storyboard-clear-reload", wait_until="networkidle")
                 page.wait_for_timeout(700)
-                open_studio_tab(page, "ai")
+                open_speech_section(page)
                 page.wait_for_selector('[data-testid="speech-storyboard"]', timeout=8000)
                 _wait_for(lambda: row_count() == 0, timeout=4, message="deleted storyboard rows resurrected after reload")
                 assert httpx.get(f"{base}/api/projects/{project.id}/speech/storyboard", timeout=5, headers=loopback_auth_headers()).json()["rows"] == []

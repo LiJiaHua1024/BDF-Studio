@@ -54,6 +54,7 @@ LOOPBACK_INIT = r"""
   window.AudioContext = LoopbackAudioContext
   AudioNode.prototype.connect = function(destination, ...args) {
     const result = originalConnect.call(this, destination, ...args)
+    if (this instanceof MediaStreamAudioSourceNode && destination instanceof AudioDestinationNode) window.__micMonitored = true
     if (this instanceof AudioBufferSourceNode) {
       const loopback = loopbacks.get(this.context)
       if (loopback) {
@@ -143,8 +144,12 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
             modal = open_wizard(page)
-            assert "Use the real monitoring path" in modal.inner_text()
-            assert "never audibly monitored" in modal.inner_text()
+            # Stage 4A rewrote the preparation copy: the monitoring-path card is now "Use your recording
+            # playback path" and the raw-capture promise is a "Raw audio" chip (constraints asserted below).
+            prepare_text = modal.inner_text()
+            assert "Use your recording playback path" in prepare_text
+            assert "Keep speakers unmuted" in prepare_text
+            assert "Raw audio" in prepare_text
             modal.get_by_role("button", name="Cancel", exact=True).click()
             page.wait_for_timeout(150)
             assert page.locator(".latency-calibration-modal").count() == 0
@@ -165,8 +170,9 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             measured = measured_latency_ms(result_text)
             assert 15 <= measured <= 150, result_text
             assert "High confidence" in result_text, result_text
-            assert "Correlation SNR" in result_text
+            assert "Signal clarity" in result_text  # renamed from "Correlation SNR" in Stage 4A
             assert page.evaluate("window.__loopbackConnectError") is None
+            assert page.evaluate("window.__micMonitored === true") is False, "calibration input must never be audibly monitored"
             constraints = page.evaluate("window.__capturedAudioConstraints")
             assert constraints["echoCancellation"] is False
             assert constraints["noiseSuppression"] is False

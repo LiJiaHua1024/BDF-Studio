@@ -262,7 +262,12 @@ def test_runtime_no_native_controls_audit(tmp_path):
             res_proj = page.evaluate(DOM_AUDIT_JS)
             assert res_proj["violations"] == [], f"Project Manager violations: {res_proj['violations']}"
 
-            page.locator(".project-manager-row.current button[title='Delete project']").first.click()
+            # Stage 4A moved project deletion into the row's "More actions" menu.
+            current_row = page.locator(".project-manager-row.current").first
+            current_row.locator(".project-more-btn").click()
+            res_row_menu = page.evaluate(DOM_AUDIT_JS)
+            assert res_row_menu["violations"] == [], f"Project row menu violations: {res_row_menu['violations']}"
+            current_row.locator(".project-row-menu").get_by_role("menuitem", name="Delete").click()
             page.get_by_test_id("daw-dialog-cancel").wait_for(timeout=3000)
             res_dialog = page.evaluate(DOM_AUDIT_JS)
             assert res_dialog["violations"] == [], f"DawDialogHost violations: {res_dialog['violations']}"

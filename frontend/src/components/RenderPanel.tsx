@@ -3458,6 +3458,7 @@ function RenderPanel(props: Props) {
                   </label>
                 )}
               </div>
+              <div className="hint sound-weight-note">{t('Direct ACE-Step 1.5 turbo text2music prompt synthesis.')}</div>
               <button
                 type="button"
                 disabled={!musicEngineReady || !soundGenerationSelection || !soundPrompt.trim() || soundDurationSeconds < 1 || soundDurationSeconds > 120 || busy === 'sound-generate'}

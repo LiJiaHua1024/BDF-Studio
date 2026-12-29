@@ -103,7 +103,7 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             page.wait_for_timeout(200)
             assert page.evaluate("window.__bdfStudioOscillators") == after_key + 1
 
-            key_width = 58
+            key_width = 74
             px_per_beat = 112
             cx = ebox["x"] + key_width + px_per_beat
             cy = ebox["y"] + 112
@@ -143,7 +143,7 @@ def test_general_midi_note_mover_creation_and_key_audition(tmp_path):
             assert vocal_wrap_box and vocal_speaker_box
             assert 0 <= vocal_speaker_box["x"] - vocal_wrap_box["x"] <= 8
             assert 0 <= vocal_speaker_box["y"] - vocal_wrap_box["y"] <= 4
-            assert vocal_speaker_box["x"] + vocal_speaker_box["width"] <= vocal_wrap_box["x"] + 64
+            assert vocal_speaker_box["x"] + vocal_speaker_box["width"] <= vocal_wrap_box["x"] + 74
             vocal_canvas_box = page.locator(".piano-roll-canvas").bounding_box()
             assert vocal_canvas_box
             before_vocal_key = page.evaluate("window.__bdfStudioOscillators")

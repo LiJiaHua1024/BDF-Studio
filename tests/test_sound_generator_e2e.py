@@ -13,13 +13,13 @@ import soundfile as sf
 from bdf_studio.core.audio import read_audio
 from bdf_studio.core.models import Project
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sound_generator_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -111,7 +111,8 @@ def test_sound_generator_time_selection_browser(tmp_path):
             page.wait_for_timeout(250)
 
             open_studio_tab(page, "ai")
-            assert "sound selection: 1.00–3.00s" in page.locator(".sound-selection-source").inner_text()
+            page.locator(".ai-accordion-head", has_text="Sound Generator").click()
+            assert "1.0–3.0s (2.0s)" in page.locator(".sound-selection-source").inner_text()
             first_example = page.locator(".sound-example-button").first.inner_text()
             page.locator(".sound-example-button").first.click()
             assert page.locator(".sound-prompt-input").input_value() == first_example

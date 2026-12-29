@@ -69,6 +69,12 @@ def bin_power(samples: np.ndarray, rate: int, target: float) -> float:
     return float(np.max(spectrum[mask]))
 
 
+def open_input_popover(page, track_id: str):
+    if page.locator(f'.mixer-strip[data-track-id="{track_id}"] .channel-io-popover').count() == 0:
+        page.locator(f'.mixer-strip[data-track-id="{track_id}"] .channel-io-btn').click()
+    page.locator(f'.mixer-strip[data-track-id="{track_id}"] .channel-io-popover').wait_for()
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -120,11 +126,19 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
                 page.locator(".mixer-toggle").click()
             page.wait_for_selector(".mixer-panel")
             page.locator(".track-card").nth(1).click()
+            # Stage 4A moved audio device/channel settings into a per-strip "Input" popover.
+            lead_strip = page.locator(".mixer-strip", has_text="Lead Vocal").first
+            if lead_strip.locator(".channel-io-btn").count():
+                lead_strip.locator(".channel-io-btn").click()
+                page.wait_for_selector(".channel-io-popover")
+            assert page.get_by_label("Lead Vocal audio input channel").count() == 0
+            open_input_popover(page, track_id)
             channel_input = page.get_by_label("Input QA Audio audio input channel")
             channel_input.wait_for()
-            assert page.get_by_label("Lead Vocal audio input channel").count() == 0
 
             channel_input.fill("1")
+
+            channel_input.press("Enter")  # DraftNumberInput commits on Enter/blur
             page.wait_for_timeout(850)
             saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert saved["metadata"]["audio_input_channels"][track_id] == 1
@@ -140,6 +154,7 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             if page.locator(".mixer-panel").count() == 0:
                 page.locator(".mixer-toggle").click()
             page.locator(".track-card").nth(1).click()
+            open_input_popover(page, track_id)
             assert page.get_by_label("Input QA Audio audio input channel").input_value() == "1"
             page.screenshot(path=str(ARTIFACTS / "01_channel_persistence.png"))
 
@@ -171,6 +186,8 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             assert abs(first_hz - 440) < 30, first_hz
 
             channel_input.fill("2")
+
+            channel_input.press("Enter")  # DraftNumberInput commits on Enter/blur
             page.wait_for_timeout(850)
             second = record_once(2)
             second_pcm, second_rate = pcm(second["path"])
@@ -180,6 +197,8 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             assert abs(second_hz - first_hz) > 300
 
             channel_input.fill("")
+
+            channel_input.press("Enter")  # DraftNumberInput commits on Enter/blur
             page.wait_for_timeout(850)
             auto = record_once(3)
             auto_pcm, auto_rate = pcm(auto["path"])
@@ -189,21 +208,25 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
             # Input monitoring uses the same real channel-splitting path. The connect log
             # verifies exact splitter output indexes rather than inferring behavior.
             channel_input.fill("2")
+            channel_input.press("Enter")  # DraftNumberInput commits on Enter/blur
             page.wait_for_timeout(850)
-            strip = page.locator(".mixer-strip", has_text="Input QA Audio")
-            strip.locator("button", has_text="In").click()
+            # Stage 4A replaced the "In" text button with a headphones icon button labelled "<track> input monitor".
+            monitor_button = page.get_by_label("Input QA Audio input monitor", exact=True)
+            monitor_button.click()
             page.wait_for_timeout(1100)
             logs = page.evaluate("() => window.__connectLog")
             assert any(item["source"] == "ChannelSplitterNode" and item["destination"] == "ChannelMergerNode" and item["output"] == 1 and item["input"] == 0 for item in logs), logs[-20:]
-            strip.locator("button", has_text="In").click()
+            monitor_button.click()
             page.wait_for_timeout(400)
 
             channel_input.fill("3")
+
+            channel_input.press("Enter")  # DraftNumberInput commits on Enter/blur
             page.wait_for_timeout(850)
-            strip.locator("button", has_text="In").click()
+            monitor_button.click()
             page.wait_for_selector(".mixer-monitor-error", timeout=5000)
             assert "Input channel 3 is unavailable" in page.locator(".mixer-monitor-error").inner_text()
-            assert "active" not in (strip.locator("button", has_text="In").get_attribute("class") or "")
+            assert "active" not in (monitor_button.get_attribute("class") or "")
             clip_count = len(httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"][-1]["clips"])
             page.locator(".record-toggle").click()
             page.wait_for_timeout(1400)

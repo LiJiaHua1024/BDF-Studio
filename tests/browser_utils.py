@@ -150,10 +150,20 @@ def open_clip_editor_actions(page, timeout_ms: int = 3000):
 
 
 def click_tempo_signature_toggle(page, timeout_ms: int = 3000):
-    """Toggle the global BPM/signature lanes through the visible V2 rail path."""
-    toggle = page.locator('button[title="Show/hide Tempo and Signature tracks"]').first
-    if toggle.count() and toggle.is_visible():
-        toggle.click(timeout=timeout_ms)
-        return
-    page.get_by_label("Track lanes menu", exact=True).click(timeout=timeout_ms)
-    page.locator(".rail-menu-popover .rail-menu-item", has_text="BPM/SIG").first.click(timeout=timeout_ms)
+    """Toggle the global tempo and signature lanes through the pills above the track rail."""
+    pills = page.locator(".global-lane-pill")
+    pills.nth(0).click(timeout=timeout_ms)
+    pills.nth(1).click(timeout=timeout_ms)
+
+
+def show_global_lanes(page):
+    """The tempo, signature and chord lanes start collapsed; open them unless the test has toggled them since."""
+    page.add_init_script(
+        "for (const key of ['bdf_studio_tempo_lane', 'bdf_studio_signature_lane', 'bdf_studio_chord_lane'])"
+        " if (localStorage.getItem(key) === null) localStorage.setItem(key, 'on')"
+    )
+
+
+def dismiss_first_run_welcome(page):
+    """Mark the first-run dialog as already seen; it is modal and covers the workspace."""
+    page.add_init_script("localStorage.setItem('bdf_studio_first_run_template_welcome_dismissed', '1')")

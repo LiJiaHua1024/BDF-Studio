@@ -98,11 +98,16 @@ def test_vocal2bgm_ui_uses_independent_clips_after_disable_without_rerender(tmp_
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on("requestfailed", lambda request: failed_requests.append(request.url) if "/api/events" not in request.url and "/renders/" not in request.url else None)
             page.goto(base + "/?task325=independent-bgm", wait_until="networkidle")
+            open_studio_tab(page, "voice")
+            # The assembled render is stale (breath edited after rendering); the warning names the fresh
+            # independent clip renders that generation inputs use instead.
+            assert "playback uses updated clip renders" in page.locator(".stale-render-warning").inner_text(timeout=5000)
             open_studio_tab(page, "ai")
-            button = page.get_by_role("button", name="Vocal2BGM")
+            button = page.get_by_role("button", name="Generate Accompaniment")
             button.wait_for(timeout=5000)
+            # A stale render without a fresh independent mix would keep this button disabled.
             assert button.is_enabled()
-            assert "fresh independent vocal clip mix" in page.locator(".vocal2bgm-source").inner_text()
+            assert "Using selected vocal render" in page.locator(".ai-source-bar .path-readout").inner_text()
             before_jobs = httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()
             button.click()
             deadline = time.time() + 25

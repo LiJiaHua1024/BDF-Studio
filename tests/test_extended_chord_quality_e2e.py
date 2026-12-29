@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, show_global_lanes
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/extended_chord_quality_qa"
@@ -49,6 +49,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            show_global_lanes(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
@@ -63,7 +64,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             page.wait_for_selector(".chord-lane canvas")
             box = page.locator(".chord-lane canvas").bounding_box()
             assert box
-            page.mouse.dblclick(box["x"] + 190, box["y"] + 30)
+            page.mouse.dblclick(box["x"] + 322, box["y"] + 30)
             page.wait_for_selector(".chord-editor-panel", timeout=5000)
 
             deadline = time.time() + 5
@@ -76,9 +77,10 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             options = page.locator('select[aria-label="Chord quality"] option').evaluate_all("items => items.map(item => item.value)")
             assert options == EXPECTED
             page.locator('select[aria-label="Chord quality"]').select_option("minor9")
+            # Since Stage 4A the project key follows the first chord (now C minor), which spells pitch class 10 as Bb.
             page.locator('.chord-bass-toggle').click()
             page.wait_for_selector('.chord-bass-keyboard')
-            page.get_by_label("Bass pitch A#").click()
+            page.get_by_label("Bass pitch Bb").click()
             deadline = time.time() + 5
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -87,9 +89,9 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
                     break
                 time.sleep(0.12)
             assert chord["quality"] == "minor9" and chord["bass_pc"] == 10
-            assert "Cm9/A#" in page.locator(".chord-editor-title").inner_text()
+            assert "Cm9/Bb" in page.locator(".chord-editor-title").inner_text()
             assert page.locator('select[aria-label="Chord bass"]').input_value() == "10"
-            assert "selected" in (page.get_by_label("Bass pitch A#").get_attribute("class") or "")
+            assert "selected" in (page.get_by_label("Bass pitch Bb").get_attribute("class") or "")
             page.get_by_label("Clear bass inversion").click()
             deadline = time.time() + 5
             while time.time() < deadline:
@@ -99,7 +101,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
                     break
                 time.sleep(0.12)
             assert chord["bass_pc"] is None
-            page.get_by_label("Bass pitch A#").click()
+            page.get_by_label("Bass pitch Bb").click()
             deadline = time.time() + 5
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -108,7 +110,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
                     break
                 time.sleep(0.12)
             assert chord["bass_pc"] == 10
-            assert "Cm9/A#" in page.locator(".chord-editor-title").inner_text()
+            assert "Cm9/Bb" in page.locator(".chord-editor-title").inner_text()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_extended_chord_quality.png"), full_page=True)
 
@@ -128,7 +130,7 @@ def test_extended_chord_quality_browser_editing_persistence_playback_and_layout(
             assert page.locator(".chord-lane").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
             narrow_box = page.locator(".chord-lane canvas").bounding_box()
             assert narrow_box
-            page.mouse.dblclick(narrow_box["x"] + 190, narrow_box["y"] + 30)
+            page.mouse.dblclick(narrow_box["x"] + 322, narrow_box["y"] + 30)
             page.wait_for_selector(".chord-editor-panel", timeout=5000)
             page.locator('.chord-bass-toggle').click()
             page.wait_for_selector('.chord-bass-keyboard')

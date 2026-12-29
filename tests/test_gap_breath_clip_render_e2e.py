@@ -47,6 +47,20 @@ def wait_vocal_job(base: str, excluded_ids=(), timeout: float = 8.0):
     raise AssertionError("vocal render job did not start")
 
 
+def assert_fresh_clip_mix_is_vocal2bgm_input(page):
+    """The Voice tab must not report a blocking stale render, and the AI tab must accept the track's clip mix."""
+    open_studio_tab(page, "voice")
+    stale = page.locator(".stale-render-warning")
+    if stale.count():
+        assert "playback uses updated clip renders" in stale.inner_text()
+    assert "Score or voice changed since last render" not in page.locator(".studio-drawer").inner_text()
+    open_studio_tab(page, "ai")
+    assert "Using selected vocal render" in page.locator(".ai-source-bar .path-readout").inner_text()
+    bgm_button = page.get_by_role("button", name="Generate Accompaniment", exact=True)
+    assert bgm_button.is_enabled()
+    return bgm_button
+
+
 def put_project(base: str, project: dict):
     response = httpx.put(f"{base}/api/projects/{project['id']}", json=project, timeout=10.0, headers=loopback_auth_headers())
     assert response.status_code == 200, response.text
@@ -119,12 +133,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             assert [clip["start_ticks"] for clip in clips] == [0, 1920]
             assert all(clip.get("render_path") and clip.get("render_fingerprint") for clip in clips)
             first_paths = [clip["render_path"] for clip in clips]
-            open_studio_tab(page, "ai")
-            source_hint = page.locator(".vocal2bgm-source").first
-            assert "fresh independent vocal clip mix" in source_hint.inner_text()
-            assert "selected vocal render" not in source_hint.inner_text()
-            bgm_button = page.locator("button", has_text="Vocal2BGM").first
-            assert bgm_button.is_enabled()
+            bgm_button = assert_fresh_clip_mix_is_vocal2bgm_input(page)
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_gap_breath_clip_local.png"), full_page=True)
 
@@ -142,12 +151,7 @@ def test_gap_breath_clip_local_render_cache_browser_slice(tmp_path):
             clips = sorted(state["tracks"][0]["vocal_clips"], key=lambda clip: clip["start_ticks"])
             assert [clip["render_path"] for clip in clips] == first_paths
             page.wait_for_timeout(500)
-            open_studio_tab(page, "ai")
-            source_hint = page.locator(".vocal2bgm-source").first
-            bgm_button = page.locator("button", has_text="Vocal2BGM").first
-            assert bgm_button.is_enabled()
-            assert "fresh independent vocal clip mix" in source_hint.inner_text()
-            assert "selected vocal render" not in source_hint.inner_text()
+            assert_fresh_clip_mix_is_vocal2bgm_input(page)
             page.screenshot(path=str(ARTIFACTS / "02_gap_breath_cache_reused.png"), full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 1
             assert errors == []

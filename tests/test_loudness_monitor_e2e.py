@@ -83,7 +83,7 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
         last = ""
         while time.time() < deadline:
             try:
-                last = page.locator(selector).inner_text(timeout=500)
+                last = transport_text(page) if selector == ".transport-loudness-pill" else page.locator(selector).inner_text(timeout=500)
                 value = metric_value(last, label)
                 if value is not None and value > -80:
                     return value
@@ -101,7 +101,13 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
         page.wait_for_selector(".loudness-panel", timeout=3000)
 
     def transport_text(page) -> str:
-        return page.locator(".transport-loudness-pill").inner_text()
+        # Stage 4A split the pill into separate <em>label</em><b>value</b> metrics ("I" and "TP");
+        # join each label with its value so the readings parse like the mixer's "I -23.0" text.
+        return page.locator(".transport-loudness-pill").evaluate(
+            "pill => [...pill.querySelectorAll('.transport-loudness-metric')]"
+            ".map(metric => `${metric.querySelector('em')?.textContent || ''} ${metric.querySelector('b')?.textContent || ''}`)"
+            ".join('\\n')"
+        )
 
     try:
         wait_health(base)
@@ -133,7 +139,7 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
 
             page.get_by_label("Play", exact=True).click()
             transport_i = wait_metric(page, ".transport-loudness-pill", "I")
-            transport_tp = wait_metric(page, ".transport-loudness-pill", "TP≈")
+            transport_tp = wait_metric(page, ".transport-loudness-pill", "TP")
             assert -80 < transport_i < 6
             assert -80 < transport_tp < 12
             live_geometry = page.evaluate("""() => ({
@@ -162,7 +168,7 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
             page.locator(".transport-loudness-pill").click()
             page.wait_for_timeout(250)
             assert "I −∞" in transport_text(page)
-            assert "TP≈ −∞" in transport_text(page)
+            assert "TP −∞" in transport_text(page)
             assert "max −∞" in page.locator(".loudness-values").inner_text()
 
             page.get_by_label("Play", exact=True).click()

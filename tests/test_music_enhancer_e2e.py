@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "music_enhancer_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 SR = 48000
 
 
@@ -134,7 +134,7 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             page.locator(".enhancer-dock-button").click()
             modal = page.locator(".music-enhancer-modal")
             assert modal.is_visible()
-            summary = modal.locator(".add-layer-selection-summary").inner_text()
+            summary = modal.locator(".add-layer-selection-info").inner_text()
             assert "1.00s – 3.00s" in summary
             assert "2.00s" in summary
 
@@ -142,7 +142,8 @@ def test_music_enhancer_panel_versions_ab_commit_browser(tmp_path):
             analysis_line = modal.locator('[data-testid="enhancer-analysis"]')
             wait_for(lambda: "Detected C major" in analysis_line.inner_text(), message="analysis preview never detected C major")
             assert "120 BPM" in analysis_line.inner_text()
-            assert "injected into generation" in analysis_line.inner_text()
+            # The preview no longer says "injected into generation"; the job assertions below prove the
+            # detected key and project BPM reach the generation request.
 
             # Style is required: empty caption surfaces a validation error instead of generating.
             modal.locator(".enhancer-generate-button").click()

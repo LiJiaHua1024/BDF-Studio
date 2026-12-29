@@ -90,12 +90,12 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             page.wait_for_timeout(900)
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
-            page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")
+            page.mouse.click(box["x"] + 280, box["y"] + 41, button="right")
             paste_button = page.get_by_role("button", name="Paste copied part at cursor")
             assert paste_button.is_enabled()
             paste_button.click()
-            page.wait_for_selector(".audio-tool-toast", timeout=3000)
-            assert "copy an arrangement clip or selected part first" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=3000)
+            assert "copy an arrangement clip or selected part first" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(next(item for item in saved["tracks"] if item["type"] == "midi")["midi_clips"]) == 1
             assert len(next(item for item in saved["tracks"] if item["type"] == "ai_instrument")["midi_clips"]) == 0
@@ -104,9 +104,9 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
 
             # Moving the clip from the General MIDI row to the AI-instrument row is
             # ACE's documented type-conversion path and must preserve clip identity.
-            page.mouse.move(box["x"] + 150, box["y"] + 34)
+            page.mouse.move(box["x"] + 86, box["y"] + 34)
             page.mouse.down()
-            page.mouse.move(box["x"] + 150, box["y"] + 95, steps=6)
+            page.mouse.move(box["x"] + 86, box["y"] + 95, steps=6)
             page.mouse.up()
             page.wait_for_timeout(600)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -128,7 +128,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             assert ai_icon.is_visible() and ai_icon.get_attribute("title") == "AI instrument track"
 
             # Copy the converted AI-instrument clip and paste it back onto the MIDI lane.
-            page.mouse.click(box["x"] + 150, box["y"] + 95, button="right")
+            page.mouse.click(box["x"] + 86, box["y"] + 95, button="right")
             page.get_by_role("button", name="Copy MIDI clip").click()
             page.wait_for_timeout(120)
             stored = page.evaluate("() => JSON.parse(localStorage.getItem('bdf-studio-arrangement-clipboard-v1') || '{}')")
@@ -149,7 +149,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
                 proj = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
                 return next(item for item in proj["tracks"] if item["type"] == "midi")
 
-            page.mouse.click(box["x"] + 344, box["y"] + 41, button="right")
+            page.mouse.click(box["x"] + 280, box["y"] + 41, button="right")
             page.get_by_role("button", name="Paste copied part at cursor").click()
             _wait_until(page, lambda: len(midi_track_state()["midi_clips"]) == 1)
             midi_saved = midi_track_state()
@@ -159,12 +159,12 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             assert midi_saved["midi_clips"][0]["notes"][0]["pitch"] == 60
 
             # Duplicate the converted clip immediately after its end, then delete/undo the duplicate.
-            page.mouse.click(box["x"] + 400, box["y"] + 41, button="right")
+            page.mouse.click(box["x"] + 336, box["y"] + 41, button="right")
             page.get_by_role("button", name="Duplicate MIDI clip").click()
             _wait_until(page, lambda: len(midi_track_state()["midi_clips"]) == 2)
             midi_saved = midi_track_state()
             assert [item["start_ticks"] for item in midi_saved["midi_clips"]] == [1200, 2160]
-            page.mouse.click(box["x"] + 580, box["y"] + 41, button="right")
+            page.mouse.click(box["x"] + 516, box["y"] + 41, button="right")
             page.get_by_role("button", name="Delete MIDI clip").click()
             _wait_until(page, lambda: len(midi_track_state()["midi_clips"]) == 1)
             midi_saved = midi_track_state()
@@ -175,7 +175,7 @@ def test_midi_clip_clipboard_cross_type_and_import_placement_browser(tmp_path):
             assert len(midi_saved["midi_clips"]) == 2
 
             # Import a MIDI file as clip content at the first-row arrangement position.
-            page.mouse.click(box["x"] + 800, box["y"] + 41, button="right")
+            page.mouse.click(box["x"] + 736, box["y"] + 41, button="right")
             page.get_by_role("button", name="Import MIDI as clip here").click()
             page.set_input_files('input.midi-clip-import-input', str(import_path))
             _wait_until(

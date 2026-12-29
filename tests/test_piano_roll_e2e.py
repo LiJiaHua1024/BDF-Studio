@@ -7,7 +7,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import click_tempo_signature_toggle, default_browser_executable, loopback_auth_headers
+from tests.browser_utils import (
+    default_browser_executable,
+    dismiss_first_run_welcome,
+    loopback_auth_headers,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -57,14 +61,12 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            dismiss_first_run_welcome(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
             page.locator(".new-project").click()
             page.wait_for_timeout(350)
-            # Keep this legacy fixed-coordinate piano-roll regression independent of the optional global tracks.
-            click_tempo_signature_toggle(page)
-            page.wait_for_timeout(150)
             toolbar_metrics = page.evaluate("""() => {
               const toolbar = document.querySelector('.editor-toolbar')
               const rect = toolbar.getBoundingClientRect()
@@ -93,22 +95,22 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             # Creation remains on the documented Note Brush; Note Mover is now the default.
             page.locator('button[title="Note Brush (B); drag to draw, hold Ctrl/⌘ for off-grid editing"]').click()
             # Three notes at pitches C4/E4/G4-ish rows in the default viewport.
-            drag_note(140, 315)
-            drag_note(275, 285)
-            drag_note(410, 255)
+            drag_note(150, 315)
+            drag_note(285, 285)
+            drag_note(420, 255)
 
             page.locator('button[title="Note Mover (V); select/move"]').click()
-            page.mouse.move(box["x"] + 110, box["y"] + 270)
+            page.mouse.move(box["x"] + 120, box["y"] + 270)
             page.mouse.down()
-            page.mouse.move(box["x"] + 360, box["y"] + 340, steps=6)
+            page.mouse.move(box["x"] + 370, box["y"] + 340, steps=6)
             page.mouse.up()
             assert page.locator(".selection-count").inner_text() == "2 selected"
 
             # Multi-select movement is bidirectional. One grid step is exactly 28px at
             # the default 112px/beat zoom; one row is one semitone.
-            page.mouse.move(box["x"] + 170, box["y"] + 315)
+            page.mouse.move(box["x"] + 180, box["y"] + 315)
             page.mouse.down()
-            page.mouse.move(box["x"] + 198, box["y"] + 300, steps=4)
+            page.mouse.move(box["x"] + 208, box["y"] + 300, steps=4)
             page.mouse.up()
             project_id = httpx.get(f"{base}/api/projects", headers=loopback_auth_headers()).json()[0]["id"]
 
@@ -124,9 +126,9 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             )
             moved = get_notes()
             assert [(n["start_ticks"], n["pitch"]) for n in moved[:2]] == [(480, 61), (1080, 63)]
-            page.mouse.move(box["x"] + 198, box["y"] + 300)
+            page.mouse.move(box["x"] + 208, box["y"] + 300)
             page.mouse.down()
-            page.mouse.move(box["x"] + 170, box["y"] + 315, steps=4)
+            page.mouse.move(box["x"] + 180, box["y"] + 315, steps=4)
             page.mouse.up()
             _wait_until(
                 page,
@@ -136,7 +138,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             assert [(n["start_ticks"], n["pitch"]) for n in restored[:2]] == [(360, 60), (960, 62)]
 
             page.keyboard.press("Control+c")
-            page.mouse.click(box["x"] + 650, box["y"] + 15)
+            page.mouse.click(box["x"] + 660, box["y"] + 15)
             page.keyboard.press("Control+v")
             _wait_until(page, lambda: page.locator(".selection-count").inner_text() == "2 selected")
             assert page.locator(".selection-count").inner_text() == "2 selected"
@@ -147,16 +149,16 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             assert len(notes) == 7  # 3 original + 2 pasted + 2 duplicated
 
             # Velocity lane is the bottom strip; x=170 lies inside the first note body.
-            page.mouse.move(box["x"] + 170, box["y"] + box["height"] - 35)
+            page.mouse.move(box["x"] + 180, box["y"] + box["height"] - 35)
             page.mouse.down()
-            page.mouse.move(box["x"] + 170, box["y"] + box["height"] - 8, steps=3)
+            page.mouse.move(box["x"] + 180, box["y"] + box["height"] - 8, steps=3)
             page.mouse.up()
             _wait_until(page, lambda: (n := get_note_360()) is not None and n["velocity"] < 20)
             project = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             velocities = {note["start_ticks"]: note["velocity"] for note in project["tracks"][0]["notes"]}
             assert velocities[360] < 20
 
-            page.mouse.click(box["x"] + 170, box["y"] + 315, button="right")
+            page.mouse.click(box["x"] + 180, box["y"] + 315, button="right")
             assert page.locator(".piano-context-menu").count() == 1
             page.locator(".piano-context-menu button", has_text="Vibrato").click()
             assert page.locator(".vibrato-editor").count() == 1
@@ -188,9 +190,9 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             # the horizontal gesture and whose depth follows vertical distance.
             page.keyboard.press("4")
             assert "active" in (page.locator('button[title^="Vibrato tool"]').get_attribute("class") or "")
-            page.mouse.move(box["x"] + 190, box["y"] + 315)
+            page.mouse.move(box["x"] + 200, box["y"] + 315)
             page.mouse.down()
-            page.mouse.move(box["x"] + 165, box["y"] + 345, steps=5)
+            page.mouse.move(box["x"] + 175, box["y"] + 345, steps=5)
             page.mouse.up()
             _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("vibrato") is not None)
             first = get_note_360()
@@ -218,7 +220,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
                 json={"lyric": "你"}, headers=loopback_auth_headers()
             )
             _wait_until(page, lambda: (n := get_note_360()) is not None and n.get("lyric") == "你")
-            page.mouse.click(box["x"] + 170, box["y"] + 315, button="right")
+            page.mouse.click(box["x"] + 180, box["y"] + 315, button="right")
             page.locator(".piano-context-menu button", has_text="Phonemes").click()
             assert page.locator(".phoneme-editor").count() == 1
             page.locator(".phoneme-editor input").first.fill("m i")
@@ -232,7 +234,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             assert [item["symbol"] for item in first["phonemes"]] == ["m", "i"]
             assert first["phonemes"][0]["start_ms"] < 0
             assert first["phonemes"][1]["start_ms"] == 0
-            page.mouse.click(box["x"] + 170, box["y"] + 315, button="right")
+            page.mouse.click(box["x"] + 180, box["y"] + 315, button="right")
             page.locator(".piano-context-menu button", has_text="Phonemes").click()
             page.locator(".phoneme-actions button", has_text="Reset auto").click()
             _wait_until(
@@ -261,7 +263,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             automation_box = page.locator(".automation-canvas-wrap canvas").bounding_box()
             assert automation_box
             duration_ms = first["duration_ticks"] * 60000 / project["bpm"] / project["ppq"]
-            note_x = 64 + (first["start_ticks"] / project["ppq"]) * 112
+            note_x = 74 + (first["start_ticks"] / project["ppq"]) * 112
             note_w = (first["duration_ticks"] / project["ppq"]) * 112
             px_per_ms = note_w / duration_ms
             vowel = first["phonemes"][1]
@@ -293,13 +295,13 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
             # ACE-style pitch anchors are created as one curve session: double-click starts,
             # subsequent clicks append, and right-click commits.
             page.locator('button[title^="Per-note pitch anchors"]').click()
-            page.mouse.click(box["x"] + 170, box["y"] + 322, click_count=2)
+            page.mouse.click(box["x"] + 180, box["y"] + 322, click_count=2)
             page.wait_for_timeout(120)
-            page.mouse.click(box["x"] + 190, box["y"] + 315)
+            page.mouse.click(box["x"] + 200, box["y"] + 315)
             page.wait_for_timeout(80)
-            page.mouse.click(box["x"] + 210, box["y"] + 329)
+            page.mouse.click(box["x"] + 220, box["y"] + 329)
             page.wait_for_timeout(80)
-            page.mouse.click(box["x"] + 220, box["y"] + 322, button="right")
+            page.mouse.click(box["x"] + 230, box["y"] + 322, button="right")
             _wait_until(
                 page,
                 lambda: (n := get_note_360()) is not None and len(n.get("pitch_curve", [])) == 3,
@@ -312,7 +314,7 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
 
             point = sorted(first["pitch_curve"], key=lambda item: item["offset_ms"])[0]
             duration_ms = first["duration_ticks"] * 60000 / project["bpm"] / project["ppq"]
-            note_x = 64 + (first["start_ticks"] / project["ppq"]) * 112
+            note_x = 74 + (first["start_ticks"] / project["ppq"]) * 112
             note_w = (first["duration_ticks"] / project["ppq"]) * 112
             note_y = 30 + (79 - first["pitch"]) * 15
             handle_x = box["x"] + note_x + 2 + (point["offset_ms"] / duration_ms) * max(1, note_w - 4)
@@ -348,12 +350,18 @@ def test_piano_roll_marquee_clipboard_and_velocity_lane(tmp_path):
 
             # Clipboard persists across vocal-track switches inside the shared editor.
             page.locator('button[title="Note Mover (V); select/move"]').click()
-            page.mouse.click(box["x"] + 170, box["y"] + 315)
+            page.mouse.click(box["x"] + 180, box["y"] + 315)
             page.keyboard.press("Control+c")
             page.locator('button[aria-label="Add track"]').click()
             page.locator('.rail-menu-item', has_text="+ Vocal").click()
             _wait_until(page, lambda: len(httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()["tracks"]) == 2)
             page.locator('.track-card').last.click(position={"x": 8, "y": 8})
+            # Paste is scoped to the shared editor: move the pointer back over the
+            # piano roll for the newly selected track before pressing Ctrl+V.
+            editor_box = page.locator(".piano-roll-canvas").bounding_box()
+            assert editor_box
+            page.mouse.move(editor_box["x"] + editor_box["width"] / 2, editor_box["y"] + editor_box["height"] / 2)
+            page.wait_for_timeout(80)
             page.keyboard.press("Control+v")
             _wait_until(
                 page,

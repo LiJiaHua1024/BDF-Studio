@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/partial_range_arrangement_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -186,8 +186,8 @@ def test_partial_range_clip_selection_copy_split_delete_browser(tmp_path):
               audio: 'corrupt', midi: [], vocalRange: [], vocalWhole: null
             }))""")
             page.get_by_role("button", name="Paste copied part at cursor").click()
-            page.wait_for_selector(".audio-tool-toast", timeout=3000)
-            assert "invalid BDF Studio arrangement data" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=3000)
+            assert "invalid BDF Studio arrangement data" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(next(t for t in saved["tracks"] if t["id"] == audio_track.id)["clips"]) == 1
             assert len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 1

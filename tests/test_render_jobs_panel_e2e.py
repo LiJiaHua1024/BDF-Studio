@@ -44,7 +44,7 @@ def test_jobs_panel_fifo_positions_follow_global_queue_order_browser(tmp_path):
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "data")
     env["BDF_STUDIO_PORT"] = "8899"
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    env["BDF_STUDIO_CI_FIXTURE_DELAY_SECONDS"] = "2.5"
+    env["BDF_STUDIO_CI_FIXTURE_DELAY_SECONDS"] = "15.0"
     server = subprocess.Popen([sys.executable, "-m", "bdf_studio.server.app"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = "http://127.0.0.1:8899"
     browser = None
@@ -91,7 +91,7 @@ def test_jobs_panel_fifo_positions_follow_global_queue_order_browser(tmp_path):
             drawer.locator(".job-card").first.wait_for(timeout=5000)
             rows = page.evaluate(
                 """() => [...document.querySelectorAll('.jobs-section .job-card')].map(card => ({
-                  status: card.querySelector('.job-row span')?.textContent || '',
+                  status: card.querySelector('.job-status-badge')?.textContent || '',
                   timing: card.querySelector('.job-timing')?.textContent || '',
                   text: card.textContent || ''
                 }))"""
@@ -105,8 +105,8 @@ def test_jobs_panel_fifo_positions_follow_global_queue_order_browser(tmp_path):
             older_text = queued_rows[1]["timing"]
             assert first_created == jobs[1]["created_at"]
             try:
-                assert "FIFO #2" in older_text
-                assert "FIFO #3" in newer_text
+                assert "(#2)" in older_text
+                assert "(#3)" in newer_text
             finally:
                 browser.close()
                 browser = None

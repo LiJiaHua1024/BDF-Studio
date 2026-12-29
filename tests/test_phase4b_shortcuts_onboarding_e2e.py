@@ -106,7 +106,7 @@ def test_shortcut_help_real_browser_recording_conflict_escape_and_input_guard(st
         page.add_init_script(
             """
             window.localStorage.setItem('bdf_studio_ui_locale', 'en');
-            window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
+            window.localStorage.setItem('bdf_studio_first_run_template_welcome_dismissed', '1');
             """
         )
         page.goto(f"{base}/?project={pid}", wait_until="domcontentloaded")
@@ -231,6 +231,8 @@ def test_first_run_welcome_and_template_package_zip_real_browser_e2e(
             page.locator('button.project-action').click()
             popover = page.locator(".project-manager-popover")
             popover.wait_for(state="visible", timeout=5000)
+            # Templates sit behind their own tab in the project manager.
+            popover.locator(".project-manager-tab", has_text="Templates").click()
 
             popover.locator(".template-name-input").fill("Phase4B Starter")
             popover.locator(".template-save-button").click()

@@ -79,7 +79,7 @@ def test_ape_drag_import_decodes_for_browser_waveform_and_playback_url(tmp_path)
             page.wait_for_selector('.arrangement-view canvas', timeout=5000)
             page.wait_for_timeout(700)
             payload = [{'b64': base64.b64encode(FIXTURE.read_bytes()).decode(), 'name': 'bdf-studio-sine.ape', 'type': 'audio/ape'}]
-            page.evaluate(drop_script(), {'files': payload, 'x': 288, 'y': 140})
+            page.evaluate(drop_script(), {'files': payload, 'x': 224, 'y': 140})
             end = time.time() + 7
             while time.time() < end:
                 saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()

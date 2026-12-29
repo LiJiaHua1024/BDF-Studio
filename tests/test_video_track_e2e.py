@@ -108,7 +108,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
                   transfer.items.add(file)
                   const lane = document.querySelector('.video-lane')
                   const rect = lane.getBoundingClientRect()
-                  const init = { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + 80, clientY: rect.top + 30 }
+                  const init = { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: rect.left + 212, clientY: rect.top + 30 }
                   lane.dispatchEvent(new DragEvent('dragover', init))
                   lane.dispatchEvent(new DragEvent('drop', init))
                 }""",
@@ -162,7 +162,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             # Clip begins at the current playhead import position (initially zero).
             ppq = project.ppq
             px_per_beat = 112  # initial TimelineState used by a fresh browser profile
-            clip_left = box["x"] + 64 + (before_start / ppq) * px_per_beat
+            clip_left = box["x"] + 196 + (before_start / ppq) * px_per_beat
             clip_width = max(8, (clip["duration_ticks"] / ppq) * px_per_beat)
             y = box["y"] + 31
             x = clip_left + min(90, clip_width / 2)
@@ -184,8 +184,11 @@ def test_video_track_browser_vertical_slice(tmp_path):
 
             # Numeric gain/fades are real editable state and survive reload.
             page.locator("input[aria-label='Video clip gain']").fill("-4")
+            page.locator("input[aria-label='Video clip gain']").press("Enter")
             page.locator("input[aria-label='Video fade in ticks']").fill("120")
+            page.locator("input[aria-label='Video fade in ticks']").press("Enter")
             page.locator("input[aria-label='Video fade out ticks']").fill("240")
+            page.locator("input[aria-label='Video fade out ticks']").press("Enter")
             page.wait_for_timeout(750)
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".video-lane")
@@ -196,15 +199,15 @@ def test_video_track_browser_vertical_slice(tmp_path):
 
             # Mixer strip mirrors global video state and remains operable.
             page.locator(".mixer-toggle").click()
-            page.wait_for_selector(".mixer-video-strip")
-            assert page.locator(".mixer-video-strip input[aria-label='Video volume']").input_value() == "0.8"
-            page.locator(".mixer-video-strip input[aria-label='Video volume']").fill("0.45")
-            page.locator(".mixer-video-strip button", has_text="M").click()
+            page.wait_for_selector("[aria-label='Video mixer strip']")
+            assert page.locator("[aria-label='Video mixer strip'] input[aria-label='Video volume']").input_value() == "0.8"
+            page.locator("[aria-label='Video mixer strip'] input[aria-label='Video volume']").fill("0.45")
+            page.locator("[aria-label='Video mixer strip'] button", has_text="M").click()
             page.wait_for_timeout(650)
             state = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["video_track"]
             assert state["volume"] == 0.45 and state["mute"] is True
             assert page.locator(".video-lane-controls .toggle.active").first.count() == 1
-            page.locator(".mixer-video-strip button", has_text="M").click()
+            page.locator("[aria-label='Video mixer strip'] button", has_text="M").click()
             page.wait_for_timeout(450)
 
             # Replacement preserves the documented BDF Studio timing/edit interpretation.
@@ -242,7 +245,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
             # Double-clicking the lane clip reopens the monitor after reload.
             box = page.locator(".video-lane canvas").bounding_box()
             assert box
-            page.mouse.dblclick(box["x"] + 120, box["y"] + 31)
+            page.mouse.dblclick(box["x"] + 252, box["y"] + 31)
             page.wait_for_selector(".video-monitor video", timeout=4000)
 
             # Narrow layout remains usable; capture evidence and console/network health.
@@ -253,7 +256,7 @@ def test_video_track_browser_vertical_slice(tmp_path):
                   bodyWidth: document.body.scrollWidth,
                   innerWidth,
                   laneVisible: Boolean(document.querySelector('.video-lane')),
-                  stripVisible: Boolean(document.querySelector('.mixer-video-strip')),
+                  stripVisible: Boolean(document.querySelector('[aria-label="Video mixer strip"]')),
                   monitorWidth: document.querySelector('.video-monitor')?.getBoundingClientRect().width || 0
                 })"""
             )

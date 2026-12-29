@@ -7,7 +7,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import (
+    default_browser_executable,
+    dismiss_first_run_welcome,
+    loopback_auth_headers,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -39,6 +43,7 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            dismiss_first_run_welcome(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
@@ -138,11 +143,11 @@ def test_lane_aligned_track_headers_and_preserved_controls(tmp_path):
 
             second.click(button="right")
             page.wait_for_selector('.track-context-menu')
-            page.locator('input[aria-label="Track volume"]').evaluate("el => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(el, '0.42'); el.dispatchEvent(new Event('input', { bubbles: true })) }")
+            page.locator('.track-context-menu input[aria-label="Track volume"]').evaluate("el => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(el, '0.42'); el.dispatchEvent(new Event('input', { bubbles: true })) }")
             page.wait_for_timeout(900)
             project = current_project()
             assert project["tracks"][1]["volume"] == pytest.approx(0.42)
-            assert page.locator('input[aria-label="Track pan"]').count() == 1
+            assert page.locator('.track-context-menu input[aria-label="Track pan"]').count() == 1
             assert not errors, errors[:3]
             browser.close()
     finally:

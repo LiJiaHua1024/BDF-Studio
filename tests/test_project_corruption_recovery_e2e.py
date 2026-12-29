@@ -75,14 +75,24 @@ def test_corrupt_project_file_is_visible_but_not_openable(tmp_path):
             assert corrupt_name in row.inner_text()
             assert "unreadable or invalid" in row.inner_text().lower()
             assert row.locator(".project-open-button").is_disabled()
-            assert row.locator("button[title='Duplicate project']").count() == 0
             assert row.locator("button[title='Pin project']").count() == 0
+            # Stage 4A moved duplicate/tag/folder/delete into each row's "More actions" menu.
+            row.locator(".project-more-btn").click()
+            corrupt_menu = row.locator(".project-row-menu")
+            corrupt_menu.wait_for(timeout=3000)
+            assert corrupt_menu.get_by_role("menuitem", name="Duplicate project").count() == 0
+            assert corrupt_menu.get_by_role("menuitem", name="Edit tags").count() == 0
+            assert corrupt_menu.get_by_role("menuitem", name="Delete").count() == 1
+            row.locator(".project-more-btn").click()
+            corrupt_menu.wait_for(state="detached", timeout=3000)
             page.screenshot(path=str(ARTIFACTS / "01_corrupt_project_visible.png"), full_page=True)
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1
 
             initial_project_id = page.locator("select.project-select").input_value()
-            page.locator(".project-manager-row.current button[title='Delete project']").click()
+            current_row = page.locator(".project-manager-row.current")
+            current_row.locator(".project-more-btn").click()
+            current_row.locator(".project-row-menu").get_by_role("menuitem", name="Delete").click()
             page.get_by_test_id("daw-dialog-confirm").click()
             page.wait_for_function(
                 "previous => document.querySelector('select.project-select')?.value && document.querySelector('select.project-select').value !== previous",

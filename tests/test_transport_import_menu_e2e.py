@@ -8,7 +8,11 @@ import httpx
 import mido
 import pytest
 
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import (
+    default_browser_executable,
+    dismiss_first_run_welcome,
+    loopback_auth_headers,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -50,6 +54,7 @@ def test_transport_import_menu_layout_and_midi_import(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            dismiss_first_run_welcome(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")

@@ -77,25 +77,25 @@ def test_loop_brace_click_move_resize_and_ctrl_l_selection(tmp_path):
                 page.mouse.up()
                 page.wait_for_timeout(650)
 
-            # Dragging the ruler creates an enabled brace: x176/x288 are beats 2/3 at 112px/beat.
-            drag(176, 288)
+            # Dragging the ruler creates an enabled brace: x112/x224 are beats 2/3 at 112px/beat.
+            drag(112, 224)
             assert loop_state(base, project.id) == {"start": 480, "end": 960, "enabled": True}
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_loop_created.png"))
 
             # A click inside the brace without movement toggles loop mode off.
-            page.mouse.click(x0 + 232, y0 + 10)
+            page.mouse.click(x0 + 168, y0 + 10)
             page.wait_for_timeout(650)
             assert loop_state(base, project.id)["enabled"] is False
 
             # Edge drags resize exactly; resizing also makes the adjusted brace active.
-            drag(288, 400)
+            drag(224, 336)
             assert loop_state(base, project.id) == {"start": 480, "end": 1440, "enabled": True}
-            drag(176, 120)
+            drag(112, 56)
             assert loop_state(base, project.id) == {"start": 240, "end": 1440, "enabled": True}
 
             # Interior drag moves the whole brace by the same musical delta.
-            drag(260, 372)
+            drag(196, 308)
             assert loop_state(base, project.id) == {"start": 720, "end": 1920, "enabled": True}
             page.screenshot(path=str(ARTIFACTS / "02_loop_moved.png"))
 
@@ -103,7 +103,7 @@ def test_loop_brace_click_move_resize_and_ctrl_l_selection(tmp_path):
             page.keyboard.press("Control+l")
             page.wait_for_timeout(650)
             assert loop_state(base, project.id)["enabled"] is False
-            page.mouse.click(x0 + 220, y0 + 95)
+            page.mouse.click(x0 + 156, y0 + 95)
             page.wait_for_timeout(200)
             page.keyboard.press("Control+l")
             page.wait_for_timeout(650)

@@ -12,13 +12,13 @@ from PIL import Image
 from bdf_studio.core.midi_clips import create_midi_track
 from bdf_studio.core.models import MidiClip, MidiNote, Note, Project, Track, TrackType, VocalClip
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/arrangement_score_export_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):

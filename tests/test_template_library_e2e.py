@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -37,6 +38,12 @@ def wait_health(base: str):
     raise RuntimeError("server did not start")
 
 
+def open_template_library(page):
+    """Open the project manager on its Templates tab."""
+    page.locator("button.project-action").click()
+    page.locator(".project-manager-tab", has_text="Templates").click()
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_local_template_library_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -46,7 +53,8 @@ def test_local_template_library_browser(tmp_path):
 
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     data = tmp_path / "data"
-    source = tmp_path / "browser-template-source.wav"
+    (data / "uploads").mkdir(parents=True, exist_ok=True)
+    source = data / "uploads" / "browser-template-source.wav"
     sr = 22050
     t = np.arange(sr) / sr
     sf.write(str(source), 0.2 * np.sin(2 * np.pi * 440 * t), sr, subtype="PCM_24")
@@ -77,14 +85,14 @@ def test_local_template_library_browser(tmp_path):
             page.wait_for_timeout(900)
             assert page.locator(".first-run-welcome").count() == 0, "existing nonblank workspaces must not show the first-run card"
 
-            page.locator("button.project-action").click()
+            open_template_library(page)
             page.locator(".template-name-input").fill("Browser Template")
             page.locator(".template-description-input").fill("local browser verification")
             page.locator(".template-tags-input").fill("browser, local")
             page.locator(".template-save-button").click()
             row = page.locator(".template-library-row", has_text="Browser Template")
             row.wait_for(timeout=5000)
-            assert "KB assets" in row.inner_text()
+            assert re.search(r"\d+ KB", row.locator(".project-row-meta").inner_text())
             page.screenshot(path=str(ARTIFACTS / "01_template_saved.png"), full_page=True)
 
             with page.expect_download(timeout=8000) as download_info:
@@ -122,7 +130,7 @@ def test_local_template_library_browser(tmp_path):
             assert page.locator(".title-input").input_value() == "Browser Template"
             page.screenshot(path=str(ARTIFACTS / "02_template_instantiated.png"), full_page=True)
 
-            page.locator("button.project-action").click()
+            open_template_library(page)
             row = page.locator(".template-library-row", has_text="Browser Template")
             row.wait_for(timeout=5000)
             row.locator(".template-delete-button").click()

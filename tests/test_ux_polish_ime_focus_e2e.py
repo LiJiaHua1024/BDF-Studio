@@ -13,7 +13,12 @@ import yaml
 
 from bdf_studio.core.models import Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
+from tests.browser_utils import (
+    default_browser_executable,
+    loopback_auth_headers,
+    open_studio_tab,
+    show_global_lanes,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -131,6 +136,7 @@ def test_ux_ime_modal_focus_and_layered_dismissal_browser(tmp_path):
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
                 page = browser.new_page(viewport={"width": 1400, "height": 900})
+                show_global_lanes(page)
                 console_errors: list[str] = []
                 page_errors: list[str] = []
                 page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
@@ -228,14 +234,14 @@ def test_ux_ime_modal_focus_and_layered_dismissal_browser(tmp_path):
                 chord_canvas = page.locator(".chord-lane canvas")
                 chord_box = chord_canvas.bounding_box()
                 assert chord_box
-                page.mouse.dblclick(chord_box["x"] + 240, chord_box["y"] + 22)
+                page.mouse.dblclick(chord_box["x"] + 372, chord_box["y"] + 22)
                 chord_panel = page.locator(".chord-editor-panel")
                 chord_panel.wait_for(state="visible", timeout=3000)
 
                 page.mouse.click(piano["x"] + 20, piano["y"] + 20)
                 chord_panel.wait_for(state="detached", timeout=3000)
 
-                page.mouse.click(chord_box["x"] + 240, chord_box["y"] + 22)
+                page.mouse.click(chord_box["x"] + 372, chord_box["y"] + 22)
                 chord_panel.wait_for(state="visible", timeout=3000)
                 page.keyboard.press("Escape")
                 chord_panel.wait_for(state="detached", timeout=3000)
@@ -311,7 +317,10 @@ def test_cpu_diffsinger_ready_suppresses_setup_nudge_and_shows_catalog_browser(t
                 drawer.get_by_text("Keiro Revenant v170").first.wait_for(state="visible", timeout=8000)
                 panel_text = drawer.locator(".sys-diag-panel").inner_text()
                 assert "Vocal Engine Ready" in panel_text
-                assert "Open DiffSinger Voicebanks (CPU / GPU Ready)" in panel_text
+                # Stage 4A dropped "(CPU / GPU Ready)" from the section title; readiness is the engine row's chip.
+                assert "Open DiffSinger Voicebanks" in panel_text
+                assert "DiffSinger (ONNX) Default Engine\nReady" in panel_text, panel_text
+                assert "1 voicebank(s), 1 vocoder(s) ready" in panel_text, panel_text
                 assert "Qixuan v2.7.0" in panel_text
                 assert "Keiro Revenant v170" in panel_text
                 assert "Nishiren DS v2.1" in panel_text

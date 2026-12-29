@@ -7,7 +7,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_midi_clip_actions, loopback_auth_headers
+from tests.browser_utils import (
+    default_browser_executable,
+    loopback_auth_headers,
+    open_midi_clip_actions,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/general_midi_qa"
@@ -73,21 +77,23 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             box = arrangement.bounding_box()
             assert box
             # Double-click empty MIDI lane: ACE-style clip creation.
-            x = box["x"] + 190
+            x = box["x"] + 126
             y = box["y"] + 110
             page.mouse.dblclick(x, y)
             state, midi_track = wait_for_midi_track(page, base, project["id"], lambda track: len(track["midi_clips"]) == 1)
             assert midi_track is not None
             assert len(midi_track["midi_clips"]) == 1
             page.wait_for_selector(".general-midi-editor")
-            assert "BDF Studio piano preview" in page.locator(".midi-editor-truth").inner_text()
+            instrument_select = page.locator('.general-midi-editor select[aria-label="Instrument"]')
+            assert instrument_select.input_value() == "0"
+            assert instrument_select.locator("option:checked").inner_text() == "Acoustic Grand Piano"
 
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
             # Brush creation at two pitches at the same time proves General MIDI polyphony is not vocal-monophonic corruption.
             page.get_by_role("button", name="Brush", exact=True).click()
-            nx = ebox["x"] + 150
+            nx = ebox["x"] + 166
             page.mouse.click(nx, ebox["y"] + 92)
             wait_for_midi_track(page, base, project["id"], lambda track: len(track["midi_clips"][0]["notes"]) == 1)
             page.mouse.click(nx, ebox["y"] + 140)
@@ -123,7 +129,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             ebox = editor.bounding_box()
             assert ebox
             lane_y = ebox["y"] + ebox["height"] - 32
-            page.mouse.dblclick(ebox["x"] + 220, lane_y)
+            page.mouse.dblclick(ebox["x"] + 236, lane_y)
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
                 lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [])) == 1,
@@ -131,9 +137,9 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["pitch_bend"]) == 1
             original_bend = clip["controller_curves"]["pitch_bend"][0]["value"]
-            page.mouse.move(ebox["x"] + 220, lane_y)
+            page.mouse.move(ebox["x"] + 236, lane_y)
             page.mouse.down()
-            page.mouse.move(ebox["x"] + 260, lane_y - 18, steps=4)
+            page.mouse.move(ebox["x"] + 276, lane_y - 18, steps=4)
             page.mouse.up()
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
@@ -152,9 +158,9 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             assert ebox
             lane_y = ebox["y"] + ebox["height"] - 32
             page.get_by_role("button", name="Brush", exact=True).click()
-            page.mouse.move(ebox["x"] + 180, lane_y)
+            page.mouse.move(ebox["x"] + 196, lane_y)
             page.mouse.down()
-            page.mouse.move(ebox["x"] + 330, lane_y - 22, steps=8)
+            page.mouse.move(ebox["x"] + 346, lane_y - 22, steps=8)
             page.mouse.up()
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
@@ -185,7 +191,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             clip_start = clip["start_ticks"]
             ppq = state.get("ppq", 480)
             px_per_beat = 112
-            key_width = 58
+            key_width = 74
             def editor_x(local_tick):
                 return ebox["x"] + key_width + ((clip_start + local_tick) / ppq) * px_per_beat
             page.mouse.move(editor_x(120) - 12, ebox["y"] + ebox["height"] - 75)
@@ -193,7 +199,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.mouse.move(editor_x(360) + 12, ebox["y"] + ebox["height"] - 4, steps=6)
             page.mouse.up()
             page.wait_for_timeout(250)
-            copy_button = open_midi_clip_actions(page).get_by_role("button", name="Copy anchors")
+            copy_button = open_midi_clip_actions(page).get_by_role("menuitem", name="Copy anchors")
             assert copy_button.is_enabled()
             page.keyboard.press("Escape")
             page.wait_for_timeout(120)
@@ -288,7 +294,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             # Put the playhead later inside the same clip through the editor ruler.
             page.mouse.click(editor_x(720), ebox["y"] + 9)
             page.wait_for_timeout(220)
-            paste_button = open_midi_clip_actions(page).get_by_role("button", name="Paste anchors")
+            paste_button = open_midi_clip_actions(page).get_by_role("menuitem", name="Paste anchors")
             assert paste_button.is_enabled(), paste_button.get_attribute("title")
             paste_button.click()
             state, midi_track = wait_for_midi_track(
@@ -326,7 +332,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             clip = midi_track["midi_clips"][0]
             assert len(clip["controller_curves"]["cc64"]) == initial_count + 3
 
-            open_midi_clip_actions(page).get_by_role("button", name="Paste anchors").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Paste anchors").click()
             page.wait_for_timeout(650)
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
@@ -360,7 +366,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()
             assert box
-            arrangement_x = box["x"] + 64 + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
+            arrangement_x = box["x"] + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
             page.mouse.dblclick(arrangement_x, box["y"] + 110)
             page.wait_for_selector(".general-midi-editor")
             editor = page.locator(".general-midi-canvas-wrap canvas")
@@ -399,7 +405,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             initial_clip = next(track for track in httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()["tracks"] if track["type"] == "midi")["midi_clips"][0]
             initial_start = initial_clip["start_ticks"]
             initial_end = initial_clip["start_ticks"] + initial_clip["duration_ticks"]
-            page.mouse.click(box["x"] + 290, box["y"] + 10)
+            page.mouse.click(box["x"] + 226, box["y"] + 10)
             page.wait_for_timeout(180)
             page.keyboard.press("Control+e")
             state, midi_track = wait_for_midi_track(page, base, project["id"], lambda track: len(track["midi_clips"]) == 2)
@@ -458,14 +464,14 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()
             assert box
-            page.mouse.dblclick(box["x"] + 190, box["y"] + 110)
+            page.mouse.dblclick(box["x"] + 126, box["y"] + 110)
             page.wait_for_selector(".general-midi-editor")
             page.get_by_role("button", name="Mover", exact=True).click()
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
 
-            open_midi_clip_actions(page).get_by_role("button", name="Add lane").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Add lane").click()
             page.wait_for_timeout(250)
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
@@ -473,18 +479,18 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             bottom_y = ebox["y"] + ebox["height"] - 39
             top_y = ebox["y"] + ebox["height"] - 117
             assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "pitch_bend"
-            page.mouse.dblclick(ebox["x"] + 240, bottom_y)
+            page.mouse.dblclick(ebox["x"] + 256, bottom_y)
             wait_for_midi_track(
                 page, base, project["id"],
                 lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [])) == 1,
             )
 
-            page.mouse.click(ebox["x"] + 340, top_y)
+            page.mouse.click(ebox["x"] + 356, top_y)
             page.wait_for_timeout(180)
             assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "velocity"
             page.locator('select[aria-label="MIDI controller lane"]').select_option("other")
             assert page.locator('input[aria-label="Other MIDI CC"]').input_value() == "64"
-            page.mouse.dblclick(ebox["x"] + 300, top_y)
+            page.mouse.dblclick(ebox["x"] + 316, top_y)
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
                 lambda track: len((track["midi_clips"][0].get("controller_curves") or {}).get("pitch_bend", [])) == 1
@@ -497,12 +503,12 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             cc_before = clip["controller_curves"]["cc64"][0]
 
             # Dragging in the bottom pitch-bend lane edits only that lane even though CC64 remains visible.
-            page.mouse.click(ebox["x"] + 340, bottom_y)
+            page.mouse.click(ebox["x"] + 356, bottom_y)
             page.wait_for_timeout(120)
             assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "pitch_bend"
-            page.mouse.move(ebox["x"] + 240, bottom_y)
+            page.mouse.move(ebox["x"] + 256, bottom_y)
             page.mouse.down()
-            page.mouse.move(ebox["x"] + 275, bottom_y - 8, steps=4)
+            page.mouse.move(ebox["x"] + 291, bottom_y - 8, steps=4)
             page.mouse.up()
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
@@ -515,12 +521,12 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             assert (cc_after["tick"], cc_after["value"]) == (cc_before["tick"], cc_before["value"])
 
             # Dragging in the top CC64 lane activates that lane and edits only CC64.
-            page.mouse.click(ebox["x"] + 340, top_y)
+            page.mouse.click(ebox["x"] + 356, top_y)
             page.wait_for_timeout(120)
             assert page.locator('select[aria-label="MIDI controller lane"]').input_value() == "other"
-            page.mouse.move(ebox["x"] + 300, top_y)
+            page.mouse.move(ebox["x"] + 316, top_y)
             page.mouse.down()
-            page.mouse.move(ebox["x"] + 278, top_y + 7, steps=4)
+            page.mouse.move(ebox["x"] + 294, top_y + 7, steps=4)
             page.mouse.up()
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
@@ -532,12 +538,12 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             assert cc_after2["tick"] < cc_before["tick"]
             assert (bend_after2["tick"], bend_after2["value"]) == (bend_after["tick"], bend_after["value"])
 
-            open_midi_clip_actions(page).get_by_role("button", name="Add lane").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Add lane").click()
             page.wait_for_timeout(180)
-            assert not open_midi_clip_actions(page).get_by_role("button", name="Add lane").is_enabled()
-            open_midi_clip_actions(page).get_by_role("button", name="Remove lane").click()
+            assert not open_midi_clip_actions(page).get_by_role("menuitem", name="Add lane").is_enabled()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Remove lane").click()
             page.wait_for_timeout(250)
-            assert open_midi_clip_actions(page).get_by_role("button", name="Add lane").is_enabled()
+            assert open_midi_clip_actions(page).get_by_role("menuitem", name="Add lane").is_enabled()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "04_simultaneous_controller_lanes.png"), full_page=True)
             page.reload(wait_until="networkidle")
@@ -549,7 +555,7 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
             assert box
             state = httpx.get(f"{base}/api/projects/{project['id']}", headers=loopback_auth_headers()).json()
             clip = next(track for track in state["tracks"] if track["type"] == "midi")["midi_clips"][0]
-            arrangement_x = box["x"] + 64 + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
+            arrangement_x = box["x"] + (clip["start_ticks"] / state.get("ppq", 480)) * 112 + 20
             page.mouse.dblclick(arrangement_x, box["y"] + 110)
             page.wait_for_selector(".general-midi-editor")
             page.screenshot(path=str(ARTIFACTS / "05_simultaneous_controller_lanes_reloaded.png"), full_page=True)

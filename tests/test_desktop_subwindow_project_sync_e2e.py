@@ -15,6 +15,21 @@ from tests.browser_utils import default_browser_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# Since 36ca9b89 the subwindow only reports its project association from inside the Tauri
+# WebView (URL flags such as ?desktop=1 can no longer spoof desktop mode), so the desktop
+# report tests run with a minimal Tauri IPC bridge.
+TAURI_IPC_MOCK = """
+window.__TAURI__ = {
+  core: {
+    invoke(cmd) {
+      if (cmd === 'get_desktop_token') return Promise.resolve('subwindow-sync-e2e-token');
+      if (cmd === 'take_initial_open_file') return Promise.resolve(null);
+      return Promise.resolve({ ok: true });
+    },
+  },
+};
+"""
+
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -227,6 +242,7 @@ def test_mixer_subwindow_reports_followed_project_to_desktop_state(tmp_path):
                     + json.dumps(current.id)
                     + ")"
                 )
+                context.add_init_script(TAURI_IPC_MOCK)
                 page = context.new_page()
                 errors: list[str] = []
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
@@ -472,6 +488,7 @@ def test_latest_project_association_report_wins_over_slower_stale_post(tmp_path)
                         reported_projects.append(payload["project_id"])
 
                 page.on("request", capture_project_report)
+                page.add_init_script(TAURI_IPC_MOCK)
                 page.goto(f"{base}/?desktop=1&window=mixer&project={initial.id}", wait_until="networkidle")
                 page.wait_for_selector(".bdf-subwindow-mixer .mixer-panel.is-subwindow", timeout=8000)
                 assert "AAAA report initial" in page.locator(".bdf-subwindow-mixer").inner_text()

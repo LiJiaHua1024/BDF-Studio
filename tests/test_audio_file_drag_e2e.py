@@ -87,18 +87,18 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
             batch_files = lead_files + [{"b64": pad_b64, "name": "pad.wav", "type": "audio/wav"}]
 
             # A single audio file on a vocal lane is a controlled no-op.
-            page.evaluate(drop_files_script(), {"files": lead_files, "x": 288, "y": 40})
+            page.evaluate(drop_files_script(), {"files": lead_files, "x": 224, "y": 40})
             wait_for_clip_error(page, "audio/accompaniment")
             assert len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 1
 
             # Mixed audio+score payloads are now routed canonically; malformed score content is a loud atomic no-op.
             mixed_files = lead_files + [{"b64": midi_b64, "name": "melody.mid", "type": "audio/midi"}]
-            page.evaluate(drop_files_script(), {"files": mixed_files, "x": 288, "y": 140})
+            page.evaluate(drop_files_script(), {"files": mixed_files, "x": 224, "y": 140})
             wait_for_clip_error(page, "MIDI file contains no vocal score notes")
             assert len(httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"]) == 1
 
             # Empty-canvas batch: two files become two ordered audio lanes at tick 960.
-            page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 140})
+            page.evaluate(drop_files_script(), {"files": batch_files, "x": 224, "y": 140})
             deadline = time.time() + 7
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -116,12 +116,12 @@ def test_audio_file_arrangement_drag_and_undo_browser(tmp_path):
 
             # Occupied-lane multi-file drops are explicit controlled no-ops in this bounded slice.
             before = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
-            page.evaluate(drop_files_script(), {"files": batch_files, "x": 288, "y": 110})
+            page.evaluate(drop_files_script(), {"files": batch_files, "x": 224, "y": 110})
             wait_for_clip_error(page, "empty arrangement canvas")
             assert httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"] == before["tracks"]
 
             # A single file may merge onto the existing audio lane at its own snapped position.
-            page.evaluate(drop_files_script(), {"files": lead_files, "x": 344, "y": 110})
+            page.evaluate(drop_files_script(), {"files": lead_files, "x": 280, "y": 110})
             deadline = time.time() + 7
             while time.time() < deadline:
                 saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()

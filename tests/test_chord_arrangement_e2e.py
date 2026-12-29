@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, show_global_lanes
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/chord_arrangement_qa"
@@ -44,6 +44,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            show_global_lanes(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
@@ -53,7 +54,7 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             assert box
 
             # Create the documented four-chord progression clip at the first measure.
-            page.mouse.dblclick(box["x"] + 190, box["y"] + 30)
+            page.mouse.dblclick(box["x"] + 322, box["y"] + 30)
             deadline = time.time() + 5
             saved = None
             while time.time() < deadline:
@@ -71,11 +72,11 @@ def test_chord_clip_move_copy_paste_duplicate_delete_undo_and_reload(tmp_path):
             for _ in range(12):
                 page.evaluate("""([x, y]) => {
                   document.querySelector('.chord-lane canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true, clientX: x, clientY: y }))
-                }""", [box["x"] + 64, box["y"] + 30])
+                }""", [box["x"] + 196, box["y"] + 30])
                 page.wait_for_timeout(35)
             px_per_beat = 32.0  # zoomTimelineAt clamps at this documented minimum
             def x_for_tick(ticks: float) -> float:
-                return box["x"] + 64 + (ticks / project.ppq) * px_per_beat
+                return box["x"] + 196 + (ticks / project.ppq) * px_per_beat
 
             def wait_clip_count(count: int) -> dict:
                 deadline = time.time() + 5

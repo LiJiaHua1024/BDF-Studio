@@ -70,6 +70,7 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
 
             input_box = page.locator("input[aria-label='Recording latency compensation milliseconds']")
             input_box.fill("37")
+            input_box.press("Enter")  # DraftNumberInput commits on Enter/blur
             page.wait_for_timeout(100)
             assert page.evaluate("window.localStorage.getItem('bdf_studio_record_latency_comp_ms')") == "37"
             page.reload(wait_until="networkidle")
@@ -100,6 +101,8 @@ def test_browser_recording_latency_auto_estimate_is_truthful_and_persistent(tmp_
             assert expected_clamped_text in clamped_detail, clamped_detail
 
             input_box.fill("37")
+
+            input_box.press("Enter")  # DraftNumberInput commits on Enter/blur
             page.wait_for_timeout(100)
             page.evaluate("""
               () => {

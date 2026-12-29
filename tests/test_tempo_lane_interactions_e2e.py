@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, show_global_lanes
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/tempo_lane_interaction_qa"
@@ -55,6 +55,7 @@ def test_tempo_lane_ace_interactions(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            show_global_lanes(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
@@ -65,7 +66,7 @@ def test_tempo_lane_ace_interactions(tmp_path):
             assert tempo_box["y"] < arrangement_box["y"]
 
             # Clicking creates ACE's documented linear transition by default at 120 BPM/tick 1440.
-            x0 = tempo_box["x"]
+            x0 = tempo_box["x"] + 196 - 64  # global lanes draw their own label column, as wide as the track rail
             y0 = tempo_box["y"]
             page.mouse.click(x0 + 400, y0 + 20)
             page.wait_for_timeout(650)
@@ -133,6 +134,8 @@ def test_tempo_lane_ace_interactions(tmp_path):
             page.mouse.click(x0 + 400, y0 + 20, button="right")
             page.wait_for_selector(".tempo-context-menu")
             page.locator(".tempo-context-menu input").fill("133.5")
+            # The typed BPM commits on Enter/blur since 0ef1ae6e, not on every keystroke.
+            page.keyboard.press("Enter")
             page.wait_for_timeout(650)
             edited = next(point for point in positive() if point["ticks"] == 1440)
             assert edited["bpm"] == pytest.approx(133.5)

@@ -101,12 +101,17 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
                 return page.locator(".mixer-fx-drawer .fx-name").all_inner_texts()
 
             def wait_fx_names(expected):
+                # Stage 4A pins the Parametric EQ insert in the unified EQ card at the top
+                # of the drawer instead of rendering it as an .fx-chip/.fx-name row.
+                chip_expected = [name for name in expected if name != "Parametric EQ"]
                 page.wait_for_function(
                     "expected => Array.from(document.querySelectorAll('.mixer-fx-drawer .fx-name')).map(node => node.textContent).join('\\u001f') === expected.join('\\u001f')",
-                    arg=expected,
+                    arg=chip_expected,
                     timeout=4000,
                 )
-                assert fx_names() == expected
+                assert fx_names() == chip_expected
+                if "Parametric EQ" in expected:
+                    assert page.locator(".mixer-fx-drawer .fx-unified-eq-card .fx-card-power.active").count() == 1
 
             def save_wait():
                 page.wait_for_timeout(700)
@@ -161,7 +166,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.wait_for_timeout(250)
             insert_effect("vocal_deesser")
             page.wait_for_timeout(250)
-            wait_fx_names(["Master Limiter", "De-Esser"])
+            wait_fx_names(["Peak Limiter", "De-Esser"])
             open_library()
             page.locator(".fx-library-tabs button", has_text="Recent").click()
             assert page.locator(".fx-library-card[data-effect-key]").first.get_attribute("data-effect-key") == "vocal_deesser"
@@ -173,20 +178,20 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.locator('.fx-library-card[data-chain-id="bdf_vocal_cleanup"] .fx-card-main').click()
             page.wait_for_selector(".fx-library-modal", state="detached")
             page.wait_for_timeout(250)
-            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3"])
+            wait_fx_names(["Peak Limiter", "De-Esser", "De-Esser", "Vocal Comp", "Parametric EQ"])
             page.screenshot(path=str(ARTIFACTS / "04_premade_chain_applied.png"))
 
             page.keyboard.press("Control+z")
             page.wait_for_timeout(350)
-            wait_fx_names(["Master Limiter", "De-Esser"])
+            wait_fx_names(["Peak Limiter", "De-Esser"])
             page.keyboard.press("Control+y")
             page.wait_for_timeout(350)
-            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3"])
+            wait_fx_names(["Peak Limiter", "De-Esser", "De-Esser", "Vocal Comp", "Parametric EQ"])
             save_wait()
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".track-card")
             open_track_fx()
-            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3"])
+            wait_fx_names(["Peak Limiter", "De-Esser", "De-Esser", "Vocal Comp", "Parametric EQ"])
             open_library()
             assert page.locator('.fx-library-card[data-effect-key="eq3"] .fx-like.active').count() == 1
             close_library()
@@ -197,7 +202,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.locator('.fx-library-card[data-chain-id="bdf_vocal_cleanup"] .fx-card-main').click()
             page.wait_for_selector(".fx-library-modal", state="detached")
             page.wait_for_timeout(250)
-            wait_fx_names(["De-Esser", "Vocal Comp", "EQ 3"])
+            wait_fx_names(["De-Esser", "Vocal Comp", "Parametric EQ"])
             save_wait()
             saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             track_ids = [effect["id"] for effect in saved["tracks"][0]["effects"]]
@@ -240,7 +245,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.locator('.fx-library-card[data-chain-id="' + user_chain["id"] + '"] .fx-card-main').click()
             page.wait_for_selector(".fx-library-modal", state="detached")
             page.wait_for_timeout(250)
-            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3", "De-Esser", "Vocal Comp"])
+            wait_fx_names(["Peak Limiter", "De-Esser", "De-Esser", "Vocal Comp", "Parametric EQ", "De-Esser", "Vocal Comp"])
             save_wait()
             saved = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"][0]["effects"]) == 7
@@ -269,7 +274,7 @@ def test_fx_library_search_likes_recent_chains_and_persistence(tmp_path):
             page.wait_for_timeout(600)
             assert "Renamed QA Chain" not in page.locator(".fx-library-results").inner_text()
             close_library()
-            wait_fx_names(["Master Limiter", "De-Esser", "De-Esser", "Vocal Comp", "EQ 3", "De-Esser", "Vocal Comp"])
+            wait_fx_names(["Peak Limiter", "De-Esser", "De-Esser", "Vocal Comp", "Parametric EQ", "De-Esser", "Vocal Comp"])
             library = httpx.get(f"{base}/api/fx-library", headers=loopback_auth_headers()).json()
             assert all(item["id"] != user_chain["id"] for item in library["chains"])
 

@@ -148,6 +148,9 @@ def test_midi_recording_on_midi_and_ai_instrument_tracks(tmp_path):
             assert second[0] < first[1], "polyphonic overlap was incorrectly collapsed on a MIDI track"
             page.keyboard.press("m")
             page.wait_for_selector(".mixer-panel", timeout=4000)
+            # Stage 4A moved MIDI/audio input settings into the strip's "Input" popover.
+            page.locator(f'.mixer-strip[data-track-id="{track["id"]}"] .channel-io-btn').click()
+            page.wait_for_selector(".mixer-panel .channel-io-popover", timeout=3000)
             assert page.locator(".mixer-panel .midi-input").count() >= 1
             assert page.locator(".mixer-panel .midi-monitor").count() >= 1
             assert page.locator(".mixer-panel .audio-input").count() == 0

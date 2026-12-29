@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -270,18 +271,23 @@ def test_empty_project_render_disabled_and_export_boundaries_e2e(tmp_path):
             page.wait_for_selector("#inspector-export", timeout=5000)
 
             wav_link = page.locator("#inspector-export a.export-button", has_text="WAV").first
-            with page.expect_download(timeout=8000) as download_info:
+            with page.expect_response(
+                lambda response: "/export/wav" in response.url
+                and response.request.method == "GET",
+                timeout=8000,
+            ) as wav_response_info:
                 wav_link.click()
-            download = download_info.value
-            assert download.suggested_filename.lower().endswith(".wav")
-            wav_path = tmp_path / "empty_export.wav"
-            download.save_as(str(wav_path))
-            assert wav_path.stat().st_size == 44
-            with wave.open(str(wav_path), "rb") as handle:
-                assert handle.getnframes() == 0
-                assert handle.getframerate() > 0
-                assert handle.getnchannels() >= 1
+            wav_response = wav_response_info.value
+            assert wav_response.status == 422
+            wav_detail = wav_response.json()["detail"]
+            assert "project contains no audible or rendered audio frames to export" in wav_detail
+            page.wait_for_timeout(200)
+            assert wav_detail in page.locator("body").inner_text()
 
+            # The rejected WAV navigation replaced the app document; reopen it before ABC.
+            _open_app(page, base, "golden-chaos-empty")
+            open_studio_tab(page, "export")
+            page.wait_for_selector("#inspector-export", timeout=5000)
             abc_link = page.locator("#inspector-export a.export-button", has_text="ABC").first
             with page.expect_response(
                 lambda response: "/export/abc" in response.url
@@ -331,10 +337,8 @@ def test_empty_project_render_disabled_and_export_boundaries_e2e(tmp_path):
         assert "no audible track audio available for stem export" in stems.json()["detail"]
 
         wav = _HTTP.get(f"{base}/api/projects/{project_id}/export/wav", timeout=10)
-        assert wav.status_code == 200
-        assert len(wav.content) == 44
-        with wave.open(io.BytesIO(wav.content), "rb") as handle:
-            assert handle.getnframes() == 0
+        assert wav.status_code == 422
+        assert "project contains no audible or rendered audio frames to export" in wav.json()["detail"]
 
         midi = _HTTP.get(f"{base}/api/projects/{project_id}/export/mid", timeout=10)
         assert midi.status_code == 200
@@ -447,7 +451,12 @@ def test_no_voicebank_render_reports_explicit_error_without_hang_e2e(tmp_path):
             ), f"render alert did not explain the missing voice library: {alert_text!r}"
             assert "traceback" not in lowered
 
-            jobs = _HTTP.get(f"{base}/api/jobs", timeout=5).json()
+            jobs = _wait_until(
+                lambda: _HTTP.get(f"{base}/api/jobs", timeout=5).json(),
+                lambda items: all(item["status"] not in {"queued", "running"} for item in items),
+                timeout=10.0,
+                description="no-voicebank render jobs did not settle",
+            )
             assert all(item["status"] not in {"queued", "running"} for item in jobs), jobs
             for item in jobs:
                 if item["project_id"] == project_id:
@@ -983,12 +992,14 @@ def test_frozen_track_edit_rejected_and_disk_unchanged_e2e(tmp_path):
                 arrangement["x"] + 150, arrangement["y"] + 48, button="right"
             )
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
-            page.get_by_role("button", name="Delete", exact=True).click()
-            page.wait_for_selector(".error-banner.global", timeout=4000)
-            banner = page.locator(".error-banner.global").inner_text()
+            # Arrangement context menu item names include their shortcut hint since Stage 4A.
+            page.locator(".arrangement-context-menu").get_by_role("button", name=re.compile(r"^Delete\b")).click()
+            page.wait_for_selector(".arrangement-tool-feedback .clip-tool-error", timeout=4000)
+            banner = page.locator(".arrangement-tool-feedback .clip-tool-error").inner_text()
             assert "frozen" in banner.lower(), banner
-            page.locator(".error-banner.global").click()
-            page.wait_for_timeout(400)
+            # Stage 4A renders arrangement feedback as a non-interactive status layer
+            # (pointer-events: none), so it no longer needs a dismiss click.
+            page.wait_for_timeout(200)
 
             assert project_file.read_bytes() == baseline_bytes
             assert _sha256_file(project_file) == baseline_hash

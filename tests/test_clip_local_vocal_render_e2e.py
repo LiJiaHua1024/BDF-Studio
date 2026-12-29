@@ -100,7 +100,7 @@ def test_clip_local_vocal_render_browser_slice(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "01_clip_local_rendered.png"), full_page=True)
 
             open_studio_tab(page, "lyrics")
-            lyric_inputs = page.locator(".lyric-correction-row input")
+            lyric_inputs = page.locator(".lyric-correction-row .lyric-cell-input")
             assert lyric_inputs.count() >= 3
             lyric_inputs.nth(2).fill("喂")
             page.locator(".lyric-correction-list").click(position={"x": 8, "y": 8})

@@ -24,7 +24,7 @@ _HTTP = httpx.Client(trust_env=False, timeout=30.0)
 
 PPQ = 480
 PX_PER_BEAT = 112
-KEY_WIDTH = 64
+KEY_WIDTH = 74
 RULER_HEIGHT = 30
 ROW_HEIGHT = 15
 TOP_PITCH = 79

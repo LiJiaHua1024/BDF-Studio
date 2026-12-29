@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "add_layer_panel_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -98,7 +98,7 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
             page.locator(".add-layer-dock-button").click()
             modal = page.locator(".add-layer-modal")
             assert modal.is_visible()
-            assert "1.00s – 2.00s" in modal.locator(".add-layer-selection-summary").inner_text()
+            assert "1.00s – 2.00s" in modal.locator(".add-layer-selection-info").inner_text()
             assert modal.locator(".add-layer-type-select").input_value() == "backing_vocals"
             assert modal.locator(".add-layer-lyrics-input").is_visible()
             assert modal.locator(".add-layer-context-toggle input").is_checked()
@@ -235,7 +235,7 @@ def test_add_layer_panel_candidates_audition_commit_undo_browser(tmp_path):
             assert "生成 2 个候选" in page.locator(".add-layer-modal").inner_text()
             assert "候选 1" in page.locator(".add-layer-modal").inner_text()
             assert page.locator(".add-layer-candidate").count() == 2
-            assert "没有有效选区" in page.locator(".add-layer-modal").inner_text()
+            assert "未选区间" in page.locator(".add-layer-selection-info").inner_text()
             modal_metrics = page.evaluate("""() => {
               const el = document.querySelector('.add-layer-modal')
               return el ? { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth } : null

@@ -9,8 +9,8 @@ import httpx
 import pytest
 
 from tests.browser_utils import (
-    click_tempo_signature_toggle,
     default_browser_executable,
+    dismiss_first_run_welcome,
     loopback_auth_headers,
     open_clip_editor_actions,
 )
@@ -75,13 +75,12 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
+            dismiss_first_run_welcome(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(f"{base}/?qa=piano-note-clipboard", wait_until="networkidle")
             page.locator(".new-project").click()
             page.wait_for_timeout(350)
-            click_tempo_signature_toggle(page)
-            page.wait_for_timeout(180)
             box = page.locator(".piano-roll-canvas").bounding_box()
             assert box
 
@@ -168,7 +167,7 @@ def test_piano_note_clipboard_system_reload_and_validation_browser(tmp_path):
             assert box
             page.evaluate("(text) => navigator.clipboard.writeText(text)", copied_text)
             page.mouse.click(box["x"] + 900, box["y"] + 15)
-            toolbar_paste = open_clip_editor_actions(page).locator('button[title^="Paste at playhead (Ctrl+V)"]').first
+            toolbar_paste = open_clip_editor_actions(page).locator('[role="menuitem"]').filter(has=page.locator('span:text-is("Paste")')).filter(has=page.locator('.shortcut-hint:text-is("Ctrl+V")'))
             assert toolbar_paste.is_enabled()
             toolbar_paste.click()
             wait_project(base, project_id, lambda saved: len(saved["tracks"][0]["notes"]) == 6)

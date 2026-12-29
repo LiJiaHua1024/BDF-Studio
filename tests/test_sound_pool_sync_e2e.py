@@ -81,7 +81,7 @@ def test_sound_pool_external_rename_delete_invalidate_open_panel_without_reload(
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.goto(base + "/?qa=soundpool-sync", wait_until="networkidle")
                 page.wait_for_timeout(700)
-                open_studio_tab(page, "ai")
+                open_studio_tab(page, "library")
                 row = page.locator(f'[data-testid="sound-pool-row-{entry["id"]}"]')
                 _wait_for(lambda: row.count() == 1, message="seeded sound pool row never rendered")
                 assert row.locator("strong").inner_text() == "original texture"
@@ -152,7 +152,7 @@ def test_cli_generated_sound_entry_appears_in_open_pool_without_reload(tmp_path)
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.goto(base + "/?qa=soundpool-generation-sync", wait_until="networkidle")
                 page.wait_for_timeout(700)
-                open_studio_tab(page, "ai")
+                open_studio_tab(page, "library")
                 page.wait_for_selector(".sound-pool", timeout=8000)
                 assert page.locator('[data-testid^="sound-pool-row-"]').count() == 0
 

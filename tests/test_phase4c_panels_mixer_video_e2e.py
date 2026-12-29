@@ -118,7 +118,8 @@ def test_add_layer_and_music_enhancer_panels_real_browser_e2e(studio_server: str
         page.add_init_script(
             """
             window.localStorage.setItem('bdf_studio_ui_locale', 'en');
-            window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
+            window.localStorage.setItem('bdf_studio_first_run_template_welcome_dismissed', '1');
+            window.localStorage.setItem('bdf_studio_enable_flash', 'on');
             """
         )
         page.goto(f"{base}/?project={pid}", wait_until="domcontentloaded")
@@ -129,8 +130,8 @@ def test_add_layer_and_music_enhancer_panels_real_browser_e2e(studio_server: str
         add_modal = page.locator(".add-layer-modal")
         add_modal.wait_for(state="visible", timeout=5000)
 
-        # Without a selection range, warning must be visible and generate button disabled
-        add_modal.locator(".add-layer-warning").wait_for(state="visible", timeout=5000)
+        # Without a selection range, the target range reads "No selection" and generate is disabled
+        assert "No selection" in add_modal.locator(".add-layer-selection-info").inner_text(timeout=5000)
         assert add_modal.locator(".add-layer-generate-button").is_disabled()
 
         # Switch layer type to 'custom' -> custom instrument input appears
@@ -154,8 +155,9 @@ def test_add_layer_and_music_enhancer_panels_real_browser_e2e(studio_server: str
         enh_modal = page.locator(".music-enhancer-modal")
         enh_modal.wait_for(state="visible", timeout=5000)
 
-        # No-selection warning visible
-        enh_modal.locator(".add-layer-warning").first.wait_for(state="visible", timeout=5000)
+        # Without a selection range, the target range reads "No selection" and generate is disabled
+        assert "No selection" in enh_modal.locator(".add-layer-selection-info").inner_text(timeout=5000)
+        assert enh_modal.locator(".enhancer-generate-button").is_disabled()
 
         # Clicking a style preset chip populates #enhancer-caption
         caption_box = enh_modal.locator("#enhancer-caption")
@@ -163,9 +165,12 @@ def test_add_layer_and_music_enhancer_panels_real_browser_e2e(studio_server: str
         enh_modal.locator(".enhancer-preset-chip").first.click()
         assert len(caption_box.input_value().strip()) > 5
 
-        # Switching backend to 'flash' renders the Flash rearrange hint
-        enh_modal.locator("#enhancer-backend").select_option("flash")
-        assert "ABC" in enh_modal.inner_text()
+        # Switching backend to 'flash' selects the Flash ABC/prompt rearrange backend (the entry is
+        # experimental and only shown with bdf_studio_enable_flash on)
+        backend = enh_modal.locator("#enhancer-backend")
+        backend.select_option("flash")
+        assert backend.input_value() == "flash"
+        assert "ABC" in backend.evaluate("select => select.selectedOptions[0].textContent")
 
         page.keyboard.press("Escape")
         enh_modal.wait_for(state="hidden", timeout=5000)
@@ -214,7 +219,7 @@ def test_mixer_bus_creation_and_video_picture_controls_real_browser_e2e(studio_s
         page.add_init_script(
             """
             window.localStorage.setItem('bdf_studio_ui_locale', 'en');
-            window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
+            window.localStorage.setItem('bdf_studio_first_run_template_welcome_dismissed', '1');
             window.localStorage.setItem('bdf_studio_global_tracks', 'on');
             window.localStorage.setItem('bdf_studio_mixer_open', 'on');
             """
@@ -237,9 +242,9 @@ def test_mixer_bus_creation_and_video_picture_controls_real_browser_e2e(studio_s
         video_lane = page.locator(".video-lane")
         video_lane.wait_for(state="visible", timeout=10000)
 
-        # Open picture transform popover
-        video_lane.locator('.video-picture-mini summary, button[aria-label="Video picture transform controls"]').first.click()
-        popover = page.locator(".video-picture-popover")
+        # Picture transform controls now live in the Video Monitor, opened from the clip's Monitor button
+        video_lane.locator(".video-clip-controls button", has_text="Monitor").click()
+        popover = page.locator(".video-picture-controls")
         popover.wait_for(state="visible", timeout=5000)
 
         # Scale input: enter 9.9 -> blur -> clamps to 4.0 and persists
@@ -252,9 +257,9 @@ def test_mixer_bus_creation_and_video_picture_controls_real_browser_e2e(studio_s
             lambda pr: abs(float(((pr.get("video_track") or {}).get("clip") or {}).get("scale", 0)) - 4.0) < 0.01,
         )
 
-        # Offset X input: enter negative decimal -0.35 -> blur -> persists exact -0.35
+        # Offset X input is in pixels of the 1280px default frame: -448px persists as the exact -0.35 fraction
         offset_x_input = popover.locator('input[aria-label="Video picture offset X"]')
-        offset_x_input.fill("-0.35")
+        offset_x_input.fill("-448")
         offset_x_input.press("Enter")
         _poll_project(
             base,

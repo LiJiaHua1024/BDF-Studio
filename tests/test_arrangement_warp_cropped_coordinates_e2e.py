@@ -523,7 +523,7 @@ def test_unwarped_active_warp_arrangement_edge_trim_is_bounded_browser(tmp_path,
                 assert box
                 # Default geometry is 64px labels, 112px/beat, 480 ticks/beat,
                 # and one 960-tick clip. Drag two full beats beyond the edge.
-                clip_x = 64 + (start_ticks / 480) * 112
+                clip_x = (start_ticks / 480) * 112
                 clip_width = (960 / 480) * 112
                 edge_x = clip_x if edge == "start" else clip_x + clip_width
                 target_x = edge_x - 224 if edge == "start" else edge_x + 224
@@ -599,7 +599,7 @@ def test_unwarped_inactive_arrangement_edges_keep_full_source_reextension_browse
                 assert box
                 y = box["y"] + 24 + 34
                 # First re-expand the cropped start left to source/project zero.
-                start_edge_x = 64 + (960 / 480) * 112
+                start_edge_x = (960 / 480) * 112
                 page.mouse.move(box["x"] + start_edge_x, y)
                 page.mouse.down()
                 page.mouse.move(box["x"] + start_edge_x - 224, y, steps=7)
@@ -610,7 +610,7 @@ def test_unwarped_inactive_arrangement_edges_keep_full_source_reextension_browse
 
                 # Then re-expand the end right. Ordinary unwarped clips must still be
                 # bounded by the physical 5s source rather than the warp output graph.
-                end_edge_x = 64 + (1920 / 480) * 112
+                end_edge_x = (1920 / 480) * 112
                 page.mouse.move(box["x"] + end_edge_x, y)
                 page.mouse.down()
                 page.mouse.move(box["x"] + end_edge_x + 224, y, steps=7)
@@ -683,7 +683,7 @@ def test_unwarped_active_warp_arrangement_slip_is_bounded_browser(tmp_path):
                 # Shift-drag the upper body strip of the 960-tick clip two beats right.
                 # The complete 1s unwarped input/output graph is already visible, so
                 # truthful slip has nowhere to move.
-                start_x = box["x"] + 64 + 112
+                start_x = box["x"] + 112
                 y = box["y"] + 24 + 12
                 page.keyboard.down("Shift")
                 try:
@@ -758,7 +758,7 @@ def test_unwarped_inactive_arrangement_slip_keeps_physical_source_behavior_brows
                 arrangement = page.locator(".arrangement-view canvas")
                 box = arrangement.bounding_box()
                 assert box
-                start_x = box["x"] + 64 + 112
+                start_x = box["x"] + 112
                 y = box["y"] + 24 + 12
                 page.keyboard.down("Shift")
                 try:
@@ -835,7 +835,7 @@ def test_unwarped_active_warp_arrangement_slip_inside_output_graph_still_moves_b
                 arrangement = page.locator(".arrangement-view canvas")
                 box = arrangement.bounding_box()
                 assert box
-                start_x = box["x"] + 64 + 56
+                start_x = box["x"] + 56
                 y = box["y"] + 24 + 12
                 page.keyboard.down("Shift")
                 try:

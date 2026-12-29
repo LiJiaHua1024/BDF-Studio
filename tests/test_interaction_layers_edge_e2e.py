@@ -18,14 +18,14 @@ from bdf_studio.core.models import (
     ensure_track_vocal_clip_integrity,
 )
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 from tests.test_audio_file_drag_import import write_wav
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "interaction_layers_edge_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -37,6 +37,12 @@ def wait_health(base: str):
         except Exception:
             time.sleep(0.1)
     raise RuntimeError("server did not start")
+
+
+def track_name_fits_rail(page, box) -> bool:
+    rail = page.locator(".track-list.v2-track-rail").first.bounding_box()
+    assert rail
+    return box["x"] >= rail["x"] - 0.5 and box["x"] + box["width"] <= rail["x"] + rail["width"] + 0.5
 
 
 def media_indicator_state(page):
@@ -130,7 +136,7 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             arrangement_box = page.locator(".arrangement-view canvas").bounding_box()
             piano_box = page.locator(".piano-roll-canvas").bounding_box()
             assert arrangement_box and piano_box
-            page.mouse.click(arrangement_box["x"] + 250, arrangement_box["y"] + 50, button="right")
+            page.mouse.click(arrangement_box["x"] + 186, arrangement_box["y"] + 50, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
 
             # Opening the shortcut modal without a pointer gesture keeps the arrangement
@@ -145,9 +151,9 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             page.keyboard.press("Escape")
             page.wait_for_function("document.querySelectorAll('.arrangement-context-menu').length === 0", timeout=3000)
 
-            page.mouse.click(arrangement_box["x"] + 250, arrangement_box["y"] + 50, button="right")
+            page.mouse.click(arrangement_box["x"] + 186, arrangement_box["y"] + 50, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
-            piano_x = piano_box["x"] + 620
+            piano_x = piano_box["x"] + 630
             piano_y = piano_box["y"] + 100
             page.mouse.click(piano_x, piano_y)
             page.wait_for_function("document.querySelectorAll('.arrangement-context-menu').length === 0", timeout=3000)
@@ -248,13 +254,14 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
 
             # The non-Alt path remains musical-grid snapped rather than accidentally
             # inheriting the Alt fine-placement behavior. The default fixed grid is a
-            # quarter beat (PPQ / 4 = 120 ticks), so x=895 is deliberately off-grid.
-            normal_content_x = 895
+            # quarter beat (PPQ / 4 = 120 ticks), so x=200 is deliberately off-grid.
+            normal_content_x = 200
             normal_raw_ticks = round((normal_content_x - LABEL_WIDTH) / PX_PER_BEAT * PPQ)
             normal_snapped_ticks = round(normal_raw_ticks / (PPQ / 4)) * (PPQ // 4)
             assert normal_raw_ticks != normal_snapped_ticks
             normal_expected_left = LABEL_WIDTH + (normal_snapped_ticks / PPQ) * PX_PER_BEAT
             normal_clip_count = len(saved_audio["clips"])
+            existing_clip_ids = {item["id"] for item in saved_audio["clips"]}
             row_box = media_row.bounding_box()
             assert row_box
             normal_x = arrangement_box["x"] + normal_content_x
@@ -277,7 +284,7 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
                 time.sleep(0.2)
             saved_audio = next(item for item in saved_project()["tracks"] if item["id"] == audio.id)
             assert len(saved_audio["clips"]) == normal_clip_count + 1
-            normal_placed = saved_audio["clips"][-1]
+            normal_placed = next(item for item in saved_audio["clips"] if item["id"] not in existing_clip_ids)
             assert normal_placed["start_ticks"] == normal_snapped_ticks
 
             # Leaving the arrangement without dropping clears the feedback after the
@@ -291,10 +298,10 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             page.mouse.down()
             page.mouse.move(row_box["x"] + row_box["width"] / 2 - 18, row_box["y"] + 18, steps=3)
             page.wait_for_timeout(60)
-            page.mouse.move(arrangement_box["x"] + 520, arrangement_box["y"] + 117, steps=3)
+            page.mouse.move(arrangement_box["x"] + 456, arrangement_box["y"] + 117, steps=3)
             page.wait_for_timeout(40)
             assert media_indicator_state(page)["hidden"] is False
-            page.mouse.move(piano_box["x"] + 500, piano_box["y"] + 160, steps=3)
+            page.mouse.move(piano_box["x"] + 510, piano_box["y"] + 160, steps=3)
             page.wait_for_timeout(240)
             leave_indicator = media_indicator_state(page)
             assert leave_indicator and leave_indicator["hidden"] is True
@@ -314,7 +321,7 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             view_box = page.locator(".arrangement-view").bounding_box()
             canvas_box = page.locator(".arrangement-view canvas").bounding_box()
             assert view_box and canvas_box
-            start_x = canvas_box["x"] + 420
+            start_x = canvas_box["x"] + 356
             start_y = canvas_box["y"] + 70  # vocal-row marquee; selecting another track would collapse the editor mid-gesture
             edge_y = view_box["y"] + view_box["height"] - 2
             page.mouse.move(start_x, start_y)
@@ -343,7 +350,7 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             audio_before_drag = next(item for item in before_drag["tracks"] if item["id"] == audio.id)
             original_clip_id = audio_before_drag["clips"][0]["id"]
             original_clip_start = audio_before_drag["clips"][0]["start_ticks"]
-            start_x = canvas_box["x"] + 100
+            start_x = canvas_box["x"] + 36
             start_y = canvas_box["y"] + 94  # top grab strip of the second row
             edge_x = view_box["x"] + view_box["width"] - 2
             page.mouse.move(start_x, start_y)
@@ -373,9 +380,11 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             track_input = page.locator(".track-name").nth(1)
             assert track_input.get_attribute("title") == long_track_name
             english_track_box = track_input.bounding_box()
-            assert english_track_box and english_track_box["width"] <= 64.5
+            # Stage 4A widened the rail headers on purpose; a long name must still stay inside the rail.
+            assert english_track_box and track_name_fits_rail(page, english_track_box)
             edited_name = "Edited audio lane with an even longer complete native hover name"
             track_input.fill(edited_name)
+            track_input.press("Enter")
             assert track_input.get_attribute("title") == edited_name
             deadline = time.time() + 5
             while time.time() < deadline:
@@ -391,7 +400,7 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             zh_track_input = page.locator(".track-name").nth(1)
             assert zh_track_input.get_attribute("title") == edited_name
             zh_track_box = zh_track_input.bounding_box()
-            assert zh_track_box and zh_track_box["width"] <= 64.5
+            assert zh_track_box and track_name_fits_rail(page, zh_track_box)
 
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_interaction_layers_edge.png"), full_page=True)

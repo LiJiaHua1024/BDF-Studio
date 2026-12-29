@@ -39,6 +39,13 @@ def wait_for(predicate, timeout=14, interval=0.15, message="condition timed out"
     raise AssertionError(message)
 
 
+def open_ai_section(page, title: str):
+    """Open one of the AI workshop's accordion sections (only one is open at a time)."""
+    open_studio_tab(page, "ai")
+    page.locator(".ai-accordion-head", has_text=title).click()
+    page.locator(".ai-accordion-card.is-open .ai-accordion-head", has_text=title).wait_for()
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_m43_sound_pool_speech_storyboard_library_browser(tmp_path):
     playwright = pytest.importorskip("playwright.sync_api")
@@ -77,7 +84,7 @@ def test_m43_sound_pool_speech_storyboard_library_browser(tmp_path):
                 project_id = httpx.get(f"{base}/api/projects", headers=loopback_auth_headers()).json()[0]["id"]
 
                 # ---------- Sound Generator: loop mode + duration preset + truthful weight copy ----------
-                open_studio_tab(page, "ai")
+                open_ai_section(page, "Sound Generator")
                 page.locator(".sound-preset-chip", has_text="4 beats").first.click()
                 page.locator(".sound-loop-checkbox").check()
                 assert page.locator(".sound-weight-note").inner_text()
@@ -99,7 +106,8 @@ def test_m43_sound_pool_speech_storyboard_library_browser(tmp_path):
                 pool = httpx.get(f"{base}/api/projects/{project_id}/sound-pool", headers=loopback_auth_headers()).json()["entries"]
                 assert len(pool) == 1
                 assert pool[0]["loop_ready"] is True and pool[0]["loop_beats"] == 3
-                # pool row appears in the panel with audition/reuse controls
+                # pool row appears in the panel with audition/reuse controls; the pool lives in the Library tab
+                open_studio_tab(page, "library")
                 pool_row = page.locator(f'[data-testid="sound-pool-row-{pool[0]["id"]}"]')
                 wait_for(lambda: pool_row.count() > 0, message="pool row never rendered")
                 assert pool_row.locator(".sound-pool-place").count() == 1
@@ -131,10 +139,11 @@ def test_m43_sound_pool_speech_storyboard_library_browser(tmp_path):
                 assert len(speech_job["speech_rows"]) == 2
                 wait_for(lambda: any(j["id"] == speech_job["id"] and j["status"] == "completed" for j in httpx.get(f"{base}/api/jobs", headers=loopback_auth_headers()).json()), message="speech job never completed")
                 # storyboard table visible in the panel; persistence restores rows across a real reload
+                open_ai_section(page, "Speech & Narration")
                 wait_for(lambda: page.locator('[data-testid="speech-storyboard"]').count() > 0, message="storyboard table never rendered")
                 page.reload(wait_until="networkidle")
                 page.wait_for_timeout(700)
-                open_studio_tab(page, "ai")
+                open_ai_section(page, "Speech & Narration")
                 wait_for(lambda: page.locator(".speech-storyboard-row").count() >= 2, timeout=8, message="persisted rows never restored after reload")
                 assert page.locator(".speech-storyboard-row").nth(0).locator(".speech-row-text").input_value() == "First qa line."
                 # restored rows must enable generation without re-entry (mount-time publish)

@@ -58,7 +58,8 @@ def test_cli_template_save_delete_invalidate_open_project_manager_without_reload
         pytest.skip("system Chrome not available")
 
     data = tmp_path / "data"
-    source = tmp_path / "template-source.wav"
+    (data / "uploads").mkdir(parents=True, exist_ok=True)
+    source = data / "uploads" / "template-source.wav"
     sr = 22050
     sf.write(str(source), (np.ones((sr // 2, 1)) * 0.1).astype(np.float32), sr)
     project = Project(title="Template Sync Source")
@@ -88,7 +89,9 @@ def test_cli_template_save_delete_invalidate_open_project_manager_without_reload
                 page.goto(base + "/?qa=template-library-sync", wait_until="networkidle")
                 page.wait_for_selector("button.project-action", timeout=8000)
                 page.locator("button.project-action").click()
-                page.wait_for_selector(".template-library-title", timeout=8000)
+                # Templates sit behind their own tab in the project manager.
+                page.locator(".project-manager-tab", has_text="Templates").click()
+                page.wait_for_selector(".template-library-panel", timeout=8000)
                 assert page.locator(".template-library-row", has_text="External Template").count() == 0
 
                 saved = subprocess.run(

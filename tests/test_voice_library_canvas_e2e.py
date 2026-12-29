@@ -138,7 +138,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             saved = drag_voice_until_project_state(
                 page, voice_card, canvas, base, project.id,
                 lambda payload: len(payload["tracks"]) == 3,
-                target_position={"x": 620, "y": 152},
+                target_position={"x": 556, "y": 152},
             )
             assert len(saved["tracks"]) == 3
             created = saved["tracks"][-1]
@@ -163,7 +163,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             saved = drag_voice_until_project_state(
                 page, voice_b_card, canvas, base, project.id,
                 lambda payload: len(payload["tracks"][0]["vocal_clips"]) == 1,
-                target_position={"x": 400, "y": 42},
+                target_position={"x": 336, "y": 42},
             )
             lead = saved["tracks"][0]
             assert len(lead["vocal_clips"]) == 1
@@ -173,12 +173,12 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
 
             # Collision and typed non-vocal lanes are loud no-ops rather than hidden partial mutations.
             before = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
-            voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 42})
+            voice_b_card.drag_to(canvas, target_position={"x": 336, "y": 42})
             page.wait_for_timeout(400)
-            assert "overlap" in (page.locator(".audio-tool-toast").text_content() or "")
-            voice_b_card.drag_to(canvas, target_position={"x": 400, "y": 110})
+            assert "overlap" in (page.locator(".clip-tool-error").text_content() or "")
+            voice_b_card.drag_to(canvas, target_position={"x": 336, "y": 110})
             page.wait_for_timeout(400)
-            assert "typed audio/MIDI lanes" in (page.locator(".audio-tool-toast").text_content() or "")
+            assert "typed audio/MIDI lanes" in (page.locator(".clip-tool-error").text_content() or "")
             assert httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()["tracks"] == before["tracks"]
 
             # Click-to-place uses the same truthful placement engine: armed voice + vocal-lane click
@@ -186,7 +186,7 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.locator(".voice-library-card", has_text="Aria").first.click()
             page.wait_for_selector(".voice-placement-hint", timeout=3000)
             assert "Click a vocal lane or empty canvas" in (page.locator(".voice-placement-hint").text_content() or "")
-            canvas.click(position={"x": 900, "y": 42})
+            canvas.click(position={"x": 836, "y": 42})
             page.wait_for_selector(".voice-placement-hint", state="detached", timeout=4000)
             saved = wait_project_condition(base, project.id, lambda payload: len(payload["tracks"][0]["vocal_clips"]) == 2)
             lead = saved["tracks"][0]
@@ -198,9 +198,9 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             # Invalid typed-lane click is loud and keeps placement armed; Escape cancels without mutation.
             before = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             page.locator(".voice-library-card", has_text="Bella").first.click()
-            canvas.click(position={"x": 620, "y": 110})
+            canvas.click(position={"x": 556, "y": 110})
             page.wait_for_timeout(300)
-            assert "typed audio/MIDI lanes" in (page.locator(".audio-tool-toast").text_content() or "")
+            assert "typed audio/MIDI lanes" in (page.locator(".clip-tool-error").text_content() or "")
             assert page.locator(".voice-placement-hint").count() == 1
             page.keyboard.press("Escape")
             page.wait_for_timeout(200)
@@ -212,7 +212,9 @@ def test_voice_library_drag_create_replace_and_collision(tmp_path):
             page.locator(f'[data-track-id="{vocal.id}"] .track-voice-entry').click()
             page.wait_for_selector(".voice-library-card", timeout=3000)
             page.locator(".voice-library-card", has_text="Bella").first.click()
-            canvas.click(position={"x": 820, "y": 214})
+            page.locator(".arrangement-view").evaluate("el => { el.scrollTop = el.scrollHeight }")
+            page.wait_for_timeout(100)
+            canvas.click(position={"x": 756, "y": 213})
             saved = wait_project_condition(base, project.id, lambda payload: len(payload["tracks"]) == 4)
             assert len(saved["tracks"]) == 4
             clicked_track = saved["tracks"][-1]

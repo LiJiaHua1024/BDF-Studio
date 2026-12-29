@@ -46,7 +46,9 @@ def test_inspire_me_instrumental_and_lyric_guided_generation(tmp_path):
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base + "/?qa=inspire-me", wait_until="networkidle")
             open_studio_tab(page, "ai")
-            page.wait_for_selector(".inspire-me-panel", timeout=5000)
+            # Inspire Me now lives in the AI workshop's collapsed "Text to Music" accordion.
+            page.locator(".ai-accordion-head", has_text="Text to Music").click()
+            page.wait_for_selector(".ai-accordion-card.is-open .instrumental-generate-button", timeout=5000)
             page.locator(".instrumental-duration-input").fill("1")
             page.locator(".instrumental-generate-button").click()
             deadline = time.time() + 20

@@ -14,7 +14,7 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "m52_handoff"
@@ -62,7 +62,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
         pytest.skip("system Chrome not available")
 
     data = tmp_path / "data"
-    source = write_tone(tmp_path / "source tone.wav", seconds=0.7)
+    source = write_tone(data / "uploads" / "source tone.wav", seconds=0.7)
     store = ProjectStore(data / "projects")
     project = store.create("M5.2 Handoff QA")
     track = project.tracks[0]
@@ -97,11 +97,13 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 page.goto(f"{base}/?m52-handoff={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".arrangement-view canvas", timeout=7000)
 
-                page.locator(".bdf-dock-pill").click()
-                page.wait_for_selector(".v2-drawer-tabs", timeout=4000)
-                page.locator(".v2-drawer-tabs button", has_text="Export").click()
+                # Stage 4A: the Studio drawer opens from the inspector nav, and the handoff panel starts collapsed.
+                open_studio_tab(page, "export")
                 page.wait_for_selector("[data-testid='handoff-panel']", timeout=5000)
                 panel = page.locator("[data-testid='handoff-panel']")
+                if panel.locator("[data-testid='handoff-expand-toggle']").get_attribute("aria-expanded") != "true":
+                    panel.locator("[data-testid='handoff-expand-toggle']").click()
+                panel.locator("[data-testid='handoff-directory-input']").wait_for(timeout=3000)
 
                 panel.locator("[data-testid='handoff-directory-input']").fill(str(handoff))
                 panel.locator("button", has_text="Use folder").click()
@@ -213,8 +215,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 assert not list(handoff.rglob("*.tmp"))
 
                 if page.locator('[data-testid="handoff-panel"]').count() == 0:
-                    page.locator(".bdf-dock-pill").click()
-                    page.locator(".v2-drawer-tabs button", has_text="Export").click()
+                    open_studio_tab(page, "export")
                     page.wait_for_selector('[data-testid="handoff-panel"]', timeout=4000)
 
                 # The handoff surface is bilingual and remains usable in a narrow
@@ -224,7 +225,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 page.set_viewport_size({"width": 1100, "height": 820})
                 panel = page.locator("[data-testid='handoff-panel']")
                 assert "DAW 交接" in panel.inner_text()
-                assert "监听热目录（仅通知）" in panel.inner_text()
+                assert "目录收到外部音频时提醒" in panel.inner_text()  # watch toggle label since Stage 4A
                 assert "导出工程交接包" in panel.inner_text()
                 assert panel.evaluate("el => el.scrollWidth - el.clientWidth") <= 2
                 page.screenshot(path=str(ARTIFACTS / "m52-handoff-export-panel.png"), full_page=True)

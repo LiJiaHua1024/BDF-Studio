@@ -99,8 +99,8 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
                     page.mouse.wheel(delta_x_per_step, 0)
                     page.wait_for_timeout(30)
 
-                # At default pxPerBeat=112, ppq=480: x = 64 + ((seek_target - scroll_target) / 480) * 112
-                seek_x = 64.0 + ((seek_target - scroll_target) / 480.0) * 112.0
+                # At default pxPerBeat=112, ppq=480: x = 74 + ((seek_target - scroll_target) / 480) * 112
+                seek_x = 74.0 + ((seek_target - scroll_target) / 480.0) * 112.0
                 page.mouse.click(box["x"] + seek_x, box["y"] + 12)
                 page.wait_for_selector(".v2-clip-title-btn strong", timeout=5000)
                 assert page.locator(".v2-clip-title-btn strong").inner_text().strip() == clips[0]["name"]
@@ -184,7 +184,7 @@ def test_demo_playback_keeps_pianoroll_notes_visible_and_clips_keyboard_canvas(t
                 page.reload(wait_until="networkidle")
                 page.wait_for_selector(".piano-roll-canvas", timeout=8000)
 
-                # Scroll right slightly so the note crosses x = KEY_WIDTH (64px)
+                # Scroll right slightly so the note crosses x = KEY_WIDTH (74px)
                 box = page.locator(".piano-roll-canvas").bounding_box()
                 assert box
                 page.mouse.move(box["x"] + 220, box["y"] + 160)
@@ -275,10 +275,11 @@ window.__TAURI_INTERNALS__ = {
                 assert page.evaluate("window.localStorage.getItem('bdf_studio_ui_zoom')") == "1.1"
                 assert page.evaluate("document.documentElement.style.zoom") == ""
 
-                # If native desktop_set_zoom fails/rejects, CSS zoom fallback engages cleanly
+                # If native desktop_set_zoom fails/rejects, CSS zoom fallback engages cleanly.
+                # The zoom ladder is 1.0 -> 1.1 -> 1.25 since 8b4d0cc4 (multi-DPI steps).
                 page.evaluate("window.__tauriZoomSupported = false")
                 page.keyboard.press("Control+Shift+Equal")
-                page.wait_for_function("document.documentElement.style.zoom === '1.2'", timeout=3000)
+                page.wait_for_function("document.documentElement.style.zoom === '1.25'", timeout=3000)
                 page.evaluate("window.__tauriZoomSupported = true")
 
                 page.keyboard.press("Control+0")

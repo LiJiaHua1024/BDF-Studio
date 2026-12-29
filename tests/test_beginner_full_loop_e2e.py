@@ -146,7 +146,7 @@ def test_beginner_full_loop_drawing_lyrics_render_and_playback_e2e(tmp_path: Pat
             canvas = page.locator(".piano-roll-canvas")
             box = canvas.bounding_box()
             assert box is not None
-            key_w = 64
+            key_w = 74
             ruler_h = 30
             row_h = 15
             px_per_beat = 112
@@ -266,7 +266,7 @@ def test_beginner_full_loop_drawing_lyrics_render_and_playback_e2e(tmp_path: Pat
             # 8. Double-click vocal clip in ArrangementView -> notes do NOT vanish & NO conflict banner
             arr_box = page.locator(".arrangement-view canvas").bounding_box()
             assert arr_box is not None
-            page.mouse.dblclick(arr_box["x"] + 64 + px_per_beat + 30, arr_box["y"] + 45)
+            page.mouse.dblclick(arr_box["x"] + px_per_beat + 30, arr_box["y"] + 45)
             page.wait_for_timeout(350)
             assert page.locator(".conflict-banner").count() == 0
             after_arr = httpx.get(f"{base}/api/projects/{project_id}", timeout=2.0, headers=loopback_auth_headers()).json()

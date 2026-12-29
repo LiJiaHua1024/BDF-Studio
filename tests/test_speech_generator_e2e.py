@@ -11,13 +11,13 @@ import pytest
 from bdf_studio.core.audio import read_audio
 from bdf_studio.core.models import Project
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "speech_generator_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -82,6 +82,7 @@ def test_speech_generator_playhead_browser(tmp_path):
                 page.wait_for_timeout(250)
 
                 open_studio_tab(page, "ai")
+                page.locator(".ai-accordion-head", has_text="Speech & Narration").click()
                 # M4.3 storyboard flow: import the @mention script into the table, then generate rows.
                 page.locator(".speech-script-import > .bdf-disclosure-summary").click()
                 page.locator(".speech-script-input").fill("@en_US-lessac-medium Hello from the browser. @zh_CN-huayan-medium 你好，浏览器。")
@@ -141,7 +142,7 @@ def test_speech_generator_playhead_browser(tmp_path):
                 page.reload(wait_until="networkidle")
                 page.wait_for_timeout(700)
                 open_studio_tab(page, "ai")
-                assert page.locator("text=Speech Generator").count() >= 1
+                assert page.locator(".ai-accordion-head", has_text="Speech & Narration").count() == 1
                 persisted = httpx.get(f"{base}/api/projects/{project.id}", timeout=3, headers=loopback_auth_headers()).json()
                 assert any(clip.get("label") == "Generated speech" for track in persisted["tracks"] for clip in track.get("clips", []))
                 overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")

@@ -78,10 +78,10 @@ def test_vocal_automation_clipboard_system_reload_validation_browser(tmp_path):
             assert pbox
 
             def x(tick):
-                return box['x'] + 64 + (tick / 480) * 112
+                return box['x'] + 74 + (tick / 480) * 112
 
             def seek(tick):
-                page.mouse.click(pbox['x'] + 58 + (tick / 480) * 112, pbox['y'] + 9)
+                page.mouse.click(pbox['x'] + 68 + (tick / 480) * 112, pbox['y'] + 9)
 
             # Shift-drag selects 0..480; copy writes a versioned exact lane payload.
             page.keyboard.down('Shift')

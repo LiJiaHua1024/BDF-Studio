@@ -119,7 +119,7 @@ def test_ai_instrument_articulation_browser_slice(tmp_path):
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             state = httpx.get(f"{base}/api/projects/{project_id}", headers=loopback_auth_headers()).json()
             assert state["tracks"][0]["midi_clips"][0]["notes"][0]["articulation"] == "pizzicato"
-            assert "continuous glissando/scoop" in page.locator(".midi-editor-truth").inner_text()
+            assert "Glissando and scoop render as continuous pitch contours through MIDI-DDSP" in (page.locator('select[aria-label="Articulation"]').get_attribute("title") or "")
 
             # The expanded bounded subset is user-visible and persists through the same
             # durable project path. Scoop is deterministic even for the first lane note;

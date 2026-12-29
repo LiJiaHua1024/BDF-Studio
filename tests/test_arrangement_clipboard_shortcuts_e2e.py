@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/arrangement_clipboard_shortcuts_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def x_for_tick(ticks: int) -> float:
@@ -155,8 +155,8 @@ def test_arrangement_ctrl_copy_paste_shortcuts_browser(tmp_path):
               audio: [], midi: 'corrupt', vocalRange: [], vocalWhole: null
             }))""")
             page.keyboard.press("Control+v")
-            page.wait_for_selector(".audio-tool-toast", timeout=3000)
-            assert "invalid BDF Studio arrangement data" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=3000)
+            assert "invalid BDF Studio arrangement data" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(next(t for t in saved["tracks"] if t["id"] == midi_track.id)["midi_clips"]) == 2
 

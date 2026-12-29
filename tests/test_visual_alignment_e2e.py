@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, show_global_lanes
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/visual_alignment_qa"
@@ -51,6 +51,7 @@ def test_ace_visual_alignment_layout_and_context_panel(tmp_path):
             results = {}
             for width, height, label in [(1400, 900, "wide"), (1120, 800, "narrow")]:
                 page = browser.new_page(viewport={"width": width, "height": height})
+                show_global_lanes(page)
                 errors = []
                 page.on("console", lambda message, errs=errors: errs.append(message.text) if message.type == "error" else None)
                 page.goto(base, wait_until="networkidle")
@@ -102,7 +103,8 @@ def test_ace_visual_alignment_layout_and_context_panel(tmp_path):
                 vocal = page.evaluate("""(() => ({
                   panelClass: document.querySelector('.right-panel')?.className || '',
                   renderVocalCount: document.querySelectorAll('.render-button').length,
-                  voiceVisible: document.body.innerText.includes('Zero-shot reference slot'),
+                  // Stage 4A replaced the voice card with the Singer & Voice reference-singer picker.
+                  voiceVisible: Boolean(document.querySelector('#inspector-voice .voice-select-wrap')?.getClientRects().length),
                 }))()""")
                 assert "vocal-track-panel" in vocal["panelClass"]
                 assert vocal["renderVocalCount"] == 1

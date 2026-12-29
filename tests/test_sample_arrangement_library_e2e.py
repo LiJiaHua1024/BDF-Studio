@@ -23,13 +23,13 @@ from bdf_studio.core.models import (
     ensure_track_vocal_clip_integrity,
 )
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sample_arrangement_library_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def write_fixture_wav(path: Path) -> None:
@@ -66,6 +66,14 @@ def _close_studio_drawer(page) -> None:
         page.evaluate("document.activeElement && document.activeElement.blur()")
         page.keyboard.press("Escape")
         page.locator(".studio-drawer-overlay").wait_for(state="detached", timeout=3000)
+
+
+def open_sample_save_form(page):
+    """Open the Library tab with its collapsed "Save as sample" form expanded."""
+    open_studio_tab(page, "library")
+    if page.locator(".sample-save-drawer").count() == 0:
+        page.locator(".sample-library-section .inspector-compact-toggle", has_text="Save as sample").click()
+    page.locator(".sample-save-drawer").wait_for()
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -126,7 +134,7 @@ def test_arrangement_range_sample_browser(tmp_path):
             page.wait_for_timeout(350)
             page.screenshot(path=str(ARTIFACTS / "01_arrangement_range_selected.png"), full_page=True)
 
-            open_studio_tab(page, "library")
+            open_sample_save_form(page)
             button = page.locator(".sample-save-range-button")
             button.scroll_into_view_if_needed()
             page.locator(".sample-name-input").fill("Browser Range Sample")
@@ -176,7 +184,7 @@ def test_arrangement_range_sample_browser(tmp_path):
             page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 110, steps=8)
             page.mouse.up()
             page.wait_for_timeout(250)
-            open_studio_tab(page, "library")
+            open_sample_save_form(page)
             page.locator(".sample-save-range-button").click()
             page.locator(".sample-message", has_text="multi-track/audio/video capture is not flattened").wait_for(timeout=3000)
             page.screenshot(path=str(ARTIFACTS / "04_mixed_audio_selection_rejected.png"), full_page=True)
@@ -189,7 +197,7 @@ def test_arrangement_range_sample_browser(tmp_path):
             page.mouse.move(box["x"] + x_for_tick(1680), box["y"] + 120, steps=5)
             page.mouse.up()
             page.wait_for_timeout(250)
-            open_studio_tab(page, "library")
+            open_sample_save_form(page)
             page.locator(".sample-save-range-button").click()
             page.locator(".sample-message", has_text="audio/video content is unsupported").wait_for(timeout=3000)
             page.screenshot(path=str(ARTIFACTS / "05_audio_only_selection_rejected.png"), full_page=True)

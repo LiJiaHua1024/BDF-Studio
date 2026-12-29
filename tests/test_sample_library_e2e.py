@@ -22,13 +22,13 @@ from bdf_studio.core.models import (
     ensure_track_vocal_clip_integrity,
 )
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "sample_library_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -44,6 +44,14 @@ def wait_health(base: str):
 
 def x_for_tick(ticks: int) -> float:
     return LABEL_WIDTH + (ticks / PPQ) * PX_PER_BEAT
+
+
+def open_sample_save_form(page):
+    """Open the Library tab with its collapsed "Save as sample" form expanded."""
+    open_studio_tab(page, "library")
+    if page.locator(".sample-save-drawer").count() == 0:
+        page.locator(".sample-library-section .inspector-compact-toggle", has_text="Save as sample").click()
+    page.locator(".sample-save-drawer").wait_for()
 
 
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
@@ -101,7 +109,7 @@ def test_local_sample_library_browser(tmp_path):
             page.mouse.click(box["x"] + x_for_tick(1920), box["y"] + 10)
             page.wait_for_timeout(250)
 
-            open_studio_tab(page, "library")
+            open_sample_save_form(page)
             source = page.locator(".sample-source-select")
             source.scroll_into_view_if_needed()
             assert "Browser Riff" in source.inner_text()
@@ -186,7 +194,7 @@ def test_local_sample_library_browser(tmp_path):
             page.reload(wait_until="networkidle")
             page.wait_for_timeout(700)
             open_studio_tab(page, "library")
-            assert page.locator("text=Local editable MIDI and vocal phrase sample library.").count() >= 1
+            assert page.locator("#inspector-library .panel-title", has_text="Sample clips").count() == 1
             overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert overflow <= 1
             page.screenshot(path=str(ARTIFACTS / "04_samples_deleted_insertions_persist.png"), full_page=True)

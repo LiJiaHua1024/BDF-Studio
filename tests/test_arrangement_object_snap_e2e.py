@@ -81,15 +81,15 @@ def test_arrangement_cross_track_object_snap_and_ctrl_bypass_browser(tmp_path):
             # 235px: raw movement is about 1007 ticks at 112px/beat, close to the
             # off-grid reference edge at tick 1000 but closer to that object than
             # the default 120-tick grid target at 960.
-            page.mouse.move(box["x"] + 80, box["y"] + 95)
+            page.mouse.move(box["x"] + 16, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 315, box["y"] + 95, steps=7)
+            page.mouse.move(box["x"] + 251, box["y"] + 95, steps=7)
             page.wait_for_timeout(120)
             guide_pixels = page.evaluate(
                 """() => {
                   const canvas = document.querySelector('.arrangement-view canvas')
                   const ctx = canvas.getContext('2d')
-                  const x = Math.round(64 + (1000 / 480) * 112)
+                  const x = Math.round((1000 / 480) * 112)
                   const data = ctx.getImageData(Math.max(0, x - 1), 28, 3, 118).data
                   let count = 0
                   for (let index = 0; index < data.length; index += 4) {
@@ -105,7 +105,7 @@ def test_arrangement_cross_track_object_snap_and_ctrl_bypass_browser(tmp_path):
                 """() => {
                   const canvas = document.querySelector('.arrangement-view canvas')
                   const ctx = canvas.getContext('2d')
-                  const x = Math.round(64 + (1000 / 480) * 112)
+                  const x = Math.round((1000 / 480) * 112)
                   const data = ctx.getImageData(Math.max(0, x - 1), 28, 3, 118).data
                   let count = 0
                   for (let index = 0; index < data.length; index += 4) {
@@ -121,10 +121,10 @@ def test_arrangement_cross_track_object_snap_and_ctrl_bypass_browser(tmp_path):
             assert moving["start_ticks"] == 1000, "cross-lane object edge must win over the default musical grid"
 
             # Ctrl/⌘ is a temporary exact-move bypass once the drag has started.
-            page.mouse.move(box["x"] + 325, box["y"] + 95)
+            page.mouse.move(box["x"] + 261, box["y"] + 95)
             page.mouse.down()
             page.keyboard.down("Control")
-            page.mouse.move(box["x"] + 335, box["y"] + 95, steps=4)
+            page.mouse.move(box["x"] + 271, box["y"] + 95, steps=4)
             page.mouse.up()
             page.keyboard.up("Control")
             page.wait_for_timeout(650)

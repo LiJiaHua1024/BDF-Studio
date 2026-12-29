@@ -90,7 +90,7 @@ def _open_project(page, base: str, pid: str) -> None:
     page.add_init_script(
         """
         window.localStorage.setItem('bdf_studio_ui_locale', 'en');
-        window.localStorage.setItem('bdf_studio_first_run_welcome_dismissed_v1', '1');
+        window.localStorage.setItem('bdf_studio_first_run_template_welcome_dismissed', '1');
         window.localStorage.setItem('bdf_studio_global_tracks', 'on');
         """
     )
@@ -142,8 +142,8 @@ def test_tempo_lane_and_chord_lane_real_browser_e2e(studio_server: str):
         tbox = tempo_canvas.bounding_box()
         assert tbox is not None
 
-        # Left-click on tempo lane right of LABEL_WIDTH (64) to create & select a tempo point
-        page.mouse.click(tbox["x"] + 160, tbox["y"] + tbox["height"] * 0.5)
+        # Left-click on tempo lane right of its label column (196px) to create & select a tempo point
+        page.mouse.click(tbox["x"] + 292, tbox["y"] + tbox["height"] * 0.5)
         tempo_editor = page.locator(".tempo-editor")
         tempo_editor.wait_for(state="visible", timeout=5000)
         bpm_input = tempo_editor.locator("input").nth(1)
@@ -176,8 +176,8 @@ def test_tempo_lane_and_chord_lane_real_browser_e2e(studio_server: str):
         cbox = chord_canvas.bounding_box()
         assert cbox is not None
 
-        # Double-click on empty chord lane right of LABEL_WIDTH (64)
-        click_x = cbox["x"] + 160
+        # Double-click on empty chord lane right of its label column (196px)
+        click_x = cbox["x"] + 292
         click_y = cbox["y"] + cbox["height"] * 0.5
         page.mouse.dblclick(click_x, click_y)
 
@@ -262,14 +262,14 @@ def test_arrangement_view_real_browser_ripple_delete_and_undo(studio_server: str
         abox = arr_canvas.bounding_box()
         assert abox is not None
 
-        # Verify playhead overlay never intrudes into LABEL_WIDTH (64px)
+        # Verify playhead overlay never intrudes into the track rail left of the canvas
         playhead = page.locator(".arrangement-playhead-overlay")
         if playhead.is_visible():
             pbox = playhead.bounding_box()
-            assert pbox is not None and pbox["x"] >= abox["x"] + 63.0
+            assert pbox is not None and pbox["x"] >= abox["x"] - 1.0
 
-        # Right-click clip-1 on track index 1 (LABEL_WIDTH=64, RULER_HEIGHT=24, ROW_HEIGHT=62)
-        clip1_x = abox["x"] + 64 + 40
+        # Right-click clip-1 on track index 1 (LABEL_WIDTH=0, RULER_HEIGHT=24, ROW_HEIGHT=62)
+        clip1_x = abox["x"] + 40
         clip1_y = abox["y"] + 24 + 62 + 31
         page.mouse.click(clip1_x, clip1_y, button="right")
 

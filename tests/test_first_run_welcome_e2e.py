@@ -59,7 +59,11 @@ def test_first_run_template_wizard_browser(tmp_path):
             assert "Chinese Pentatonic Arrangement" in text
             assert "Electronic Four-on-the-Floor" in text
             assert "SATB A Cappella" in text
-            assert "offline local workflow" in text
+            # Stage 4A dropped the CC0/offline licence footer; the dialog now explains the starting point
+            # and is a real modal over a backdrop. Template provenance is still asserted on the created project below.
+            assert "Choose a clean starting point to begin arranging." in text
+            assert card.get_attribute("aria-modal") == "true"
+            assert page.locator(".first-run-welcome-backdrop").count() == 1
             page.screenshot(path=str(ARTIFACTS / "01_first_run_english.png"), full_page=True)
 
             page.locator(".first-run-welcome-close").click()

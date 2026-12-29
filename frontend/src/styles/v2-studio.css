@@ -7168,11 +7168,11 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   gap: 3px;
 }
 
-.track-list.v2-track-headers .rail-menu-popover {
+.track-list.v2-track-rail.track-header-panel .rail-menu-popover {
   left: calc(var(--bdf-track-header-w, 196px) + 6px);
 }
 
-.track-list.v2-track-headers .voice-library-popover {
+.track-list.v2-track-rail.track-header-panel .voice-library-popover {
   left: calc(var(--bdf-track-header-w, 196px) + 6px);
 }
 
@@ -7391,7 +7391,7 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 .track-header-resizer {
   position: absolute;
   top: 0;
-  right: -3px;
+  right: 0;
   bottom: 0;
   width: 6px;
   cursor: col-resize;
@@ -8843,6 +8843,26 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  height: auto;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.channel-io-popover .mixer-input-inline .bdf-select,
+.channel-io-popover .mixer-input-inline .mixer-midi-channel,
+.channel-io-popover .mixer-input-inline .mixer-midi-mode,
+.channel-io-popover .mixer-input-inline .mixer-audio-channel {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+
+.channel-io-popover .mixer-input-inline .mixer-midi-connect-button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mixer-loudness-sidecard {
@@ -9033,6 +9053,17 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   border-bottom-color: #f1f5f9;
   color: #ffffff;
   font-weight: 600;
+}
+
+@media (max-width: 1120px) and (min-width: 960px) {
+  .right-panel.studio-drawer .inspector-nav.v2-drawer-tabs {
+    padding: 0 4px;
+    gap: 0;
+  }
+  .right-panel.studio-drawer .inspector-nav.v2-drawer-tabs button {
+    padding: 0 4px;
+    font-size: 11px;
+  }
 }
 
 .right-panel.studio-drawer .inspector-nav.v2-drawer-tabs .v2-tab-dot {

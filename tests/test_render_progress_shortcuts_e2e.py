@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "render_progress_shortcuts_qa"
@@ -96,7 +96,7 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
         ppq = state["ppq"]
         expected_regions = [
             {
-                "x": 64 + (clip["start_ticks"] / ppq) * 112,
+                "x": (clip["start_ticks"] / ppq) * 112,
                 "y": 27.0,
                 "w": max(10.0, (clip["duration_ticks"] / ppq) * 112),
                 "h": 56.0,
@@ -208,10 +208,10 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
             loop_row = page.locator('[data-action-id="transport.toggle-loop"]')
             loop_row.get_by_role("button", name="Customize", exact=True).click()
             page.keyboard.press("Control+Alt+l")
-            assert "Ctrl/⌘+Alt+L" in loop_row.inner_text()
+            assert "Ctrl+Alt+L" in loop_row.inner_text()
             loop_row.get_by_role("button", name="Apply", exact=True).click()
             assert custom_badge_count(loop_row) == 1
-            assert "Ctrl/⌘+Alt+L" in loop_row.inner_text()
+            assert "Ctrl+Alt+L" in loop_row.inner_text()
             mixer_row = page.locator('[data-action-id="mixer.toggle"]')
             mixer_row.get_by_role("button", name="Customize", exact=True).click()
             page.keyboard.press("Control+Alt+m")
@@ -239,13 +239,13 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
             page.keyboard.press("Shift+Slash")
             page.wait_for_selector(".shortcut-help-modal", timeout=4000)
             loop_row = page.locator('[data-action-id="transport.toggle-loop"]')
-            assert "Ctrl/⌘+Alt+L" in loop_row.inner_text()
+            assert "Ctrl+Alt+L" in loop_row.inner_text()
             assert custom_badge_count(loop_row) == 1
             mixer_row = page.locator('[data-action-id="mixer.toggle"]')
-            assert "Ctrl/⌘+Alt+M" in mixer_row.inner_text()
+            assert "Ctrl+Alt+M" in mixer_row.inner_text()
             assert custom_badge_count(mixer_row) == 1
             loop_row.get_by_role("button", name="Reset", exact=True).click()
-            assert "Ctrl/⌘+Alt+L" not in loop_row.inner_text()
+            assert "Ctrl+Alt+L" not in loop_row.inner_text()
             assert "L" in loop_row.inner_text()
             page.keyboard.press("Escape")
             page.wait_for_selector(".shortcut-help-modal", state="detached", timeout=4000)
@@ -265,6 +265,7 @@ def test_clip_render_progress_waveform_and_shortcut_center_browser_slice(tmp_pat
             mixer_row = page.locator('[data-action-id="mixer.toggle"]')
             assert custom_badge_count(mixer_row) == 1
             page.locator(".shortcut-reset-all").click()
+            page.locator('[data-testid="daw-dialog-confirm"]').click()
             assert custom_badge_count(mixer_row) == 0
             assert page.evaluate("window.localStorage.getItem('bdf_studio_shortcut_overrides_v1')") is None
             page.keyboard.press("Escape")

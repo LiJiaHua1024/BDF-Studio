@@ -62,13 +62,13 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             assert box
 
             # Top-corner fade handles: half a beat inward on both sides of the first-row clip.
-            page.mouse.move(box["x"] + 64, box["y"] + 29)
+            page.mouse.move(box["x"], box["y"] + 51)
             page.mouse.down()
-            page.mouse.move(box["x"] + 120, box["y"] + 29, steps=4)
+            page.mouse.move(box["x"] + 56, box["y"] + 51, steps=4)
             page.mouse.up()
-            page.mouse.move(box["x"] + 512, box["y"] + 29)
+            page.mouse.move(box["x"] + 448, box["y"] + 51)
             page.mouse.down()
-            page.mouse.move(box["x"] + 456, box["y"] + 29, steps=4)
+            page.mouse.move(box["x"] + 392, box["y"] + 51, steps=4)
             page.mouse.up()
             clip = {"fade_in_ticks": 0, "fade_out_ticks": 0}
             for _ in range(30):
@@ -105,7 +105,7 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             assert any(item["first"] < 0.01 and item["middle"] > 0.2 for item in curves)
 
             # Coincident overlap handles form one complementary crossfade handle rather than
-            # making the lower outgoing clip unreachable. At 120 BPM 1440 ticks is x=400.
+            # making the lower outgoing clip unreachable. At 120 BPM 1440 ticks is x=336.
             first_id = next(item["id"] for item in saved["tracks"][0]["midi_clips"] if item["name"] == "First")
             second_id = next(item["id"] for item in saved["tracks"][0]["midi_clips"] if item["name"] == "Second")
             for clip_id in (first_id, second_id):
@@ -115,9 +115,9 @@ def test_midi_clip_fades_and_crossfade_browser_workflow(tmp_path):
             page.wait_for_timeout(700)
             box = page.locator(".arrangement-view canvas").bounding_box()
             assert box
-            page.mouse.move(box["x"] + 400, box["y"] + 29)
+            page.mouse.move(box["x"] + 336, box["y"] + 51)
             page.mouse.down()
-            page.mouse.move(box["x"] + 456, box["y"] + 29, steps=4)
+            page.mouse.move(box["x"] + 392, box["y"] + 51, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()

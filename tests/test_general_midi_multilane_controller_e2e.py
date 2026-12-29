@@ -8,12 +8,16 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_midi_clip_actions, loopback_auth_headers
+from tests.browser_utils import (
+    default_browser_executable,
+    loopback_auth_headers,
+    open_midi_clip_actions,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 PPQ = 480
 PX_PER_BEAT = 112
-KEY_WIDTH = 58
+KEY_WIDTH = 74
 
 
 def wait_health(base: str):
@@ -112,13 +116,13 @@ def test_general_midi_multilane_controller_marquee_clipboard_move_delete_and_lay
             # Project-level visibility, order, and height are editable and survive reload.
             initial_pitch_center_y = ebox["y"] + ebox["height"] - 78 - 46
             page.mouse.click(ebox["x"] + 90, initial_pitch_center_y)
-            open_midi_clip_actions(page).get_by_role("button", name="Lane up").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Lane up").click()
             page.wait_for_timeout(180)
-            open_midi_clip_actions(page).get_by_role("button", name="Lane taller").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Lane taller").click()
             page.wait_for_timeout(300)
             reordered_velocity_center_y = ebox["y"] + ebox["height"] - 78 - 32
             page.mouse.click(ebox["x"] + 90, reordered_velocity_center_y)
-            open_midi_clip_actions(page).get_by_role("button", name="Remove lane").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Remove lane").click()
 
             def final_layout():
                 state, _ = state_clip()

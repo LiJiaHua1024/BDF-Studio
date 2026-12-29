@@ -117,7 +117,7 @@ def test_frontend_en_zh_i18n_switch_persistence_and_layout(tmp_path):
                 assert expected_tab in tabs_text
             page.click(".v2-drawer-tabs button:nth-child(3)")
             assert "AI 音乐工坊" in page.locator(".studio-drawer-body").inner_text()
-            assert "上传干声/参考音频源" in page.locator(".studio-drawer-body").inner_text()
+            assert "上传源音频" in page.locator(".studio-drawer-body").inner_text()  # Stage 4A: "Upload source" button
             page.click(".v2-drawer-tabs button:nth-child(6)")
             assert "导出" in page.locator(".studio-drawer-body").inner_text()
             page.click(".studio-drawer-close")

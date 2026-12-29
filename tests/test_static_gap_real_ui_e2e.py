@@ -27,7 +27,7 @@ _HTTP = httpx.Client(trust_env=False, timeout=30.0)
 
 PPQ = 480
 PX_PER_BEAT = 112
-KEY_WIDTH = 64
+KEY_WIDTH = 74
 RULER_HEIGHT = 30
 ROW_HEIGHT = 15
 TOP_PITCH = 79
@@ -76,7 +76,7 @@ def _poll_project(base: str, project_id: str, predicate, *, label: str, timeout_
 
 
 def _open_project(page, base: str, project_id: str) -> None:
-    page.add_init_script("localStorage.setItem('bdf_studio.welcomeDismissed', '1'); localStorage.setItem('bdfStudio.welcomeDismissed', '1');")
+    page.add_init_script("localStorage.setItem('bdf_studio_first_run_template_welcome_dismissed', '1'); localStorage.setItem('bdf_studio_enable_flash', 'on');")
     page.goto(f"{base}/?project={project_id}", wait_until="domcontentloaded", timeout=20000)
     page.locator(".flash-dock-button").wait_for(state="visible", timeout=15000)
     page.locator(".save-state").wait_for(state="attached", timeout=15000)
@@ -167,6 +167,12 @@ def test_flash_score_panel_real_browser_draft_validation_download_and_double_sub
                 content_type="application/json",
                 body=json.dumps(
                     {
+                        # Match the real /api/flash/status contract (AceMusicFlashClient.status): the panel
+                        # gates Generate on `available` since 649d49d2.
+                        "available": True,
+                        "readiness": "ready",
+                        "busy": False,
+                        "queued_count": 0,
                         "configured": True,
                         "reachable": True,
                         "ready": True,

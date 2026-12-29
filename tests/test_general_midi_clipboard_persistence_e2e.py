@@ -8,7 +8,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_midi_clip_actions, loopback_auth_headers
+from tests.browser_utils import (
+    default_browser_executable,
+    loopback_auth_headers,
+    open_midi_clip_actions,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/general_midi_clipboard_qa"
@@ -83,7 +87,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
-            key_width = 58
+            key_width = 74
             px_per_beat = 112
             ppq = 480
             ruler_height = 26
@@ -175,7 +179,7 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
             assert ebox
             page.evaluate("() => navigator.clipboard.writeText('plain external text')")
             page.mouse.click(editor_x(1440), ebox["y"] + 9)
-            open_midi_clip_actions(page).get_by_role("button", name="Paste notes").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Paste notes").click()
             deadline = time.time() + 5
             while time.time() < deadline and len(state_clip()["notes"]) != 6:
                 time.sleep(0.12)
@@ -189,6 +193,9 @@ def test_general_midi_clipboard_system_reload_and_validation_browser(tmp_path):
               application: 'bdf-studio', kind: 'bdf-studio-general-midi-clipboard', version: 1,
               focus: 'note', note: {spanTicks: 'corrupt', notes: []}, controller: null
             }))""")
+            # The single-column actions menu overlaps the arrangement; bring the pointer back over
+            # an empty part of the editor so the editor (not the arrangement) owns the paste.
+            page.mouse.move(ebox["x"] + ebox["width"] - 40, ebox["y"] + 60)
             page.keyboard.press("Control+v")
             page.wait_for_selector(".midi-clipboard-error", timeout=3000)
             assert "invalid BDF Studio MIDI data" in page.locator(".midi-clipboard-error").inner_text()

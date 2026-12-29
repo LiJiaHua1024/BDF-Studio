@@ -550,6 +550,7 @@ export default function SubWindowApp(props: Props) {
             reading: emptySyncedLoudnessReading(),
             at: performance.now(),
           }
+          window.dispatchEvent(new Event('bdf-loudness-reset'))
         }
         return
       }
@@ -1029,6 +1030,7 @@ export default function SubWindowApp(props: Props) {
     if (!projectId) return
     loudnessResetPendingRef.current = true
     syncedLoudnessRef.current = { projectId, reading: emptySyncedLoudnessReading(), at: performance.now() }
+    window.dispatchEvent(new Event('bdf-loudness-reset'))
     syncChannelRef.current?.post({ type: 'loudness_reset', projectId })
   }, [])
 
@@ -1319,6 +1321,7 @@ export default function SubWindowApp(props: Props) {
           <MixerPanel
             isSubWindow
             project={project}
+            playing={transport.playing}
             selectedTrackId={selectedTrackId}
             onSelect={selectTrack}
             onPatchTrack={patchTrack}

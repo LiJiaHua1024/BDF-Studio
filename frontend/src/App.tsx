@@ -1678,6 +1678,7 @@ export default function App() {
     playback.current.loudness = { ...emptyLoudnessReading(), available: playback.current.loudness.available, exact48k: playback.current.loudness.exact48k, sampleRate: playback.current.loudness.sampleRate }
     const projectId = projectRef.current?.id
     if (projectId) syncChannelRef.current?.post({ type: 'loudness_reset_applied', projectId })
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('bdf-loudness-reset'))
   }, [])
   const playbackSnapshotRef = useRef('')
   const playbackRebuildTimer = useRef<number | null>(null)
@@ -6456,9 +6457,8 @@ export default function App() {
         }
         return
       }
-      const isInteractiveButton = Boolean(target?.closest?.('button, [role="button"], [role="menuitem"], summary'))
-      if (matchesShortcut(event, 'transport.continue-play') && !isInteractiveButton) { event.preventDefault(); continuePlayToggle() }
-      else if (matchesShortcut(event, 'transport.play-pause') && !isInteractiveButton) { event.preventDefault(); playToggle() }
+      if (matchesShortcut(event, 'transport.continue-play')) { event.preventDefault(); continuePlayToggle() }
+      else if (matchesShortcut(event, 'transport.play-pause')) { event.preventDefault(); playToggle() }
       if (matchesShortcut(event, 'transport.back-to-start') && !target?.closest?.('button, [role="dialog"]')) { event.preventDefault(); backToStart() }
       if (matchesShortcut(event, 'transport.toggle-loop')) { event.preventDefault(); toggleLoop() }
       if (matchesShortcut(event, 'mixer.toggle')) { event.preventDefault(); toggleMixer() }

@@ -133,7 +133,8 @@ def test_new_video_subwindow_receives_current_paused_transport_snapshot(tmp_path
                 main.on("pageerror", lambda err: errors.append(str(err)))
                 main.goto(base, wait_until="networkidle")
                 main.wait_for_selector(".arrangement-view canvas", timeout=8000)
-                main.locator(".arrangement-view canvas").first.click(position={"x": 288, "y": 10})
+                # Two beats into the ruler: x = 2 * 112px (the 64px label gutter was removed in Stage 4A).
+                main.locator(".arrangement-view canvas").first.click(position={"x": 224, "y": 10})
                 main.wait_for_timeout(250)
                 assert main.locator(".position-readout strong").inner_text() == "1.3.1"
 

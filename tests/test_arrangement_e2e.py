@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 import time
@@ -82,7 +83,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
                 """() => {
                   const canvas = document.querySelector('.arrangement-view canvas')
                   const ctx = canvas.getContext('2d')
-                  const data = ctx.getImageData(75, 120, 420, 15).data
+                  const data = ctx.getImageData(11, 120, 420, 15).data
                   let count = 0
                   for (let i = 0; i < data.length; i += 4) {
                     const darkStroke = data[i] < 80 && data[i + 1] < 100 && data[i + 2] < 90
@@ -95,9 +96,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert waveform_pixels > 80  # decoded waveform strokes inside the clip interior
 
             # BGM is the second row; dragging 100px at 112px/beat snaps to +480 ticks.
-            page.mouse.move(box["x"] + 220, box["y"] + 95)
+            page.mouse.move(box["x"] + 156, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 320, box["y"] + 95, steps=5)
+            page.mouse.move(box["x"] + 256, box["y"] + 95, steps=5)
             page.mouse.up()
             saved = {}
             for _ in range(30):
@@ -125,22 +126,26 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert starts and abs((starts[0]["when"] - starts[0]["now"]) - 0.5) < 0.2
             assert starts[0]["offset"] == 0
 
-            page.mouse.move(box["x"] + 320, box["y"] + 95)
+            page.mouse.move(box["x"] + 256, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 220, box["y"] + 95, steps=5)
+            page.mouse.move(box["x"] + 156, box["y"] + 95, steps=5)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][1]["clips"][0]["start_ticks"] == 0
 
-            # Drag clip fade handles on the top edge: half a beat inward on both sides.
-            page.mouse.move(box["x"] + 64, box["y"] + 95)
+            # Drag clip fade handles on the clip body top edge: half a beat inward on both sides.
+            # Stage 4A draws the handles below the 19px clip header (rowY + 22 + 2).
+            box = page.locator(".arrangement-view canvas").bounding_box()
+            assert box
+            fade_y = box["y"] + 86 + 27
+            page.mouse.move(box["x"], fade_y)
             page.mouse.down()
-            page.mouse.move(box["x"] + 120, box["y"] + 95, steps=4)
+            page.mouse.move(box["x"] + 56, fade_y, steps=4)
             page.mouse.up()
-            page.mouse.move(box["x"] + 512, box["y"] + 95)
+            page.mouse.move(box["x"] + 448, fade_y)
             page.mouse.down()
-            page.mouse.move(box["x"] + 456, box["y"] + 95, steps=4)
+            page.mouse.move(box["x"] + 392, fade_y, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -148,20 +153,20 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert (clip["fade_in_ticks"], clip["fade_out_ticks"]) == (240, 240)
 
             # The visible inner endpoint of the fade slope is itself draggable.
-            page.mouse.move(box["x"] + 120, box["y"] + 95)
+            page.mouse.move(box["x"] + 56, fade_y)
             page.mouse.down()
-            page.mouse.move(box["x"] + 176, box["y"] + 95, steps=3)
+            page.mouse.move(box["x"] + 112, fade_y, steps=3)
             page.mouse.up()
             page.wait_for_timeout(450)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][1]["clips"][0]["fade_in_ticks"] == 480
-            page.mouse.move(box["x"] + 176, box["y"] + 95)
+            page.mouse.move(box["x"] + 112, fade_y)
             page.mouse.down()
-            page.mouse.move(box["x"] + 120, box["y"] + 95, steps=3)
+            page.mouse.move(box["x"] + 56, fade_y, steps=3)
             page.mouse.up()
             page.wait_for_timeout(450)
 
-            page.mouse.click(box["x"] + 220, box["y"] + 95, button="right")
+            page.mouse.click(box["x"] + 156, box["y"] + 95, button="right")
             page.get_by_role("button", name="Open audio editor").click()
             gain_input = page.locator(".audio-clip-editor-controls input").first
             gain_input.fill("-6")
@@ -174,7 +179,8 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert saved["tracks"][1]["clips"][0]["gain_db"] == -6
             gain_input.fill("0")
             page.get_by_role("button", name="Close").click()
-            page.mouse.click(box["x"] + 40, box["y"] + 95)
+            # The BGM row label now lives in the track rail beside the canvas.
+            page.locator(f'[data-track-id="{bgm.id}"] .track-name').first.click()
 
             page.locator('button[title="Stop"]').click()
             page.wait_for_timeout(100)
@@ -195,17 +201,17 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert page.evaluate("() => window.__bdfStudioRampCount") >= 2
 
             # Trim the right edge inward by one beat, then the left edge inward by one beat.
-            page.mouse.move(box["x"] + 512, box["y"] + 120)
+            page.mouse.move(box["x"] + 448, box["y"] + 120)
             page.mouse.down()
-            page.mouse.move(box["x"] + 400, box["y"] + 120, steps=4)
+            page.mouse.move(box["x"] + 336, box["y"] + 120, steps=4)
             page.mouse.up()
             page.wait_for_timeout(500)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert saved["tracks"][1]["clips"][0]["duration_ticks"] == 1440
 
-            page.mouse.move(box["x"] + 64, box["y"] + 120)
+            page.mouse.move(box["x"], box["y"] + 120)
             page.mouse.down()
-            page.mouse.move(box["x"] + 176, box["y"] + 120, steps=4)
+            page.mouse.move(box["x"] + 112, box["y"] + 120, steps=4)
             page.mouse.up()
             page.wait_for_timeout(500)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -213,7 +219,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert (clip["start_ticks"], clip["offset_ticks"], clip["duration_ticks"]) == (480, 480, 960)
 
             # Splitting at the center preserves source-time continuity across the two clips.
-            page.mouse.click(box["x"] + 288, box["y"] + 95, button="right")
+            page.mouse.click(box["x"] + 224, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Split at cursor").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -252,9 +258,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
 
             # Drag the second clip half a beat backward so it overlaps the first.
             # The overlap is automatically rendered as an equal-power crossfade.
-            page.mouse.move(box["x"] + 320, box["y"] + 95)
+            page.mouse.move(box["x"] + 256, box["y"] + 95)
             page.mouse.down()
-            page.mouse.move(box["x"] + 264, box["y"] + 95, steps=4)
+            page.mouse.move(box["x"] + 200, box["y"] + 95, steps=4)
             page.mouse.up()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -264,7 +270,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
                 """() => {
                   const canvas = document.querySelector('.arrangement-view canvas')
                   const ctx = canvas.getContext('2d')
-                  const data = ctx.getImageData(232, 116, 56, 26).data
+                  const data = ctx.getImageData(168, 116, 56, 26).data
                   let count = 0
                   for (let i = 0; i < data.length; i += 4) {
                     if (data[i] < 150 && data[i + 1] > 120 && data[i + 2] > 160) count++
@@ -292,9 +298,9 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert page.evaluate("() => window.__bdfStudioRampCount") >= 10
 
             # Clip context operations copy/paste across empty space, duplicate, and delete.
-            page.mouse.click(box["x"] + 300, box["y"] + 95, button="right")
+            page.mouse.click(box["x"] + 236, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Copy").click()
-            page.mouse.click(box["x"] + 620, box["y"] + 95, button="right")
+            page.mouse.click(box["x"] + 556, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Paste copied part at cursor").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -304,7 +310,7 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert pasted["start_ticks"] == 2400
             assert (pasted["offset_ticks"], pasted["duration_ticks"]) == (960, 480)
 
-            page.mouse.click(box["x"] + 680, box["y"] + 95, button="right")
+            page.mouse.click(box["x"] + 616, box["y"] + 95, button="right")
             page.locator(".arrangement-context-menu button", has_text="Duplicate").click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
@@ -312,8 +318,8 @@ def test_arrangement_decodes_waveform_and_drags_audio_clip_independently(tmp_pat
             assert len(clips) == 4
             assert clips[-1]["start_ticks"] == 2880
 
-            page.mouse.click(box["x"] + 792, box["y"] + 95, button="right")
-            page.locator(".arrangement-context-menu").get_by_role("button", name="Delete", exact=True).click()
+            page.mouse.click(box["x"] + 728, box["y"] + 95, button="right")
+            page.locator(".arrangement-context-menu").get_by_role("button", name=re.compile(r"^Delete\b")).click()
             page.wait_for_timeout(650)
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert len(saved["tracks"][1]["clips"]) == 3
@@ -368,9 +374,9 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
 
             # Double-click two empty Vocal Track regions. ACE documents empty-lane
             # double-click creation; one-bar default length is an explicit BDF Studio choice.
-            page.mouse.dblclick(arrangement["x"] + 300, arrangement["y"] + 41)
+            page.mouse.dblclick(arrangement["x"] + 236, arrangement["y"] + 41)
             page.wait_for_timeout(600)
-            page.mouse.dblclick(arrangement["x"] + 800, arrangement["y"] + 41)
+            page.mouse.dblclick(arrangement["x"] + 736, arrangement["y"] + 41)
             page.wait_for_timeout(700)
             clips = state()["tracks"][0].get("vocal_clips") or []
             assert len(clips) == 2
@@ -396,16 +402,16 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
                     page.wait_for_timeout(100)
                 page.keyboard.press("Escape")
 
-            create_note(800)
+            create_note(810)
             notes = state()["tracks"][0]["notes"]
             assert len(notes) == 1
             assert notes[0]["clip_id"] == second_clip["id"]
 
             # Re-open the first clip and create a note there; membership follows the
             # durable clip rather than becoming a track-global pseudo-group.
-            page.mouse.dblclick(arrangement["x"] + 330, arrangement["y"] + 41)
+            page.mouse.dblclick(arrangement["x"] + 266, arrangement["y"] + 41)
             page.wait_for_timeout(500)
-            create_note(330, y=143)
+            create_note(340, y=143)
             notes = sorted(state()["tracks"][0]["notes"], key=lambda note: note["start_ticks"])
             assert len(notes) == 2
             assert notes[0]["clip_id"] == first_clip["id"]
@@ -416,7 +422,7 @@ def test_vocal_clip_creation_and_editor_membership_browser_slice(tmp_path):
 
             # Active-clip bulk editing is a safety boundary: Ctrl+A/Delete in the
             # second clip must not invisibly select/delete the first clip's note.
-            page.mouse.dblclick(arrangement["x"] + 800, arrangement["y"] + 41)
+            page.mouse.dblclick(arrangement["x"] + 736, arrangement["y"] + 41)
             page.wait_for_timeout(500)
             page.keyboard.press("Control+a")
             page.keyboard.press("Delete")
@@ -476,7 +482,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             arrangement = page.locator(".arrangement-view canvas").first.bounding_box()
             assert arrangement
 
-            page.mouse.dblclick(arrangement["x"] + 300, arrangement["y"] + 41)
+            page.mouse.dblclick(arrangement["x"] + 236, arrangement["y"] + 41)
             clips = []
             for _ in range(30):
                 clips = state()["tracks"][0].get("vocal_clips") or []
@@ -489,7 +495,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             piano = page.locator(".piano-roll-canvas").bounding_box()
             assert piano
-            x = piano["x"] + 330
+            x = piano["x"] + 340
             y = piano["y"] + 128
             page.mouse.move(x, y)
             page.mouse.down()
@@ -507,9 +513,9 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
 
             # Horizontal body drag moves the durable boundary and member notes by the
             # same committed delta in one operation.
-            page.mouse.move(arrangement["x"] + 330, arrangement["y"] + 38)
+            page.mouse.move(arrangement["x"] + 266, arrangement["y"] + 38)
             page.mouse.down()
-            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 38, steps=6)
+            page.mouse.move(arrangement["x"] + 366, arrangement["y"] + 38, steps=6)
             page.mouse.up()
             page.wait_for_timeout(700)
             moved_state = state()["tracks"][0]
@@ -522,9 +528,9 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
 
             # Vertical drag transfers the same durable clip and its member notes to
             # the next vocal lane rather than copying or orphaning them.
-            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 38)
+            page.mouse.move(arrangement["x"] + 366, arrangement["y"] + 38)
             page.mouse.down()
-            page.mouse.move(arrangement["x"] + 430, arrangement["y"] + 110, steps=6)
+            page.mouse.move(arrangement["x"] + 366, arrangement["y"] + 110, steps=6)
             page.mouse.up()
             page.wait_for_timeout(800)
             lanes = state()["tracks"]
@@ -537,7 +543,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert lanes[1]["notes"][0]["start_ticks"] == moved_note["start_ticks"]
 
             # The clip context menu exposes real clip color state, not a dead swatch.
-            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 117, button="right")
+            page.mouse.click(arrangement["x"] + 366, arrangement["y"] + 117, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
             assert page.locator(".arrangement-context-menu button", has_text="Open vocal editor").count() == 1
             page.locator(".clip-color-menu .track-color-swatch").first.click()
@@ -545,12 +551,12 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert state()["tracks"][1]["vocal_clips"][0]["color"] == "#7c5cff"
 
             # Deactivation is a real durable clip state, not only a gray paint job.
-            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 117, button="right")
+            page.mouse.click(arrangement["x"] + 366, arrangement["y"] + 117, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
             page.locator(".arrangement-context-menu button", has_text="Deactivate clip").click()
             page.wait_for_timeout(600)
             assert state()["tracks"][1]["vocal_clips"][0]["disabled"] is True
-            page.mouse.click(arrangement["x"] + 430, arrangement["y"] + 117, button="right")
+            page.mouse.click(arrangement["x"] + 366, arrangement["y"] + 117, button="right")
             page.wait_for_selector(".arrangement-context-menu", timeout=3000)
             page.locator(".arrangement-context-menu button", has_text="Activate clip").click()
             page.wait_for_timeout(600)
@@ -559,7 +565,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             # Empty durable boundaries may not overlap either. This is BDF Studio's
             # explicit bounded interpretation because ACE does not document an
             # overlap playback winner for vocal clips.
-            page.mouse.dblclick(arrangement["x"] + 140, arrangement["y"] + 41)
+            page.mouse.dblclick(arrangement["x"] + 76, arrangement["y"] + 41)
             for _ in range(30):
                 if len(state()["tracks"][0].get("vocal_clips") or []) == 1:
                     break
@@ -567,11 +573,11 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             assert len(state()["tracks"][0].get("vocal_clips") or []) == 1
             # A candidate starting just before that clip but extending into it is
             # rejected rather than selecting a nonexistent clip.
-            page.mouse.dblclick(arrangement["x"] + 70, arrangement["y"] + 41)
+            page.mouse.dblclick(arrangement["x"] + 6, arrangement["y"] + 41)
             page.wait_for_timeout(450)
             assert len(state()["tracks"][0].get("vocal_clips") or []) == 1
-            assert page.locator(".audio-tool-toast", has_text="cannot overlap").count() == 1
-            page.mouse.dblclick(arrangement["x"] + 900, arrangement["y"] + 41)
+            assert page.locator(".clip-tool-error", has_text="cannot overlap").count() == 1
+            page.mouse.dblclick(arrangement["x"] + 836, arrangement["y"] + 41)
             empty_clips = []
             for _ in range(30):
                 empty_clips = sorted(state()["tracks"][0].get("vocal_clips") or [], key=lambda item: item["start_ticks"])
@@ -586,7 +592,7 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
             # the empty durable shell into clear space commits through the backend.
             canvas = page.locator(".arrangement-view canvas").first
             resize_x = None
-            for offset in range(650, 150, -2):
+            for offset in range(586, 86, -2):
                 candidate = arrangement["x"] + offset
                 page.mouse.move(candidate, arrangement["y"] + 38)
                 page.wait_for_timeout(8)
@@ -605,9 +611,9 @@ def test_vocal_clip_move_and_color_browser_slice(tmp_path):
 
             # Use the title-strip body rather than the exact left edge; the edge is
             # now reserved for real clip resize.
-            page.mouse.move(arrangement["x"] + 1000, arrangement["y"] + 38)
+            page.mouse.move(arrangement["x"] + 936, arrangement["y"] + 38)
             page.mouse.down()
-            page.mouse.move(arrangement["x"] + 480, arrangement["y"] + 38, steps=8)
+            page.mouse.move(arrangement["x"] + 416, arrangement["y"] + 38, steps=8)
             page.mouse.up()
             page.wait_for_timeout(700)
             after_collision = sorted(state()["tracks"][0].get("vocal_clips") or [], key=lambda item: item["start_ticks"])
@@ -672,8 +678,8 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
                 page.locator(".arrangement-context-menu button", has_text=name).click()
                 page.wait_for_timeout(450)
 
-            menu_action(100, "Copy vocal clip")
-            menu_action(650, "Paste copied part at cursor")
+            menu_action(36, "Copy vocal clip")
+            menu_action(586, "Paste copied part at cursor")
             saved = state()
             for _ in range(30):
                 saved = state()
@@ -686,7 +692,7 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
             assert pasted["id"].startswith("vocalclip_")
             assert any(note["clip_id"] == pasted["id"] and note["start_ticks"] == 2520 for note in saved["notes"])
 
-            menu_action(665, "Duplicate vocal clip")
+            menu_action(601, "Duplicate vocal clip")
             for _ in range(30):
                 saved = state()
                 if len(saved.get("vocal_clips") or []) == 4:
@@ -695,7 +701,7 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
             assert len(saved.get("vocal_clips") or []) == 4
             assert any(clip["start_ticks"] == 3000 for clip in saved["vocal_clips"])
 
-            menu_action(770, "Delete vocal clip")
+            menu_action(706, "Delete vocal clip")
             for _ in range(30):
                 saved = state()
                 if len(saved.get("vocal_clips") or []) == 3 and len(saved["notes"]) == 3:
@@ -712,9 +718,9 @@ def test_whole_vocal_clip_clipboard_browser_slice(tmp_path):
             assert len(saved.get("vocal_clips") or []) == 4
             assert len(saved["notes"]) == 4
 
-            menu_action(100, "Paste copied part at cursor")
+            menu_action(36, "Paste copied part at cursor")
             page.wait_for_timeout(250)
-            assert "overlap" in (page.locator(".audio-tool-toast").text_content() or "").lower()
+            assert "overlap" in (page.locator(".clip-tool-error").text_content() or "").lower()
             assert len(state().get("vocal_clips") or []) == 4
 
             page.reload(wait_until="networkidle")

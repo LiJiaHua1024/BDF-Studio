@@ -2220,7 +2220,8 @@ export default function ArrangementView(props: Props) {
   function midiClipFadeAt(track: Track, x: number, y: number) {
     const trackIndex = props.project.tracks.findIndex(item => item.id === track.id)
     const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
-    if (y < rowY + 5 || y > rowY + 14) return null
+    const bodyTop = rowY + CLIP_TOP_OFFSET + CLIP_HEADER_HEIGHT
+    if (y < bodyTop + 1 || y > bodyTop + 9) return null
     const hits: Array<{ clip: MidiClip; edge: 'in' | 'out'; position: number }> = []
     for (const clip of [...(frozenSourceHidden(track) ? [] : track.midi_clips || [])].reverse()) {
       const x1 = xForTick(clip.start_ticks)
@@ -2244,7 +2245,8 @@ export default function ArrangementView(props: Props) {
   function clipFadeAt(track: Track, x: number, y: number) {
     const trackIndex = props.project.tracks.findIndex(item => item.id === track.id)
     const rowY = RULER_HEIGHT + trackIndex * ROW_HEIGHT
-    if (y < rowY + 6 || y > rowY + 14) return null
+    const bodyTop = rowY + CLIP_TOP_OFFSET + CLIP_HEADER_HEIGHT
+    if (y < bodyTop + 1 || y > bodyTop + 9) return null
     for (const clip of [...hitAudioClipList(track)].reverse()) {
       const duration = clipDuration(clip)
       const x1 = xForTick(clip.start_ticks)
@@ -6759,6 +6761,7 @@ export default function ArrangementView(props: Props) {
             }}><span>{t('Open vocal editor')}</span></button>
             <div className="context-menu-sep" aria-hidden="true" />
             <button aria-label={t('Copy vocal clip')} title={`${t('Copy vocal clip')} (${menuHint('arrangement.copy')})`} onClick={() => void copyVocalClip(menu)}><span>{t('Copy vocal clip')}</span><span className="shortcut-hint">{menuHint('arrangement.copy')}</span></button>
+            <button aria-label={t('Paste copied part at cursor')} disabled={Boolean(copiedPartPasteProblem)} title={copiedPartPasteProblem || t('Paste copied clip at cursor')} onClick={() => void pasteCopiedPart(menu)}><span>{t('Paste copied part at cursor / keyboard playhead')}</span><span className="shortcut-hint">{formatPlatformChord('Mod+V')}</span></button>
             <button onClick={() => void duplicateVocalClip(menu)}><span>{t('Duplicate vocal clip')}</span></button>
             <button onClick={() => void splitVocalClipAtCursor(menu)}><span>{t('Split at cursor')}</span></button>
             <button onClick={() => void toggleVocalClipDisabled(menu)}><span>{vocalMenuClip(menu)?.clip.disabled ? t('Activate clip') : t('Deactivate clip')}</span><span className="shortcut-hint">{menuHint('arrangement.toggle-disabled')}</span></button>

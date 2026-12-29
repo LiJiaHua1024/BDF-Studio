@@ -11,6 +11,7 @@ from tests.browser_utils import (
     click_tempo_signature_toggle,
     default_browser_executable,
     loopback_auth_headers,
+    show_global_lanes,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,6 +53,7 @@ def test_signature_lane_measure_markers_editing_drag_clipboard_and_toggle(tmp_pa
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            show_global_lanes(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
@@ -61,7 +63,7 @@ def test_signature_lane_measure_markers_editing_drag_clipboard_and_toggle(tmp_pa
             lane = page.locator(".signature-lane canvas")
             box = lane.bounding_box()
             assert box
-            x0, y0 = box["x"], box["y"]
+            x0, y0 = box["x"] + 196 - 64, box["y"]
 
             # Hovering the start of measure 2 reveals +; clicking copies the preceding 4/4 value.
             page.mouse.move(x0 + 525, y0 + 23)
@@ -82,7 +84,7 @@ def test_signature_lane_measure_markers_editing_drag_clipboard_and_toggle(tmp_pa
             # The transport readout uses the variable measure map: tick ~2297 is measure 2, beat 1, subdivision 4 in 3/4.
             arrangement = page.locator(".arrangement-view canvas").bounding_box()
             assert arrangement
-            page.mouse.click(arrangement["x"] + 600, arrangement["y"] + 10)
+            page.mouse.click(arrangement["x"] + 536, arrangement["y"] + 10)
             page.wait_for_timeout(180)
             assert page.locator(".position-readout strong").inner_text() == "2.1.4"
             assert page.locator('input[aria-label="Time signature"]').input_value() == "3/4"
@@ -133,7 +135,7 @@ def test_signature_lane_measure_markers_editing_drag_clipboard_and_toggle(tmp_pa
             page.wait_for_timeout(100)
             arrangement = page.locator(".arrangement-view canvas").bounding_box()
             assert arrangement
-            page.mouse.click(arrangement["x"] + 600, arrangement["y"] + 10)
+            page.mouse.click(arrangement["x"] + 536, arrangement["y"] + 10)
             page.wait_for_timeout(120)
             page.keyboard.press("Control+v")
             page.wait_for_timeout(650)

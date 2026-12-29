@@ -45,6 +45,12 @@ def _wait_for(predicate, timeout=8, interval=0.15, message="condition timed out"
     raise AssertionError(message)
 
 
+def open_speech_section(page):
+    """The storyboard sits in the AI workshop's collapsed Speech & Narration accordion."""
+    open_studio_tab(page, "ai")
+    page.locator(".ai-accordion-head", has_text="Speech & Narration").click()
+
+
 @pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
 def test_speech_storyboard_external_replacement_invalidate_open_panel_without_reload(tmp_path):
     pytest.importorskip("playwright.sync_api")
@@ -79,7 +85,7 @@ def test_speech_storyboard_external_replacement_invalidate_open_panel_without_re
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
                 page.goto(base + "/?qa=speech-storyboard-sync", wait_until="networkidle")
                 page.wait_for_timeout(700)
-                open_studio_tab(page, "ai")
+                open_speech_section(page)
                 page.wait_for_selector('[data-testid="speech-storyboard"]', timeout=8000)
                 assert page.locator('[data-testid^="speech-row-"]').count() == 0
 

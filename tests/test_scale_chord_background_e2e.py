@@ -458,7 +458,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             # Select visible chromatic B4 before folding. Once B4 is hidden by the
             # chord fold, the stale selection must be pruned rather than allowing
             # invisible deletion/mutation.
-            page.mouse.click(box["x"] + 100, box["y"] + 188)
+            page.mouse.click(box["x"] + 116, box["y"] + 188)
             page.wait_for_timeout(250)
 
             page.locator('.general-midi-editor [aria-label="Scale background settings"]').click()
@@ -482,7 +482,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             assert box
             # Union of visible C-major and D-minor tones is C/D/E/F/G/A. With
             # General MIDI topPitch C6, compressed row 6 is C5 (center y=104).
-            x = box["x"] + 350
+            x = box["x"] + 366
             y = box["y"] + 104
             page.mouse.move(x, y)
             page.mouse.down()
@@ -513,8 +513,8 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
 
             # A4 is compressed to row 7 (center y=116); B4 is outside the chord
             # union, so it is hidden rather than deleted.
-            assert note_colored(gm_pixel(340, 116))
-            assert not note_colored(gm_pixel(100, 152))
+            assert note_colored(gm_pixel(356, 116))
+            assert not note_colored(gm_pixel(116, 152))
             assert sorted(note["pitch"] for note in midi_notes()) == [69, 71]
             page.screenshot(path=str(ARTIFACTS / "09_instrument_chord_folded.png"), full_page=True)
 
@@ -526,7 +526,7 @@ def test_chord_fold_uses_time_varying_union_in_instrument_and_vocal_editors(tmp_
             vocal_canvas = page.locator(".piano-roll-canvas")
             vocal_box = vocal_canvas.bounding_box()
             assert vocal_box
-            x = vocal_box["x"] + 300
+            x = vocal_box["x"] + 310
             y = vocal_box["y"] + 98
             page.mouse.move(x, y)
             page.mouse.down()

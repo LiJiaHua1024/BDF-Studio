@@ -7,7 +7,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tests.browser_utils import default_browser_executable, open_midi_clip_actions, loopback_auth_headers
+from tests.browser_utils import (
+    default_browser_executable,
+    loopback_auth_headers,
+    open_midi_clip_actions,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/general_midi_note_editing_qa"
@@ -80,7 +84,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             editor = page.locator(".general-midi-canvas-wrap canvas")
             ebox = editor.bounding_box()
             assert ebox
-            key_width = 58
+            key_width = 74
             px_per_beat = 112
             ppq = 480
             ruler_height = 26
@@ -107,15 +111,15 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.move(editor_x(470), note_y(62) + 12, steps=6)
             page.mouse.up()
             page.wait_for_timeout(250)
-            assert open_midi_clip_actions(page).get_by_role("button", name="Copy notes").is_enabled()
+            assert open_midi_clip_actions(page).get_by_role("menuitem", name="Copy notes").is_enabled()
             initial = state_clip()["notes"]
             source_ids = {note["id"] for note in initial[:2]}
 
-            open_midi_clip_actions(page).get_by_role("button", name="Copy notes").click()
+            open_midi_clip_actions(page).get_by_role("menuitem", name="Copy notes").click()
             page.wait_for_timeout(150)
             page.mouse.click(editor_x(960), ebox["y"] + 9)
             page.wait_for_timeout(250)
-            paste = open_midi_clip_actions(page).get_by_role("button", name="Paste notes")
+            paste = open_midi_clip_actions(page).get_by_role("menuitem", name="Paste notes")
             assert paste.is_enabled(), paste.get_attribute("title")
             paste.click()
             _wait_until(page, lambda: len(state_clip()["notes"]) == 5)
@@ -140,6 +144,9 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
 
             # Keyboard arrows move the pasted group as a unit; Shift+arrows resize durations together.
             pasted_ids = {item["id"] for item in pasted}
+            # The single-column actions menu overlaps the arrangement; bring the pointer back over
+            # an empty part of the editor so the editor (not the arrangement) owns the arrow keys.
+            page.mouse.move(ebox["x"] + ebox["width"] - 40, ebox["y"] + 60)
             page.keyboard.press("ArrowRight")
             _wait_until(
                 page,
@@ -180,7 +187,7 @@ def test_general_midi_multi_note_marquee_clipboard_drag_and_keyboard(tmp_path):
             page.mouse.move(editor_x(470), note_y(62) + 12, steps=6)
             page.mouse.up()
             page.wait_for_timeout(250)
-            duplicate = open_midi_clip_actions(page).get_by_role("button", name="Dup notes")
+            duplicate = open_midi_clip_actions(page).get_by_role("menuitem", name="Dup notes")
             assert duplicate.is_enabled(), duplicate.get_attribute("title")
             duplicate.click()
             _wait_until(page, lambda: len(state_clip()["notes"]) == 5)

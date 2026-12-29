@@ -11,13 +11,13 @@ import soundfile as sf
 
 from bdf_studio.core.models import AudioClip, Project, Track, TrackType
 from bdf_studio.core.project_store import ProjectStore
-from tests.browser_utils import default_browser_executable, open_studio_tab, loopback_auth_headers
+from tests.browser_utils import default_browser_executable, loopback_auth_headers, open_studio_tab
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts" / "e2e_screenshots" / "add_layer_selection_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -89,7 +89,7 @@ def test_add_layer_to_arrangement_time_selection_browser(tmp_path):
             page.locator(".instrument-layer-select").select_option("strings")
             button = page.locator(".add-layer-selection-button")
             assert button.is_enabled()
-            assert "time selection: 1.00–2.00s" in page.locator(".layer-selection-source").inner_text()
+            assert "Selection: 1.0–2.0s" in page.locator(".layer-selection-source").inner_text()
             button.click()
 
             deadline = time.time() + 20

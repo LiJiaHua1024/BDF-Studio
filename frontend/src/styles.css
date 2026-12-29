@@ -2012,14 +2012,14 @@
 
 .no-vocal-track > .side-section:first-child { display: none; }
 
-.chord-context-menu {
+.piano-context-menu.chord-context-menu {
   position: fixed;
   z-index: 65;
   width: 178px;
   display: grid;
   gap: 3px;
 }
-.chord-context-menu button {
+.piano-context-menu.chord-context-menu button {
   padding: 6px 7px;
   font-size: 10px;
   white-space: nowrap;

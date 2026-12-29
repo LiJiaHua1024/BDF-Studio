@@ -15,6 +15,14 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/midi_input_routing_qa"
 
 
+def open_midi_input_popover(page, track_name: str):
+    """Stage 4A moved the MIDI connect button and input selectors into each strip's "Input" popover."""
+    strip = page.locator(f'.mixer-strip:has(button[aria-label$="{track_name} output routing"])')
+    if strip.locator(".channel-io-popover").count() == 0:
+        strip.locator(".channel-io-btn").click()
+    strip.locator(".channel-io-popover").wait_for(timeout=3000)
+
+
 def wait_health(base: str):
     deadline = time.time() + 10
     while time.time() < deadline:
@@ -101,6 +109,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             page.wait_for_selector(".mixer-panel")
 
             assert page.evaluate("() => window.__midiRequestCount") == 0
+            open_midi_input_popover(page, "Vocal")
             page.get_by_test_id("mixer-midi-connect-button").first.click()
             page.wait_for_timeout(200)
             assert page.evaluate("() => window.__midiRequestCount") == 1
@@ -268,6 +277,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             if page.locator(".mixer-panel").count() == 0:
                 page.locator(".mixer-toggle").click()
             page.wait_for_selector(".mixer-panel")
+            open_midi_input_popover(page, "Vocal")
             page.evaluate("window.__fakeMidi.remove('dev-a')")
             page.wait_for_timeout(250)
             device_select = page.get_by_label("Vocal MIDI input device")
@@ -281,7 +291,7 @@ def test_midi_input_device_channel_routing_and_recording(tmp_path):
             page.wait_for_timeout(250)
             overflow = page.evaluate("""() => {
               const panel = document.querySelector('.mixer-panel')
-              const rows = [...document.querySelectorAll('.mixer-input-row.midi-input')].map(el => [el.clientWidth, el.scrollWidth])
+              const rows = [...document.querySelectorAll('.mixer-input-inline.midi-input')].map(el => [el.clientWidth, el.scrollWidth])
               return { panel: [panel.clientWidth, panel.scrollWidth], rows }
             }""")
             assert overflow["panel"][0] == overflow["panel"][1]

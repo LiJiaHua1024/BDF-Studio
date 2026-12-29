@@ -57,8 +57,8 @@ def test_ace_transport_return_continue_back_to_start_semantics(tmp_path):
             page.wait_for_selector(".arrangement-view canvas")
             canvas = page.locator(".arrangement-view canvas").first
 
-            # Ruler x=176 is beat 2/tick 480 with the default 112px-per-beat viewport.
-            canvas.click(position={"x": 176, "y": 10})
+            # Ruler x=112 is beat 2/tick 480 with the default 112px-per-beat viewport.
+            canvas.click(position={"x": 112, "y": 10})
             page.wait_for_timeout(180)
             assert read_position(page) == 480
 
@@ -89,7 +89,7 @@ def test_ace_transport_return_continue_back_to_start_semantics(tmp_path):
             assert read_position(page) == 480
 
             # Relocating the marker creates a new anchor.
-            canvas.click(position={"x": 288, "y": 10})
+            canvas.click(position={"x": 224, "y": 10})
             page.wait_for_timeout(180)
             assert read_position(page) == 960
             page.keyboard.press("Space")
@@ -101,7 +101,7 @@ def test_ace_transport_return_continue_back_to_start_semantics(tmp_path):
             page.locator(".back-start-button").click()
             page.wait_for_timeout(180)
             assert read_position(page) == 0
-            canvas.click(position={"x": 288, "y": 10})
+            canvas.click(position={"x": 224, "y": 10})
             page.wait_for_timeout(120)
             page.keyboard.press("Enter")
             page.wait_for_timeout(180)

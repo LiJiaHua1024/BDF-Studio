@@ -113,13 +113,13 @@ def test_cross_clip_melisma_clip_local_render_cache_browser_slice(tmp_path):
             assert all(clip.get("render_path") and clip.get("render_fingerprint") for clip in clips)
             first_paths = [clip["render_path"] for clip in clips]
             open_studio_tab(page, "ai")
-            source_hint = page.locator(".vocal2bgm-source").first
-            assert "fresh independent vocal clip mix" in source_hint.inner_text()
+            assert "Using selected vocal render" in page.locator(".ai-source-bar .path-readout").inner_text()
+            assert page.get_by_role("button", name="Generate Accompaniment", exact=True).is_enabled()
             ARTIFACTS.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(ARTIFACTS / "01_cross_clip_melisma_rendered.png"), full_page=True)
 
             open_studio_tab(page, "lyrics")
-            lyric_inputs = page.locator(".lyric-correction-row input")
+            lyric_inputs = page.locator(".lyric-correction-row .lyric-cell-input")
             assert lyric_inputs.count() >= 3
             lyric_inputs.nth(0).fill("好")
             page.locator(".lyric-correction-list").click(position={"x": 8, "y": 8})

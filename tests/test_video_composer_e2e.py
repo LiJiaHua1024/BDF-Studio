@@ -11,10 +11,24 @@ import pytest
 from bdf_studio.core.models import Project, Track
 from bdf_studio.core.project_store import ProjectStore
 from bdf_studio.core.video import import_video_clip
-from tests.browser_utils import default_browser_executable
+from tests.browser_utils import (
+    default_browser_executable,
+    dismiss_first_run_welcome,
+    open_studio_tab,
+)
 from tests.test_video_track_e2e import fixture_video, wait_health
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def open_video_composer(page):
+    """Stage 4A moved the Video Composer out of the video monitor into AI Tools > Video Scoring."""
+    open_studio_tab(page, "ai")
+    head = page.locator(".ai-accordion-head", has_text="Video Scoring")
+    if head.get_attribute("aria-expanded") != "true":
+        head.click()
+    page.wait_for_selector(".video-composer-body", timeout=6000)
+    return head
 
 
 def fetch_json(url: str):
@@ -55,16 +69,19 @@ def test_video_composer_browser_music_scoring_and_sessions(tmp_path):
             page = browser.new_page(viewport={"width": 1500, "height": 950})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+            dismiss_first_run_welcome(page)
             page.goto(f"{base}/?videocomposerqa={time.time()}", wait_until="networkidle")
             page.wait_for_selector(".video-lane canvas", timeout=8000)
-            page.dblclick(".video-lane canvas", position={"x": 180, "y": 20})
-            page.wait_for_selector(".video-composer", timeout=6000)
+            head = open_video_composer(page)
 
-            assert "LOCAL MUSIC SCORING" in page.locator(".video-composer > .bdf-disclosure-summary").inner_text()
-            assert "Full video" in page.locator(".video-composer-range").inner_text()
-            assert "Sound effects unavailable locally" in page.locator('.video-composer-toolbar select[aria-label="Video composer mode"]').inner_text()
+            assert "Video Scoring" in head.inner_text()
+            assert "Full video" in page.locator(".video-composer-range-text").inner_text()
+            # Stage 4A removed the disabled "Sound effects" mode placeholder: the composer only offers
+            # local music cues, and with Flash hidden the only backend is ACE-Step (no backend picker).
+            assert page.locator(".video-composer-generate").inner_text() == "Generate music cue"
+            assert page.locator('.video-composer-body [aria-label="Video composer backend"]').count() == 0
             page.locator(".video-composer-loop-toggle").check()
-            assert "Loop range" in page.locator(".video-composer-range").inner_text()
+            assert "Loop range" in page.locator(".video-composer-range-text").inner_text()
             page.locator(".video-composer-prompt").fill("brooding piano pulse for the moving test pattern")
             page.locator(".video-composer-generate").click()
             page.wait_for_selector(".video-composer-message.user", timeout=6000)
@@ -73,7 +90,8 @@ def test_video_composer_browser_music_scoring_and_sessions(tmp_path):
             assistant = page.locator(".video-composer-message.assistant").first
             assert "does not perform semantic frame understanding" in assistant.inner_text()
             assert "scene changes" in page.locator(".video-composer-analysis").first.inner_text()
-            page.wait_for_function("() => document.body.textContent.includes('completed · 100%')", timeout=25000)
+            # The job status line is "<status> <percent>%" since Stage 4A dropped the middle-dot separator.
+            page.wait_for_function("() => [...document.querySelectorAll('.video-composer-job-status')].some(el => el.textContent.trim() === 'completed 100%')", timeout=25000)
 
             project_id = page.evaluate("() => localStorage.getItem('bdf_studio_current_project_id')")
             deadline = time.time() + 8
@@ -106,7 +124,7 @@ def test_video_composer_browser_music_scoring_and_sessions(tmp_path):
             # Reload proves project-persisted chat history rather than a transient panel illusion.
             page.reload(wait_until="networkidle")
             page.wait_for_selector(".video-lane canvas", timeout=8000)
-            page.dblclick(".video-lane canvas", position={"x": 180, "y": 20})
+            open_video_composer(page)
             page.wait_for_selector(".video-composer-message.user", timeout=6000)
             assert "brooding piano pulse" in page.locator(".video-composer-message.user").first.inner_text()
 

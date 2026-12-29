@@ -150,6 +150,12 @@ export default function LoudnessMeter(props: Props) {
     paintRef.current()
   })
 
+  useEffect(() => {
+    const onReset = () => paintRef.current()
+    window.addEventListener('bdf-loudness-reset', onReset)
+    return () => window.removeEventListener('bdf-loudness-reset', onReset)
+  }, [])
+
   const reading = props.getReading()
   const unit = reading.exact48k ? 'LUFS' : 'LUFS≈'
   return (
@@ -217,6 +223,12 @@ export function CompactLoudnessMeter(props: Props) {
       if (timer) window.clearInterval(timer)
     }
   }, [locale, props.active])
+
+  useEffect(() => {
+    const onReset = () => paintRef.current()
+    window.addEventListener('bdf-loudness-reset', onReset)
+    return () => window.removeEventListener('bdf-loudness-reset', onReset)
+  }, [])
 
   const reading = props.getReading()
   return (

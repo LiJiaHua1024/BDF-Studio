@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "artifacts/e2e_screenshots/vocal_arrangement_range_qa"
 PPQ = 480
 PX_PER_BEAT = 112
-LABEL_WIDTH = 64
+LABEL_WIDTH = 0  # the arrangement canvas has no label gutter; the track rail is a separate element
 
 
 def wait_health(base: str):
@@ -102,8 +102,8 @@ def test_vocal_arrangement_range_copy_paste_split_delete_browser(tmp_path):
             paste_button = page.get_by_role("button", name="Paste copied part at cursor")
             assert paste_button.is_enabled()
             paste_button.click()
-            page.wait_for_selector(".audio-tool-toast", timeout=3000)
-            assert "overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=3000)
+            assert "overlaps existing notes" in page.locator(".clip-tool-error").inner_text()
             page.keyboard.press("Escape")
 
             # Paste the copied fragment into empty space; expressive continuation
@@ -221,8 +221,8 @@ def test_vocal_arrangement_range_drag_move_browser(tmp_path):
             # the unselected second syllable at 1440. The backend must reject it
             # without partially splitting/moving lyric-bearing notes.
             drag_selection(960, "01_move_collision_preview.png")
-            page.wait_for_selector(".audio-tool-toast", timeout=4000)
-            assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=4000)
+            assert "overlaps unselected notes" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == [(480, 960, "你"), (1440, 480, "好")]
 
@@ -338,8 +338,8 @@ def test_multi_vocal_arrangement_range_drag_move_browser(tmp_path):
             # move is valid in isolation, the atomic multi-track endpoint must
             # leave every vocal track untouched.
             drag_selection(960, "01_multi_collision_ghost.png")
-            page.wait_for_selector(".audio-tool-toast", timeout=4000)
-            assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=4000)
+            assert "overlaps unselected notes" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert notes_state(saved) == original
 
@@ -464,8 +464,8 @@ def test_mixed_arrangement_range_drag_move_browser(tmp_path):
             # The vocal destination collides with the unselected 好 note. The
             # unified transaction must reject before any audio/MIDI clip splits or moves.
             drag_selection(960, "01_mixed_collision_ghost.png")
-            page.wait_for_selector(".audio-tool-toast", timeout=4000)
-            assert "overlaps unselected notes" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=4000)
+            assert "overlaps unselected notes" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == original
 
@@ -591,8 +591,8 @@ def test_mixed_arrangement_range_duplicate_browser(tmp_path):
             wait_saved(base, project.id, lambda saved: state(saved) == duplicated)
             select_range()
             duplicate_selection()
-            page.wait_for_selector(".audio-tool-toast", timeout=4000)
-            assert "vocal duplicate destination overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=4000)
+            assert "vocal duplicate destination overlaps existing notes" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == duplicated
             page.screenshot(path=str(artifacts / "02_mixed_duplicate_collision_atomic.png"), full_page=True)
@@ -694,8 +694,8 @@ def test_multi_vocal_range_paste_atomic_browser(tmp_path):
             # while Lead would be valid in isolation. The server-side multi-paste
             # transaction must prevent any partial Lead insertion.
             paste_at(3000)
-            page.wait_for_selector(".audio-tool-toast", timeout=4000)
-            assert "overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=4000)
+            assert "overlaps existing notes" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "02_multi_vocal_paste_collision_atomic.png"), full_page=True)
@@ -817,8 +817,8 @@ def test_mixed_arrangement_range_paste_browser(tmp_path):
             # Repeating the paste at the same cursor collides on the vocal lane.
             # The atomic backend transaction must reject before adding any media clips.
             paste_at(1920)
-            page.wait_for_selector(".audio-tool-toast", timeout=4000)
-            assert "vocal paste destination overlaps existing notes" in page.locator(".audio-tool-toast").inner_text()
+            page.wait_for_selector(".clip-tool-error", timeout=4000)
+            assert "vocal paste destination overlaps existing notes" in page.locator(".clip-tool-error").inner_text()
             saved = httpx.get(f"{base}/api/projects/{project.id}", headers=loopback_auth_headers()).json()
             assert state(saved) == pasted
             page.screenshot(path=str(artifacts / "02_mixed_paste_collision_atomic.png"), full_page=True)

@@ -74,7 +74,8 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             arrangement = page.locator(".arrangement-content canvas")
             box = arrangement.bounding_box()
             assert box
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 3 * 62 + 31)
+            # Track labels now live in the track rail beside the canvas; clicking one selects the lane without seeking.
+            page.locator(f'[data-track-id="{empty.id}"] .track-name').first.click()
             page.wait_for_timeout(350)
             owner = page.locator(".clip-editor-owner-hint")
             assert owner.count() == 1
@@ -98,7 +99,8 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.wait_for_timeout(80)
             box = arrangement.bounding_box()
             assert box
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 31)
+            page.locator(f'[data-track-id="{vocal.id}"] .track-name').first.click()
+            page.evaluate("document.activeElement instanceof HTMLElement && document.activeElement.blur()")
             page.wait_for_timeout(350)
             assert "Lead" in (owner.text_content() or "")
             assert "1/3" in (owner.text_content() or "")
@@ -128,7 +130,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             box = arrangement.bounding_box()
             assert box
             # First lane vocal pseudo-clip: double-click reopens the documented Clip Editor.
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
+            page.mouse.dblclick(box["x"] + 36, box["y"] + 24 + 31)
             page.wait_for_selector(".piano-roll-shell", timeout=5000)
             assert page.locator(".automation-panel").count() == 1
 
@@ -138,26 +140,26 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             box = arrangement.bounding_box()
             assert box
             # Second lane existing MIDI clip reopens the General MIDI editor rather than vocal automation.
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 62 + 31)
+            page.mouse.dblclick(box["x"] + 36, box["y"] + 24 + 62 + 31)
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             assert page.locator(".automation-panel").count() == 0
             assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
 
             # The documented marker-line rule chooses the MIDI clip under the
             # marker when the user seeks, without switching merely because playback
-            # time advances. Tick 1920 is x=512 at the default zoom.
+            # time advances. Tick 1920 is x=448 at the default zoom.
             box = arrangement.bounding_box()
             assert box
-            page.mouse.click(box["x"] + 512, box["y"] + 10)
+            page.mouse.click(box["x"] + 448, box["y"] + 10)
             page.wait_for_timeout(350)
             assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip B"
 
             # An explicit double-click away from the marker wins until the user
             # seeks again; after that seek the marker-line rule takes over.
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 62 + 31)
+            page.mouse.dblclick(box["x"] + 36, box["y"] + 24 + 62 + 31)
             page.wait_for_timeout(350)
             assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
-            page.mouse.click(box["x"] + 600, box["y"] + 10)
+            page.mouse.click(box["x"] + 536, box["y"] + 10)
             page.wait_for_timeout(350)
             assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip B"
 
@@ -167,7 +169,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             # affordance and opens the existing truthful waveform editor.
             box = arrangement.bounding_box()
             assert box
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 124 + 31)
+            page.locator(f'[data-track-id="{audio.id}"] .track-name').first.click()
             page.wait_for_timeout(450)
             assert page.locator(".general-midi-editor").count() == 0
             assert page.locator(".piano-roll-shell").count() == 0
@@ -201,16 +203,16 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
 
             # While the audio editor is open, seeking the static marker onto
             # another clip on the selected lane switches the edited clip.
-            page.mouse.click(box["x"] + 70, box["y"] + 10)
+            page.mouse.click(box["x"] + 6, box["y"] + 10)
             page.wait_for_timeout(350)
             assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
             # Double-clicking a different clip still opens that explicit clip even
             # when the marker is elsewhere; marker-line switching resumes only after
             # the user actually seeks again.
-            page.mouse.dblclick(box["x"] + 512, box["y"] + 24 + 124 + 31)
+            page.mouse.dblclick(box["x"] + 448, box["y"] + 24 + 124 + 31)
             page.wait_for_timeout(350)
             assert "ref-b" in (page.locator(".audio-clip-editor-header").text_content() or "")
-            page.mouse.click(box["x"] + 100, box["y"] + 10)
+            page.mouse.click(box["x"] + 36, box["y"] + 10)
             page.wait_for_timeout(350)
             assert "ref-a" in (page.locator(".audio-clip-editor-header").text_content() or "")
             page.keyboard.press("Shift+Tab")
@@ -231,13 +233,13 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.wait_for_selector(".audio-clip-editor", timeout=5000)
             box = arrangement.bounding_box()
             assert box
-            page.mouse.dblclick(box["x"] + 100, box["y"] + 24 + 31)
+            page.mouse.dblclick(box["x"] + 36, box["y"] + 24 + 31)
             page.wait_for_selector(".piano-roll-shell", timeout=5000)
             assert page.locator(".audio-clip-editor").count() == 0
             assert page.locator(".audio-editor-dock").evaluate("el => el.childElementCount") == 0
 
             # Returning to the vocal lane restores the user's still-visible editor state.
-            page.mouse.click(box["x"] + 20, box["y"] + 24 + 31)
+            page.locator(f'[data-track-id="{vocal.id}"] .track-name').first.click()
             page.wait_for_selector(".piano-roll-shell", timeout=5000)
             assert not page.locator(".editor-visibility-toggle").is_disabled()
             assert not errors, errors[:3]
