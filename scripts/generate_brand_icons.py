@@ -139,7 +139,7 @@ def generate_icons(
             written.append(dst)
 
         if not use_curated_ico:
-            ico_sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+            ico_sizes = [(size, size) for size in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
             for ico_dst in ico_targets:
                 master.save(ico_dst, format="ICO", sizes=ico_sizes)
                 written.append(ico_dst)

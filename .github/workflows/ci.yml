@@ -24,7 +24,7 @@ jobs:
       - name: Install, type-check, and build frontend
         working-directory: frontend
         run: |
-          npm install
+          npm ci
           npm test
           npx tsc --noEmit
           npm run build

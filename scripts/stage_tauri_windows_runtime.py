@@ -1,7 +1,7 @@
 """Stage an isolated standalone Windows Python + CPU dependencies + FFmpeg runtime for Tauri v2."""
 from __future__ import annotations
 
-import json
+import hashlib
 import os
 import shutil
 import subprocess
@@ -12,44 +12,26 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_DIR = REPO_ROOT / "src-tauri" / "resources" / "runtime"
-FALLBACK_ASSET_URL = (
+# Pinned so every build bundles the same interpreter and the download can be verified.
+# To upgrade, change both values; the hash comes from that release's SHA256SUMS file.
+PYTHON_STANDALONE_URL = (
     "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/"
     "cpython-3.12.16%2B20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
 )
+PYTHON_STANDALONE_SHA256 = "7e10570ab4d0c7b21560f86ddf8b2214f4192a9ec4428c57b8250adab68755cd"
 
 
-def _github_headers() -> dict[str, str]:
-    headers = {"User-Agent": "BDFStudio-Build/1.0"}
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
-
-def resolve_python_standalone_url() -> str:
-    """Resolve the latest Python 3.12 x86_64 Windows standalone archive URL with pinned fallback."""
-    api_url = "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest"
-    try:
-        req = urllib.request.Request(api_url, headers=_github_headers())
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            release = json.loads(resp.read().decode("utf-8"))
-        for asset in release.get("assets") or []:
-            name = str(asset.get("name") or "")
-            if (
-                name.startswith("cpython-3.12.")
-                and "x86_64-pc-windows-msvc-install_only_stripped.tar.gz" in name
-            ):
-                return str(asset["browser_download_url"])
-    except Exception as exc:
-        print(f"[stage] GitHub API lookup fell back cleanly ({exc}); using pinned 20261211 URL.")
-    return FALLBACK_ASSET_URL
-
-
-def download_file(url: str, dst: Path) -> None:
+def download_file(url: str, dst: Path, sha256: str) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": "BDFStudio-Build/1.0"})
+    digest = hashlib.sha256()
     with urllib.request.urlopen(req, timeout=180) as resp, dst.open("wb") as out:
-        shutil.copyfileobj(resp, out, length=1024 * 256)
+        while chunk := resp.read(1024 * 256):
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != sha256:
+        dst.unlink(missing_ok=True)
+        raise RuntimeError(f"SHA-256 mismatch for {url}: expected {sha256}, got {digest.hexdigest()}")
 
 
 def find_real_ffmpeg_bin_dir() -> Path | None:
@@ -73,11 +55,7 @@ def find_real_ffmpeg_bin_dir() -> Path | None:
 
 
 def prune_python_tree(python_dir: Path) -> None:
-    """Trim non-essential caches and stdlib/site-packages test suites to slim the NSIS installer."""
-    for cache_dir in list(python_dir.rglob("__pycache__")):
-        shutil.rmtree(cache_dir, ignore_errors=True)
-    for pyc in list(python_dir.rglob("*.py[co]")):
-        pyc.unlink(missing_ok=True)
+    """Trim site-packages test suites to slim the installer. Bytecode caches stay for cold start."""
     site_packages = python_dir / "Lib" / "site-packages"
     if site_packages.is_dir():
         for test_dir_name in ("tests", "test"):
@@ -96,11 +74,11 @@ def stage_runtime() -> None:
     (RUNTIME_DIR / ".gitkeep").write_text("", encoding="utf-8")
 
     # 1. Extract standalone Python 3.12 Windows x64 runtime
-    url = resolve_python_standalone_url()
+    url = PYTHON_STANDALONE_URL
     print(f"[stage] Downloading standalone Python: {url}")
     with tempfile.TemporaryDirectory(prefix="bdf-stage-") as tmpdir:
         archive_path = Path(tmpdir) / "python-standalone.tar.gz"
-        download_file(url, archive_path)
+        download_file(url, archive_path, PYTHON_STANDALONE_SHA256)
         with tarfile.open(archive_path, "r:gz") as tf:
             tf.extractall(RUNTIME_DIR, filter="data")
 
@@ -169,8 +147,12 @@ def stage_runtime() -> None:
     if "rubberband" not in ff_filters.stdout or "subtitles" not in ff_filters.stdout:
         raise RuntimeError("Staged portable FFmpeg lacks required rubberband or subtitles filter.")
 
-    # 5. Prune caches and smoke-import the entire server stack inside standalone Python
+    # 5. Prune test suites, precompile bytecode, and smoke-import the server stack
     prune_python_tree(py_dir)
+    compile_cmd = [str(py_exe), "-m", "compileall", "-q", "-j", "0"]
+    subprocess.run([*compile_cmd, str(app_dir)], check=True, env=env)
+    # Some third-party packages ship .py files that are invalid on purpose, so this is best effort.
+    subprocess.run([*compile_cmd, str(py_dir / "Lib")], check=False, env=env, stdout=subprocess.DEVNULL)
     verify_env = dict(env)
     verify_env["BDF_STUDIO_FRONTEND_DIST"] = str(app_dir / "frontend" / "dist")
     verify_env["BDF_STUDIO_DESKTOP_SHELL"] = "tauri"

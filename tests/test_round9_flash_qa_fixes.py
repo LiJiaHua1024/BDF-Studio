@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
+import subprocess
 import threading
 import types
 import urllib.error
@@ -52,12 +55,51 @@ def _write_wav(path: Path, seconds: float = 0.4, sr: int = 24000) -> Path:
     return path
 
 
-def test_windows_nsis_hooks_exclude_uninstaller_and_ancestor_pids():
-    hooks = (Path(__file__).resolve().parent.parent / "src-tauri" / "windows" / "hooks.nsh").read_text(encoding="utf-8")
-    assert "ParentProcessId" in hooks
-    assert "HashSet[int]" in hooks
-    assert "(uninstall|uninst)\\.exe" in hooks
-    assert hooks.count("& $$match $$_") == 2
+def test_windows_nsis_hooks_stay_under_the_nsis_string_limit():
+    windows_dir = Path(__file__).resolve().parent.parent / "src-tauri" / "windows"
+    hooks = (windows_dir / "hooks.nsh").read_text(encoding="utf-8")
+    # NSIS silently truncates strings at 1024 characters; a truncated command stops nothing.
+    assert max(len(line) for line in hooks.splitlines()) < 500
+    assert "stop-processes.ps1" in hooks
+    assert (windows_dir / "stop-processes.ps1").read_bytes().isascii()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer script")
+def test_windows_installer_script_stops_only_bdf_processes(tmp_path):
+    script = Path(__file__).resolve().parent.parent / "src-tauri" / "windows" / "stop-processes.ps1"
+    install_dir = tmp_path / "BDF \u5b89\u88c5 dir"
+    executables = {
+        "shell": install_dir / "bdf-studio.exe",
+        "sidecar": install_dir / "resources" / "runtime" / "python" / "python.exe",
+        "unrelated_in_install_dir": install_dir / "tools" / "unrelated.exe",
+        "outside": tmp_path / "outside" / "python.exe",
+    }
+    ping = Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE"
+    processes = {}
+    try:
+        for name, exe in executables.items():
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ping, exe)
+            processes[name] = subprocess.Popen(
+                [str(exe), "-n", "120", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+            env={**os.environ, "BDF_NSIS_INSTDIR": str(install_dir)},
+            capture_output=True,
+            timeout=90,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        processes["shell"].wait(timeout=10)
+        processes["sidecar"].wait(timeout=10)
+        assert processes["unrelated_in_install_dir"].poll() is None
+        assert processes["outside"].poll() is None
+    finally:
+        for proc in processes.values():
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=10)
 
 
 def test_soulx_english_g2p_fallback_supports_tion_schwa_nasal():
