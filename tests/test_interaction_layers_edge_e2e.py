@@ -113,7 +113,7 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
 
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.on(
@@ -190,6 +190,16 @@ def test_popup_layers_media_alt_indicator_edge_autoscroll_and_track_title_browse
             open_studio_tab(page, "library")
             media_row = page.locator(".media-row").first
             media_row.wait_for(timeout=5000)
+            # Opening the drawer squeezes the track rail by a fraction of a pixel until the canvas is
+            # redrawn. Measure only once the canvas has stopped moving.
+            page.wait_for_function(
+                """() => new Promise(resolve => {
+                  const left = () => document.querySelector('.arrangement-view canvas').getBoundingClientRect().left
+                  const before = left()
+                  setTimeout(() => resolve(left() === before), 200)
+                })""",
+                timeout=5000,
+            )
             arrangement_box = page.locator(".arrangement-view canvas").bounding_box()
             assert arrangement_box
             page.evaluate(

@@ -502,7 +502,11 @@ def run_smoke(
                 page.screenshot(path=str(screenshot_dir / "win_setup_catalog_zh.png"))
 
             # 8. Copyability invariant: user-select: text and Ctrl+C NOT hijacked by PianoRoll while text selected
-            details_summary = page.locator(".sys-diag-panel .sys-diag-details-summary").first
+            # Pick the disclosure by its command blocks: the summary text is translated in zh-CN.
+            setup_commands = page.locator(".sys-diag-panel .sys-diag-details").filter(
+                has=page.locator(".sys-diag-cmd-code")
+            )
+            details_summary = setup_commands.locator(".bdf-disclosure-summary")
             details_summary.scroll_into_view_if_needed()
             details_summary.click()
             page.locator(".sys-diag-panel .sys-diag-cmd-code").first.wait_for(state="visible", timeout=5000)
