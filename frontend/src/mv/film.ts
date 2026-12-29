@@ -107,7 +107,7 @@ export function paintFilm(env: LookEnv) {
     const printTop = Math.round(margin - 12 * u)
     const printBottom = Math.round(stripH - margin + 22 * u)
     label(g, `${number} ▸ ${number}A`, gap / 2 + 24 * u, printTop, small, print, { spacing: 3 * u })
-    label(g, ((k % 3) + 3) % 3 === 0 ? 'OPENACE 400' : 'SAFETY FILM', gap / 2 + frameW * 0.56, printTop, small, rgba(print, 0.7), { spacing: 4 * u })
+    label(g, ((k % 3) + 3) % 3 === 0 ? 'BDF 400' : 'SAFETY FILM', gap / 2 + frameW * 0.56, printTop, small, rgba(print, 0.7), { spacing: 4 * u })
     label(g, `${number} ▸ ${number}A`, gap / 2 + frameW * 0.34, printBottom, small, print, { spacing: 3 * u })
     g.fillStyle = rgba(print, 0.8)
     for (let b = 0, bx = gap / 2 + frameW * 0.72; b < 11; b++) {

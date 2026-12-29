@@ -38,7 +38,9 @@ from bdf_studio.core.demo_projects import (  # noqa: E402
     STUDIO_DEMO_TITLE,
     balance_studio_demo_mix,
 )
-from bdf_studio.core.demo_projects import build_studio_demo_project as _build_studio_demo_project  # noqa: E402
+from bdf_studio.core.demo_projects import (  # noqa: E402
+    build_studio_demo_project as _build_studio_demo_project,
+)
 from bdf_studio.core.diagnostics import (  # noqa: E402
     extract_f0,
     rendered_vocal_acoustic_metrics,

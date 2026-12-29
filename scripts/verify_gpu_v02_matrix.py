@@ -28,7 +28,15 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from bdf_studio.core.diagnostics import extract_f0, rendered_vocal_acoustic_metrics  # noqa: E402
-from bdf_studio.core.models import AudioClip, Note, Project, TempoPoint, Track, TrackType, VocalClip  # noqa: E402
+from bdf_studio.core.models import (  # noqa: E402
+    AudioClip,
+    Note,
+    Project,
+    TempoPoint,
+    Track,
+    TrackType,
+    VocalClip,
+)
 from bdf_studio.engines.acestep import (  # noqa: E402
     default_dcw_enabled_for_task,
     default_guidance_scale_for_task,
