@@ -253,7 +253,7 @@ def write_japanese_midi(path: Path) -> Path:
     return path
 
 
-def test_japanese_midi_error_is_truthful_and_general_midi_is_not_blocked(tmp_path, monkeypatch):
+def test_japanese_midi_imports_as_japanese_vocal_and_general_midi_is_not_blocked(tmp_path, monkeypatch):
     path = write_japanese_midi(tmp_path / "japanese.mid")
     general = import_midi(path, general_midi=True)
     assert len(general.tracks) == 1
@@ -270,9 +270,9 @@ def test_japanese_midi_error_is_truthful_and_general_midi_is_not_blocked(tmp_pat
             files={"file": ("japanese.mid", handle, "audio/midi")},
             data={"start_ticks": "0"},
         )
-    assert response.status_code == 422
-    assert "Japanese MIDI lyrics are unsupported" in response.text
-    assert "invalid MIDI file" not in response.text
+    assert response.status_code == 200, response.text
+    imported = [t for t in response.json()["tracks"] if any(n["lyric"] == "あ" for n in t["notes"])]
+    assert [t["language"] for t in imported] == ["ja"]
 
 
 def test_import_vocal_midi_cli_and_mcp_atoms(tmp_path, monkeypatch):

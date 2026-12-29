@@ -322,7 +322,7 @@ from bdf_studio.exporters.ustx import export_ustx
 from bdf_studio.exporters.video import VideoExportSettings, export_project_video
 from bdf_studio.exporters.vpr import export_vpr
 from bdf_studio.importers.audio import project_from_audio, release_cached_transcription_models
-from bdf_studio.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
+from bdf_studio.importers.midi import import_midi
 from bdf_studio.importers.musicxml import import_musicxml
 from bdf_studio.importers.svp import import_svp
 from bdf_studio.importers.ufdata import import_ufdata
@@ -806,8 +806,6 @@ def _import_midi_safe(
 ) -> Project:
     try:
         return import_midi(path, title=title, general_midi=general_midi, split_polyphony=split_polyphony)
-    except UnsupportedMidiLyricLanguageError as exc:
-        raise HTTPException(422, str(exc)) from exc
     except (EOFError, OSError, RuntimeError, TypeError, ValueError, KeyError, struct.error, ArithmeticError) as exc:
         raise HTTPException(422, f"invalid MIDI file: {exc}") from exc
 

@@ -72,7 +72,11 @@ def test_ufdata_absolute_pitch_overlap_and_validation(tmp_path):
     path.write_text(json.dumps(payload), encoding="utf-8")
     track = import_ufdata(path).tracks[0]
     assert [(p.ticks, p.absolute_pitch) for p in track.automation.pitch_cents] == [(0, 60.5), (240, None), (480, 61.0)]
-    assert any(note.lyric == "-" for note in track.notes)
+    assert [(n.start_ticks, n.duration_ticks, n.lyric) for n in track.notes] == [
+        (0, 240, "Hel"),
+        (240, 240, "over"),
+        (480, 480, "lo"),
+    ]
     assert all(left.end_ticks <= right.start_ticks for left, right in zip(track.notes, track.notes[1:], strict=False))
 
     bad = json.loads(json.dumps(SAMPLE))
@@ -86,6 +90,25 @@ def test_ufdata_absolute_pitch_overlap_and_validation(tmp_path):
     bad_path.write_text(json.dumps(bad), encoding="utf-8")
     with pytest.raises(RuntimeError, match="null values"):
         import_ufdata(bad_path)
+
+
+def test_ufdata_overlapping_cjk_lyrics_survive_export_and_reimport(tmp_path):
+    project = Project(title="overlap")
+    track = Track(name="Lead", type=TrackType.VOCAL)
+    track.notes = [
+        Note(start_ticks=0, duration_ticks=480, pitch=60, lyric="你好"),
+        Note(start_ticks=240, duration_ticks=480, pitch=62, lyric="世界"),
+        Note(start_ticks=480, duration_ticks=240, pitch=64, lyric="啊"),
+    ]
+    project.add_track(track)
+
+    notes = import_ufdata(export_ufdata(project, tmp_path / "overlap.ufdata")).tracks[0].notes
+
+    assert [(n.start_ticks, n.duration_ticks, n.lyric) for n in notes] == [
+        (0, 240, "你好"),
+        (240, 240, "世界"),
+        (480, 240, "啊"),
+    ]
 
 
 def test_ufdata_malformed_nested_shapes_fail_as_controlled_runtime_errors(tmp_path):

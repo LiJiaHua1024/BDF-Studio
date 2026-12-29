@@ -41,14 +41,10 @@ def _decode_midi_meta_text(raw: str) -> str:
     return raw_bytes.decode("latin-1", errors="replace")
 
 
-class UnsupportedMidiLyricLanguageError(ValueError):
-    """MIDI lyrics require a language outside the supported SoulX phone inventory."""
-
-
 def _language_for_lyrics(text: str) -> str:
     """Infer the supported vocal language for MIDI lyric text."""
     if any("\u3040" <= char <= "\u30ff" for char in text):
-        raise UnsupportedMidiLyricLanguageError("Japanese MIDI lyrics are unsupported because the current SoulX phone inventory has no Japanese phones")
+        return "ja"
     has_cjk = any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text)
     has_latin = any(("A" <= char <= "Z") or ("a" <= char <= "z") for char in text)
     if has_cjk and has_latin:
@@ -204,7 +200,8 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
             track_language = _language_for_lyrics(lyric_text) if lyric_text.strip() else "zh"
             for note in ordered_notes:
                 if note.lyric.strip() and note.lyric.strip() != "-":
-                    note.language = _language_for_lyrics(note.lyric)
+                    # Kanji-only syllables of a Japanese song must not be read as Mandarin.
+                    note.language = "ja" if track_language == "ja" else _language_for_lyrics(note.lyric)
             if split_polyphony:
                 # ACE documents Ctrl/⌘-drag split-polyphony import but not its voice allocation.
                 # BDF Studio uses deterministic lowest-free chronological lanes: the first layer

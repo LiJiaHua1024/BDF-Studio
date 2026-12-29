@@ -48,7 +48,7 @@ from bdf_studio.engines.diffsinger_phonemes import (
     DsPhonemeResources,
     resolve_note_diffsinger_phonemes,
 )
-from bdf_studio.importers.midi import UnsupportedMidiLyricLanguageError, import_midi
+from bdf_studio.importers.midi import import_midi
 from bdf_studio.importers.musicxml import import_musicxml
 from bdf_studio.importers.svp import MAX_SVP_FILE_BYTES, import_svp
 from bdf_studio.importers.ufdata import MAX_UFDATA_FILE_BYTES, import_ufdata
@@ -351,8 +351,8 @@ def test_platform_utils_templates_project_store_video_composer_and_importers(tmp
     mid.tracks.append(tr)
     mid_path = tmp_path / "sjis.mid"
     mid.save(str(mid_path))
-    with pytest.raises(UnsupportedMidiLyricLanguageError):
-        import_midi(mid_path)
+    sjis_track = import_midi(mid_path).tracks[0]
+    assert (sjis_track.language, sjis_track.notes[0].lyric, sjis_track.notes[0].language) == ("ja", "あ", "ja")
 
     # SIMP-07 MusicXML 1-tick tie tolerance and slur handling
     xml = """<?xml version="1.0" encoding="UTF-8"?>

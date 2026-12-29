@@ -354,7 +354,7 @@ def _merge_ties(events: list[_RawMusicNote]) -> list[_RawMusicNote]:
 def _infer_vocal_language(events: list[_RawMusicNote]) -> str:
     text = "".join(event.lyric for event in events)
     if any("\u3040" <= char <= "\u30ff" for char in text):
-        raise RuntimeError("Japanese MusicXML lyrics are unsupported because the current SoulX phone inventory has no Japanese phones")
+        return "ja"
     has_cjk = any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text)
     has_latin = any(("A" <= char <= "Z") or ("a" <= char <= "z") for char in text)
     if has_cjk and has_latin:
@@ -506,7 +506,7 @@ def import_musicxml(path: Path, title: str | None = None, mode: str = "auto", ly
         "format": "compressed-mxl" if path.suffix.lower() == ".mxl" else "musicxml",
         "source_structure": root_kind,
         "overlap_policy": "vocal overlaps become sustain continuations; MIDI parts preserve polyphony",
-        "language_policy": "deterministic lyric-script inference (Latin=en, CJK=zh, both=mixed); Japanese fails closed",
+        "language_policy": "deterministic lyric-script inference (kana=ja, Latin=en, CJK=zh, Latin+CJK=mixed)",
         "grace_policy": "grace notes are compressed immediately before the principal onset (target 1/8 beat each, cluster cap 1/2 beat) without moving notated onsets; clusters with no preceding room are dropped and counted",
         "lyric_verse_policy": "the requested or first available verse is active; all verse text is preserved on Note.lyric_verses",
     }

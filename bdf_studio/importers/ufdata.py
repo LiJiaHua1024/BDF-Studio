@@ -14,12 +14,20 @@ from bdf_studio.core.models import (
     TimeSignaturePoint,
     Track,
 )
-from bdf_studio.core.phonemes import PhonemeError, timed_phonemes, tokens_from_symbols
+from bdf_studio.core.phonemes import (
+    JA_MORA_PHONEMES,
+    PhonemeError,
+    japanese_tokens,
+    timed_phonemes,
+    tokens_from_symbols,
+)
+
+_JAPANESE_SYMBOLS = frozenset(symbol for symbols in JA_MORA_PHONEMES.values() for symbol in symbols)
 
 
 def _language_for_lyrics(text: str) -> str:
     if any("\u3040" <= char <= "\u30ff" for char in text):
-        raise RuntimeError("Japanese Ufdata lyrics are unsupported because the current SoulX phone inventory has no Japanese phones")
+        return "ja"
     has_cjk = any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text)
     has_latin = any(("A" <= char <= "Z") or ("a" <= char <= "z") for char in text)
     if has_cjk and has_latin:
@@ -33,13 +41,6 @@ def _language_for_lyrics(text: str) -> str:
 
 def _monophonic_notes(notes: list[Note]) -> list[Note]:
     notes = sorted(notes, key=lambda note: (note.start_ticks, note.pitch))
-    overlapped: set[str] = set()
-    latest_end = -1
-    for note in notes:
-        if note.start_ticks < latest_end:
-            overlapped.add(note.id)
-        else:
-            latest_end = max(latest_end, note.end_ticks)
     result: list[Note] = []
     for index, note in enumerate(notes):
         if index + 1 < len(notes):
@@ -50,14 +51,20 @@ def _monophonic_notes(notes: list[Note]) -> list[Note]:
                     continue
                 note.duration_ticks = trimmed
         result.append(note)
-    has_sung_antecedent = False
-    for note in result:
-        if note.id in overlapped and has_sung_antecedent:
-            note.lyric = "-"
-        lyric = note.lyric.strip()
-        if lyric and lyric != "-":
-            has_sung_antecedent = True
     return result
+
+
+def _lyric_replaces_phonemes(lyric: str, symbols: list[str]) -> bool:
+    """True when a Japanese note carries another editor's phoneme set and its lyric says the same thing."""
+    if all(symbol.removeprefix("ja_").removeprefix("ja/") in _JAPANESE_SYMBOLS for symbol in symbols):
+        return False
+    if lyric.strip() in {"-", "+"}:
+        return True
+    try:
+        japanese_tokens(lyric)
+    except PhonemeError:
+        return False
+    return True
 
 
 def _array_field(owner: dict, key: str, label: str) -> list:
@@ -153,8 +160,8 @@ def import_ufdata(path: Path, title: str | None = None, *, default_title: str | 
         raise RuntimeError("invalid Ufdata measurePrefix")
     project.metadata["ufdata_import"] = {
         "measurePrefix": measure_prefix,
-        "language_policy": "deterministic lyric-script inference (Latin=en, CJK=zh, both=mixed); Japanese fails closed",
-        "overlap_policy": "overlapping imported notes become sustain continuations on monophonic vocal tracks",
+        "language_policy": "deterministic lyric-script inference (kana=ja, Latin=en, CJK=zh, Latin+CJK=mixed)",
+        "overlap_policy": "overlapping imported notes are trimmed to a monophonic line and keep their lyrics",
         "phoneme_timing_policy": "untimed Ufdata phoneme symbols are re-timed with BDF Studio beat-anchored manual-override rules",
     }
 
@@ -223,6 +230,11 @@ def import_ufdata(path: Path, title: str | None = None, *, default_title: str | 
         for note in track.notes:
             symbols = [phoneme.symbol for phoneme in note.phonemes]
             if not symbols:
+                continue
+            if track.language == "ja" and _lyric_replaces_phonemes(note.lyric, symbols):
+                note.phonemes = []  # e.g. Vocaloid X-SAMPA; the kana lyric gives the reading at render time
+                summary = project.metadata["ufdata_import"]
+                summary["phoneme_notes_rederived"] = summary.get("phoneme_notes_rederived", 0) + 1
                 continue
             duration_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
             try:
