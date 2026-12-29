@@ -91,6 +91,9 @@ def stage_runtime() -> None:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    # The desktop shell starts the sidecar with user site-packages disabled. Without this, pip on a
+    # developer machine treats packages installed there as present and leaves them out of the bundle.
+    env["PYTHONNOUSERSITE"] = "1"
     subprocess.run(
         [str(py_exe), "-m", "pip", "install", "--no-cache-dir", "--upgrade", "pip"],
         check=True,
