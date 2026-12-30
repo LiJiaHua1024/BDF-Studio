@@ -260,7 +260,7 @@
   color: #cbd4ec;
   font-size: 12px;
 }
-.doubles-dialog input[type="range"] { accent-color: var(--bdf-accent); }
+.doubles-dialog input[type="range"]:not(.bdf-slider-native) { accent-color: var(--bdf-accent); }
 .doubles-dialog .checkbox-row {
   flex-direction: row;
   align-items: center;
@@ -285,7 +285,7 @@
   color: #fff1b8;
   border-color: #a68e40;
 }
-.track-controls input[type="range"] {
+.track-controls input[type="range"]:not(.bdf-slider-native) {
   width: 48px;
   accent-color: #7667ff;
 }
@@ -929,7 +929,7 @@
   align-items: center;
   color: #eef3ff;
 }
-.vibrato-editor input[type="range"] {
+.vibrato-editor input[type="range"]:not(.bdf-slider-native) {
   width: 100%;
   accent-color: #8f7cff;
 }
@@ -1006,7 +1006,7 @@
   gap: 8px;
 }
 
-.breath-inspector input[type="range"] {
+.breath-inspector input[type="range"]:not(.bdf-slider-native) {
   width: 82px;
   accent-color: #9d8cff;
 }
@@ -1611,7 +1611,7 @@
 .fx-band-name { color: #dce4f8; font-weight: 750; flex: 0 0 100%; }
 .fx-band label { flex: 1 1 116px; display: flex; align-items: center; gap: 5px; min-width: 0; }
 .fx-band label > span { flex: 0 0 auto; }
-.fx-band input[type="range"] { flex: 1 1 72px; min-width: 72px; width: auto; }
+.fx-band input[type="range"]:not(.bdf-slider-native) { flex: 1 1 72px; min-width: 72px; width: auto; }
 .fx-band input[type="number"], .fx-band input[type="text"] { width: 70px; flex: 0 0 70px; background: #0c111c; color: #eef3ff; border: 1px solid #30394f; border-radius: 5px; padding: 3px 4px; }
 
 .fx-band .fx-gain-row { grid-template-columns: 32px 1fr 48px; }
@@ -1623,7 +1623,7 @@
 
 .fx-band .fx-gain-row.fx-gain-row { display: grid; grid-template-columns: minmax(48px, auto) minmax(0, 1fr) 44px; gap: 4px; }
 
-.fx-band .fx-gain-row input[type="range"] { min-width: 0; width: 100%; }
+.fx-band .fx-gain-row input[type="range"]:not(.bdf-slider-native) { min-width: 0; width: 100%; }
 .fx-chip-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
 .fx-chip-actions { flex: 0 0 auto; margin-left: auto; }
 
@@ -1841,7 +1841,7 @@
   z-index: 40;
 }
 
-.chord-lane-controls input[type="range"] { width: 31px; height: 14px; accent-color: #6be0d0; }
+.chord-lane-controls input[type="range"]:not(.bdf-slider-native) { width: 31px; height: 14px; accent-color: #6be0d0; }
 .chord-lane-error { position: absolute; left: 72px; top: 5px; z-index: 4; color: #ff9caf; background: #30151f; border: 1px solid #824153; border-radius: 5px; padding: 3px 6px; font-size: 10px; }
 
 .chord-editor-title button { border: 0; background: transparent; color: #91a0bd; font-size: 14px; }
@@ -1991,9 +1991,9 @@
   border-color: #222528;
 }
 
-.track-controls input[type="range"],
-.editor-toolbar input[type="range"],
-.doubles-dialog input[type="range"] { accent-color: #66a9df; }
+.track-controls input[type="range"]:not(.bdf-slider-native),
+.editor-toolbar input[type="range"]:not(.bdf-slider-native),
+.doubles-dialog input[type="range"]:not(.bdf-slider-native) { accent-color: #66a9df; }
 
 .midi-editor-truth.overlap-warning { color: #d79a45; }
 

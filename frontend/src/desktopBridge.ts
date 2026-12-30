@@ -12,6 +12,22 @@ export function clampUiZoom(raw: number): number {
   return Math.max(UI_ZOOM_MIN, Math.min(UI_ZOOM_MAX, Math.round(raw * 100) / 100))
 }
 
+export function parseInitialUiZoomParam(search: string): number | null {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+  const raw = params.get('zoom')
+  if (raw === null || raw.trim() === '') return null
+  const num = Number(raw)
+  return Number.isFinite(num) ? clampUiZoom(num) : null
+}
+
+export function resolveInitialUiZoom(storedRaw: string | null, search: string): number {
+  if (storedRaw !== null && storedRaw.trim() !== '') {
+    const storedNum = Number(storedRaw)
+    if (Number.isFinite(storedNum)) return clampUiZoom(storedNum)
+  }
+  return parseInitialUiZoomParam(search) ?? 1.0
+}
+
 export function stepUiZoom(current: number, direction: 'in' | 'out' | 'reset'): number {
   if (direction === 'reset') return 1.0
   const clamped = clampUiZoom(current)

@@ -2123,6 +2123,14 @@ function volumeDb(volume: number): string {
   return `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`
 }
 
+const MIXER_DB_SCALE_MARKS: ReadonlyArray<{ label: string; pct: number }> = [
+  { label: '+6', pct: 100 },
+  { label: '0', pct: 50 },
+  { label: '-6', pct: 25 },
+  { label: '-12', pct: 12.5 },
+  { label: '-∞', pct: 0 },
+]
+
 
 const roomSizeShortLabels = {
   studio_8: 'StudioRoom',
@@ -2499,11 +2507,9 @@ export default function MixerPanel(props: Props) {
 
                 <div className="channel-fader-stage" onClick={event => event.stopPropagation()}>
                   <div className="channel-db-scale mono" aria-hidden="true">
-                    <span>+6</span>
-                    <span>0</span>
-                    <span>-12</span>
-                    <span>-24</span>
-                    <span>-48</span>
+                    {MIXER_DB_SCALE_MARKS.map(mark => (
+                      <span key={mark.label} data-db-mark={mark.label} style={{ bottom: `${mark.pct}%` }}>{mark.label}</span>
+                    ))}
                   </div>
                   <div className="channel-fader-slot">
                     <DawSlider
@@ -2837,11 +2843,9 @@ export default function MixerPanel(props: Props) {
               <div className="channel-db-readout mono">{volumeDb(projectMasterVolume(props.project))}</div>
               <div className="channel-fader-stage">
                 <div className="channel-db-scale mono" aria-hidden="true">
-                  <span>+6</span>
-                  <span>0</span>
-                  <span>-12</span>
-                  <span>-24</span>
-                  <span>-48</span>
+                  {MIXER_DB_SCALE_MARKS.map(mark => (
+                    <span key={mark.label} data-db-mark={mark.label} style={{ bottom: `${mark.pct}%` }}>{mark.label}</span>
+                  ))}
                 </div>
                 <div className="channel-fader-slot">
                   <DawSlider

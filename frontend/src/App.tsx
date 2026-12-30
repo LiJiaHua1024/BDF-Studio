@@ -39,7 +39,7 @@ import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForT
 import { cloneProjectForUpdate, frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { PlaybackBufferCache } from './playbackBufferCache'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
-import { ackDesktopClosePrompt, applyDesktopOrCssZoom, classifyDesktopOpenFileKind, clampUiZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, setDesktopDirtyState, shouldSuppressDesktopShortcut, stepUiZoom, takeInitialDesktopOpenFile, UI_ZOOM_MAX, UI_ZOOM_MIN, updateNativeTitle, type DesktopOpenFileKind, type StudioSyncChannel } from './desktopBridge'
+import { ackDesktopClosePrompt, applyDesktopOrCssZoom, classifyDesktopOpenFileKind, clampUiZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, resolveInitialUiZoom, setDesktopDirtyState, shouldSuppressDesktopShortcut, stepUiZoom, takeInitialDesktopOpenFile, updateNativeTitle, type DesktopOpenFileKind, type StudioSyncChannel } from './desktopBridge'
 import { ensureRunningContextWithRebuild, isPlaybackStartStale, withPlaybackTimeout } from './playbackGuard'
 import { publishTimelineScroll, setLiveScrollTicks } from './timelineScrollStore'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
@@ -1620,8 +1620,12 @@ export default function App() {
   pendingOpenFilePromptOpenRef.current = pendingOpenFilePrompt.open
   const [uiZoom, setUiZoom] = useState(() => {
     normalizeStoredScaleRoot()
-    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, UI_ZOOM_MIN, UI_ZOOM_MAX)
-    return clampUiZoom(raw)
+    const stored = safeStorageGet('bdf_studio_ui_zoom')
+    const initial = resolveInitialUiZoom(stored, typeof window !== 'undefined' ? window.location.search : '')
+    if ((stored === null || stored.trim() === '') && Math.abs(initial - 1) > 1e-3) {
+      safeStorageSet('bdf_studio_ui_zoom', String(initial))
+    }
+    return initial
   })
   const uiZoomRef = useRef(uiZoom)
   uiZoomRef.current = uiZoom

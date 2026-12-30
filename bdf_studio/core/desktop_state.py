@@ -96,6 +96,9 @@ def normalize_desktop_state(raw: Any) -> dict[str, Any]:
             normalized = normalize_window_state(raw_subwindows.get(kind))
             if normalized:
                 state["subwindows"][kind] = normalized
+    raw_zoom = raw.get("zoom")
+    if not isinstance(raw_zoom, bool) and isinstance(raw_zoom, (int, float)) and math.isfinite(float(raw_zoom)):
+        state["zoom"] = max(0.8, min(1.6, round(float(raw_zoom), 2)))
     return state
 
 

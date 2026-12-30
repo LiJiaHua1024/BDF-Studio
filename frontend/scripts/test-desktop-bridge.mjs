@@ -44,6 +44,8 @@ const {
   applyDesktopOrCssZoom,
   clampUiZoom,
   stepUiZoom,
+  parseInitialUiZoomParam,
+  resolveInitialUiZoom,
   classifyDesktopOpenFileKind,
   subWindowUrl,
   shouldSuppressDesktopShortcut,
@@ -196,6 +198,16 @@ test('shared zoom helpers and desktop open file classifier stay consistent acros
   assert.equal(stepUiZoom(1.0, 'out'), 0.9)
   assert.equal(stepUiZoom(0.8, 'out'), 0.8)
   assert.equal(stepUiZoom(1.4, 'reset'), 1.0)
+  assert.equal(parseInitialUiZoomParam('?desktop=1&zoom=1.25'), 1.25)
+  assert.equal(parseInitialUiZoomParam('?desktop=1&zoom=5.0'), 1.6)
+  assert.equal(parseInitialUiZoomParam('?desktop=1&zoom=0.2'), 0.8)
+  assert.equal(parseInitialUiZoomParam('?desktop=1&zoom=abc'), null)
+  assert.equal(parseInitialUiZoomParam('?desktop=1'), null)
+  assert.equal(resolveInitialUiZoom(null, '?desktop=1&zoom=1.25'), 1.25)
+  assert.equal(resolveInitialUiZoom('', '?desktop=1&zoom=1.4'), 1.4)
+  assert.equal(resolveInitialUiZoom('1.1', '?desktop=1&zoom=1.25'), 1.1)
+  assert.equal(resolveInitialUiZoom('bad', '?desktop=1&zoom=1.25'), 1.25)
+  assert.equal(resolveInitialUiZoom(null, '?desktop=1'), 1.0)
 
   assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.bdfproj'), 'bdfproj')
   assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.USTX'), 'ustx')

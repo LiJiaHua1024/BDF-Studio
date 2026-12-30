@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
 import { subscribeServerEvents, subscribeServerReconnect } from '../eventStream'
-import { safeStorageGet, safeStorageGetFiniteNumber, safeStorageSet } from '../safeStorage'
+import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { DawAudioPlayer, DawModal } from './daw'
 import { chordTrack } from '../chords'
 import {
@@ -17,12 +17,11 @@ import {
   isTauriDesktop,
   parseSubWindowParams,
   resolveDesktopClose,
+  resolveInitialUiZoom,
   revealDesktopPath,
   setDesktopDirtyState,
   shouldSuppressDesktopShortcut,
   stepUiZoom,
-  UI_ZOOM_MAX,
-  UI_ZOOM_MIN,
   type StudioSyncChannel,
 } from '../desktopBridge'
 import { formatRuntimeMessage, tr, tStatus, useI18n } from '../i18n'
@@ -333,8 +332,12 @@ export default function SubWindowApp(props: Props) {
   const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string }>({ open: false, busy: false, error: '' })
   const [subwindowDirty, setSubwindowDirty] = useState(false)
   const [uiZoom, setUiZoom] = useState(() => {
-    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, UI_ZOOM_MIN, UI_ZOOM_MAX)
-    return clampUiZoom(raw)
+    const stored = safeStorageGet('bdf_studio_ui_zoom')
+    const initial = resolveInitialUiZoom(stored, typeof window !== 'undefined' ? window.location.search : '')
+    if ((stored === null || stored.trim() === '') && Math.abs(initial - 1) > 1e-3) {
+      safeStorageSet('bdf_studio_ui_zoom', String(initial))
+    }
+    return initial
   })
   const uiZoomRef = useRef(uiZoom)
   uiZoomRef.current = uiZoom
@@ -378,9 +381,16 @@ export default function SubWindowApp(props: Props) {
   }, [subwindowHasUnsavedChanges])
   const updateCrossWindowConflict = useCallback((next: { remote: Project; message: string } | null) => {
     crossWindowConflictRef.current = next
-    if (next && saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
+    if (next) {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      const prevSaveError = saveErrorRef.current
+      saveErrorRef.current = ''
+      if (prevSaveError) {
+        setError(current => (current === prevSaveError ? '' : current))
+      }
     }
     setCrossWindowConflict(next)
     syncSubwindowDirty()

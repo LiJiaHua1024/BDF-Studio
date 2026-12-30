@@ -31,7 +31,8 @@ function clamp(val: number, lo: number, hi: number): number {
 export function DawSlider(props: DawSliderProps) {
   const orientation = props.orientation ?? 'horizontal'
   const span = Math.max(1e-9, props.max - props.min)
-  const norm = clamp((props.value - props.min) / span, 0, 1)
+  const rawNorm = Number.isFinite(props.value) ? (props.value - props.min) / span : 0
+  const norm = clamp(rawNorm, 0, 1)
   const pct = norm * 100
 
   let fillStyle: React.CSSProperties
@@ -49,7 +50,7 @@ export function DawSlider(props: DawSliderProps) {
   }
 
   const thumbStyle: React.CSSProperties = orientation === 'vertical'
-    ? { bottom: `${pct}%`, transform: 'translate(-50%, 50%)' }
+    ? { bottom: `${pct}%` }
     : { left: `${pct}%` }
 
   const classes = [

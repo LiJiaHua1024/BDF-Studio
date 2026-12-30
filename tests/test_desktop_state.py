@@ -260,3 +260,27 @@ def test_normalize_parses_string_booleans_accurately(tmp_path):
         default_height=600,
     )
     assert resolved["maximized"] is False
+
+
+def test_normalize_preserves_and_clamps_zoom_when_present(tmp_path):
+    path = tmp_path / "desktop_state.json"
+    path.write_text(json.dumps({"version": 1, "zoom": 1.25}), encoding="utf-8")
+    assert load_desktop_state(path)["zoom"] == 1.25
+
+    path.write_text(json.dumps({"version": 1, "zoom": 4.0}), encoding="utf-8")
+    assert load_desktop_state(path)["zoom"] == 1.6
+
+    path.write_text(json.dumps({"version": 1, "zoom": 0.2}), encoding="utf-8")
+    assert load_desktop_state(path)["zoom"] == 0.8
+
+    path.write_text(json.dumps({"version": 1, "zoom": True}), encoding="utf-8")
+    assert "zoom" not in load_desktop_state(path)
+
+    # Roundtrip via DesktopStateStore must preserve zoom
+    path.write_text(json.dumps({"version": 1, "zoom": 1.25, "main": {"width": 1200, "height": 800}}), encoding="utf-8")
+    store = DesktopStateStore(path, debounce_seconds=0)
+    store.record_window_geometry("main", {"x": 50, "y": 60, "width": 1300, "height": 820})
+    store.flush()
+    reloaded = json.loads(path.read_text(encoding="utf-8"))
+    assert reloaded["zoom"] == 1.25
+    assert reloaded["main"]["width"] == 1300

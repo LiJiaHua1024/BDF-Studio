@@ -332,7 +332,7 @@
 .bdf-slider-vertical .bdf-slider-track-wrap {
   width: 20px;
   height: 100%;
-  padding: 4px 0;
+  padding: 5px 0;
   justify-content: center;
   cursor: ns-resize;
 }
@@ -349,9 +349,20 @@
 }
 
 .bdf-slider-vertical .bdf-slider-thumb {
+  top: auto;
   left: 50%;
   width: 14px;
   height: 8px;
+  transform: translate(-50%, 50%);
+}
+
+.bdf-slider-vertical .bdf-slider-track-wrap:hover .bdf-slider-thumb {
+  transform: translate(-50%, 50%) scale(1.08);
+}
+
+.bdf-slider-vertical .bdf-slider-native {
+  writing-mode: vertical-lr;
+  direction: rtl;
 }
 
 /* === DawKnob === */

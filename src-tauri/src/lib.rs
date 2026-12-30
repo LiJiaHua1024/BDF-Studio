@@ -29,8 +29,386 @@ const MAX_PIPE_LINE_BYTES: usize = 16 * 1024;
 const MAX_SIDECAR_LOG_BYTES: u64 = 2 * 1024 * 1024;
 const UI_ZOOM_MIN: f64 = 0.8;
 const UI_ZOOM_MAX: f64 = 1.6;
+const DESKTOP_STATE_VERSION: u32 = 1;
+const MAIN_DEFAULT_WIDTH: f64 = 1440.0;
+const MAIN_DEFAULT_HEIGHT: f64 = 900.0;
+const MAIN_MIN_WIDTH: f64 = 1024.0;
+const MAIN_MIN_HEIGHT: f64 = 680.0;
+const MAX_WINDOW_DIMENSION: f64 = 20000.0;
 const APP_IDENTIFIER: &str = "studio.bdf.workstation";
 static HANDOFF_SEQ: AtomicU64 = AtomicU64::new(0);
+static DESKTOP_STATE_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn clamp_ui_zoom(raw: f64) -> f64 {
+    if !raw.is_finite() {
+        return 1.0;
+    }
+    ((raw * 100.0).round() / 100.0).clamp(UI_ZOOM_MIN, UI_ZOOM_MAX)
+}
+
+fn now_epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn default_desktop_state_version() -> u32 {
+    DESKTOP_STATE_VERSION
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_ui_zoom() -> f64 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LogicalRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ResolvedWindowGeometry {
+    x: Option<f64>,
+    y: Option<f64>,
+    width: f64,
+    height: f64,
+    maximized: bool,
+    used_fallback: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+struct PersistedWindowGeometry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    y: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    maximized: Option<bool>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PersistedDesktopState {
+    #[serde(default = "default_desktop_state_version")]
+    version: u32,
+    #[serde(default = "default_true")]
+    restore_subwindows: bool,
+    #[serde(default)]
+    main: PersistedWindowGeometry,
+    #[serde(default)]
+    subwindows: serde_json::Map<String, serde_json::Value>,
+    #[serde(default = "default_ui_zoom")]
+    zoom: f64,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for PersistedDesktopState {
+    fn default() -> Self {
+        Self {
+            version: DESKTOP_STATE_VERSION,
+            restore_subwindows: true,
+            main: PersistedWindowGeometry::default(),
+            subwindows: serde_json::Map::new(),
+            zoom: 1.0,
+            extra: serde_json::Map::new(),
+        }
+    }
+}
+
+fn parse_json_bool(value: &serde_json::Value) -> Option<bool> {
+    match value {
+        serde_json::Value::Bool(b) => Some(*b),
+        serde_json::Value::Number(n) => n.as_f64().filter(|v| v.is_finite()).map(|v| v != 0.0),
+        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Some(true),
+            "false" | "0" | "no" | "off" | "" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn parse_finite_f64(value: &serde_json::Value) -> Option<f64> {
+    value.as_f64().filter(|v| v.is_finite())
+}
+
+fn parse_persisted_window_geometry(raw: &serde_json::Map<String, serde_json::Value>) -> PersistedWindowGeometry {
+    let mut geom = PersistedWindowGeometry::default();
+    for (k, v) in raw {
+        match k.as_str() {
+            "x" => {
+                if let Some(n) = parse_finite_f64(v).filter(|n| n.abs() <= MAX_WINDOW_DIMENSION) {
+                    geom.x = Some(n.round());
+                }
+            }
+            "y" => {
+                if let Some(n) = parse_finite_f64(v).filter(|n| n.abs() <= MAX_WINDOW_DIMENSION) {
+                    geom.y = Some(n.round());
+                }
+            }
+            "width" => {
+                if let Some(n) = parse_finite_f64(v).filter(|n| *n > 0.0 && *n <= MAX_WINDOW_DIMENSION) {
+                    geom.width = Some(n.round());
+                }
+            }
+            "height" => {
+                if let Some(n) = parse_finite_f64(v).filter(|n| *n > 0.0 && *n <= MAX_WINDOW_DIMENSION) {
+                    geom.height = Some(n.round());
+                }
+            }
+            "maximized" => {
+                if let Some(b) = parse_json_bool(v) {
+                    geom.maximized = Some(b);
+                }
+            }
+            _ => {
+                geom.extra.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    geom
+}
+
+fn parse_persisted_desktop_state(raw: &serde_json::Value) -> PersistedDesktopState {
+    let mut state = PersistedDesktopState::default();
+    let Some(obj) = raw.as_object() else {
+        return state;
+    };
+    for (k, v) in obj {
+        match k.as_str() {
+            "version" => {}
+            "restore_subwindows" => {
+                if let Some(b) = parse_json_bool(v) {
+                    state.restore_subwindows = b;
+                }
+            }
+            "main" => {
+                if let Some(main_obj) = v.as_object() {
+                    state.main = parse_persisted_window_geometry(main_obj);
+                }
+            }
+            "subwindows" => {
+                if let Some(subs) = v.as_object() {
+                    state.subwindows = subs.clone();
+                }
+            }
+            "zoom" => {
+                if let Some(z) = parse_finite_f64(v) {
+                    state.zoom = clamp_ui_zoom(z);
+                }
+            }
+            _ => {
+                state.extra.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    state
+}
+
+fn load_persisted_desktop_state(path: &Path) -> PersistedDesktopState {
+    let Ok(raw_text) = fs::read_to_string(path) else {
+        return PersistedDesktopState::default();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw_text) else {
+        return PersistedDesktopState::default();
+    };
+    parse_persisted_desktop_state(&parsed)
+}
+
+fn save_persisted_desktop_state(path: &Path, state: &PersistedDesktopState) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "desktop_state.json has no parent directory".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| format!("failed to create desktop state dir: {e}"))?;
+    let mut payload = serde_json::to_string_pretty(state)
+        .map_err(|e| format!("failed to serialize desktop state: {e}"))?;
+    payload.push('\n');
+    let seq = DESKTOP_STATE_WRITE_SEQ.fetch_add(1, Ordering::SeqCst);
+    let pid = std::process::id();
+    let tmp_path = parent.join(format!(".desktop_state.{pid}.{seq}.tmp"));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = fs::File::create(&tmp_path)?;
+        f.write_all(payload.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("failed to write temporary desktop state: {err}"));
+    }
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("failed to replace desktop state atomically: {err}"));
+    }
+    Ok(())
+}
+
+fn intersection_size(x: f64, y: f64, width: f64, height: f64, screen: LogicalRect) -> (f64, f64) {
+    let overlap_w = (x + width).min(screen.x + screen.width) - x.max(screen.x);
+    let overlap_h = (y + height).min(screen.y + screen.height) - y.max(screen.y);
+    (overlap_w.max(0.0), overlap_h.max(0.0))
+}
+
+fn rectangle_has_usable_visibility(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    screens: &[LogicalRect],
+) -> bool {
+    if screens.is_empty() {
+        return false;
+    }
+    let req_w = (width * 0.25).clamp(40.0, 120.0);
+    let req_h = (height * 0.25).clamp(32.0, 80.0);
+    let strip_h = height.min(40.0);
+    let strip_req_w = width.min(64.0);
+    let strip_req_h = strip_h.min(12.0);
+    for screen in screens {
+        let (ov_w, ov_h) = intersection_size(x, y, width, height, *screen);
+        let body_visible = ov_w >= req_w && ov_h >= req_h;
+        let (strip_w, strip_ov_h) = intersection_size(x, y, width, strip_h, *screen);
+        let strip_visible = strip_w >= strip_req_w && strip_ov_h >= strip_req_h;
+        if body_visible && strip_visible {
+            return true;
+        }
+    }
+    false
+}
+
+fn centered_in_rect(width: f64, height: f64, screen: LogicalRect) -> (f64, f64) {
+    let x = screen.x + ((screen.width - width) / 2.0).max(0.0);
+    let y = screen.y + ((screen.height - height) / 2.0).max(0.0);
+    (x.round(), y.round())
+}
+
+fn resolve_main_window_geometry(
+    saved: &PersistedWindowGeometry,
+    monitors: &[LogicalRect],
+    primary: Option<LogicalRect>,
+) -> ResolvedWindowGeometry {
+    let mut width = saved
+        .width
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(MAIN_DEFAULT_WIDTH)
+        .clamp(MAIN_MIN_WIDTH, MAX_WINDOW_DIMENSION)
+        .round();
+    let mut height = saved
+        .height
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(MAIN_DEFAULT_HEIGHT)
+        .clamp(MAIN_MIN_HEIGHT, MAX_WINDOW_DIMENSION)
+        .round();
+    let maximized = saved.maximized.unwrap_or(false);
+    let saved_pos = match (saved.x, saved.y) {
+        (Some(x), Some(y))
+            if x.is_finite()
+                && y.is_finite()
+                && x.abs() <= MAX_WINDOW_DIMENSION
+                && y.abs() <= MAX_WINDOW_DIMENSION =>
+        {
+            Some((x.round(), y.round()))
+        }
+        _ => None,
+    };
+
+    if monitors.is_empty() {
+        return match saved_pos {
+            Some((x, y)) => ResolvedWindowGeometry {
+                x: Some(x),
+                y: Some(y),
+                width,
+                height,
+                maximized,
+                used_fallback: false,
+            },
+            None => ResolvedWindowGeometry {
+                x: None,
+                y: None,
+                width,
+                height,
+                maximized,
+                used_fallback: true,
+            },
+        };
+    }
+
+    if let Some((sx, sy)) = saved_pos {
+        if rectangle_has_usable_visibility(sx, sy, width, height, monitors) {
+            return ResolvedWindowGeometry {
+                x: Some(sx),
+                y: Some(sy),
+                width,
+                height,
+                maximized,
+                used_fallback: false,
+            };
+        }
+    }
+
+    let target = primary.unwrap_or(monitors[0]);
+    if target.width.is_finite() && target.width > 0.0 {
+        let min_safe_w = MAIN_MIN_WIDTH.min(target.width);
+        width = width.min(target.width).max(min_safe_w).round();
+    }
+    if target.height.is_finite() && target.height > 0.0 {
+        let min_safe_h = MAIN_MIN_HEIGHT.min(target.height);
+        height = height.min(target.height).max(min_safe_h).round();
+    }
+    let (cx, cy) = centered_in_rect(width, height, target);
+    ResolvedWindowGeometry {
+        x: Some(cx),
+        y: Some(cy),
+        width,
+        height,
+        maximized,
+        used_fallback: saved_pos.is_some(),
+    }
+}
+
+fn monitor_work_area_logical(monitor: &tauri::Monitor) -> LogicalRect {
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let safe_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let pos = area.position.to_logical::<f64>(safe_scale);
+    let size = area.size.to_logical::<f64>(safe_scale);
+    LogicalRect {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+fn collect_monitor_work_areas(app: &AppHandle) -> (Vec<LogicalRect>, Option<LogicalRect>) {
+    let monitors: Vec<LogicalRect> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| monitor_work_area_logical(&m))
+        .filter(|r| r.width > 0.0 && r.height > 0.0)
+        .collect();
+    let primary = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| monitor_work_area_logical(&m))
+        .filter(|r| r.width > 0.0 && r.height > 0.0);
+    (monitors, primary)
+}
 
 fn close_request_hook_js(dirty: bool, dirty_subwindows: &[String]) -> String {
     let payload = serde_json::json!({
@@ -841,6 +1219,15 @@ struct SharedState {
     close_prompt_acked: AtomicBool,
     last_close_request: Mutex<Option<Instant>>,
     window_close: Mutex<HashMap<String, WindowCloseState>>,
+    desktop_state: Mutex<PersistedDesktopState>,
+    desktop_state_path: Mutex<Option<PathBuf>>,
+    desktop_state_dirty_seq: AtomicU64,
+    desktop_state_saved_seq: AtomicU64,
+    desktop_state_last_change_ms: AtomicU64,
+    desktop_state_flush_lock: Mutex<()>,
+    desktop_state_tracking_enabled: AtomicBool,
+    desktop_state_writer_started: AtomicBool,
+    pending_normal_rect: Mutex<Option<(f64, f64, f64, f64, u64)>>,
 }
 
 impl Default for SharedState {
@@ -871,8 +1258,231 @@ impl Default for SharedState {
             close_prompt_acked: AtomicBool::new(false),
             last_close_request: Mutex::new(None),
             window_close: Mutex::new(HashMap::new()),
+            desktop_state: Mutex::new(PersistedDesktopState::default()),
+            desktop_state_path: Mutex::new(None),
+            desktop_state_dirty_seq: AtomicU64::new(0),
+            desktop_state_saved_seq: AtomicU64::new(0),
+            desktop_state_last_change_ms: AtomicU64::new(0),
+            desktop_state_flush_lock: Mutex::new(()),
+            desktop_state_tracking_enabled: AtomicBool::new(false),
+            desktop_state_writer_started: AtomicBool::new(false),
+            pending_normal_rect: Mutex::new(None),
         }
     }
+}
+
+fn read_persisted_zoom(shared: &SharedState) -> f64 {
+    shared
+        .desktop_state
+        .lock()
+        .map(|s| clamp_ui_zoom(s.zoom))
+        .unwrap_or(1.0)
+}
+
+fn persist_desktop_state_now(shared: &SharedState) {
+    let Ok(_guard) = shared.desktop_state_flush_lock.lock() else {
+        return;
+    };
+    let dirty_seq = shared.desktop_state_dirty_seq.load(Ordering::SeqCst);
+    let saved_seq = shared.desktop_state_saved_seq.load(Ordering::SeqCst);
+    if dirty_seq <= saved_seq {
+        return;
+    }
+    let Some(path) = shared.desktop_state_path.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    let snapshot = match shared.desktop_state.lock() {
+        Ok(g) => g.clone(),
+        Err(_) => return,
+    };
+    if let Err(err) = save_persisted_desktop_state(&path, &snapshot) {
+        let log_file = shared
+            .log_dir
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .map(|d| d.join("desktop_sidecar.log"));
+        push_log(
+            shared,
+            format!("[BDF Studio] Warning: failed to persist desktop state: {err}"),
+            log_file.as_deref(),
+        );
+        return;
+    }
+    shared.desktop_state_saved_seq.fetch_max(dirty_seq, Ordering::SeqCst);
+}
+
+fn persist_ui_zoom(shared: &SharedState, zoom: f64) {
+    let clamped = clamp_ui_zoom(zoom);
+    let mut changed = false;
+    if let Ok(mut state) = shared.desktop_state.lock() {
+        if (state.zoom - clamped).abs() > 1e-4 {
+            state.zoom = clamped;
+            changed = true;
+        }
+    }
+    let file_missing = shared
+        .desktop_state_path
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map(|p| !p.exists())
+        .unwrap_or(false);
+    if changed || file_missing {
+        shared.desktop_state_dirty_seq.fetch_add(1, Ordering::SeqCst);
+        shared.desktop_state_last_change_ms.store(now_epoch_millis(), Ordering::SeqCst);
+        persist_desktop_state_now(shared);
+    }
+}
+
+fn commit_pending_normal_rect(
+    shared: &SharedState,
+    is_maximized: bool,
+    is_minimized: bool,
+    now_ms: u64,
+    force: bool,
+) {
+    if is_maximized || is_minimized {
+        if let Ok(mut pending) = shared.pending_normal_rect.lock() {
+            *pending = None;
+        }
+        return;
+    }
+    let candidate = {
+        let Ok(mut pending) = shared.pending_normal_rect.lock() else {
+            return;
+        };
+        match *pending {
+            Some((x, y, w, h, ts)) if force || now_ms.saturating_sub(ts) >= 300 => {
+                *pending = None;
+                Some((x, y, w, h))
+            }
+            _ => None,
+        }
+    };
+    let Some((x, y, w, h)) = candidate else {
+        return;
+    };
+    let mut changed = false;
+    if let Ok(mut state) = shared.desktop_state.lock() {
+        if state.main.x != Some(x) {
+            state.main.x = Some(x);
+            changed = true;
+        }
+        if state.main.y != Some(y) {
+            state.main.y = Some(y);
+            changed = true;
+        }
+        if state.main.width != Some(w) {
+            state.main.width = Some(w);
+            changed = true;
+        }
+        if state.main.height != Some(h) {
+            state.main.height = Some(h);
+            changed = true;
+        }
+    }
+    if changed {
+        shared.desktop_state_dirty_seq.fetch_add(1, Ordering::SeqCst);
+        shared.desktop_state_last_change_ms.store(now_ms, Ordering::SeqCst);
+    }
+}
+
+fn record_main_window_geometry(shared: &SharedState, window: &tauri::Window) {
+    if !shared.desktop_state_tracking_enabled.load(Ordering::SeqCst) {
+        return;
+    }
+    if window.label() != "main" {
+        return;
+    }
+    if window.is_minimized().unwrap_or(false) {
+        commit_pending_normal_rect(shared, false, true, now_epoch_millis(), false);
+        return;
+    }
+    let is_max = window.is_maximized().unwrap_or(false);
+    let now_ms = now_epoch_millis();
+    let mut changed = false;
+    if let Ok(mut state) = shared.desktop_state.lock() {
+        if state.main.maximized != Some(is_max) {
+            state.main.maximized = Some(is_max);
+            changed = true;
+        }
+    }
+    if changed {
+        shared.desktop_state_dirty_seq.fetch_add(1, Ordering::SeqCst);
+        shared.desktop_state_last_change_ms.store(now_ms, Ordering::SeqCst);
+    }
+    if is_max {
+        // Discard any transient Win32 resize/move frames emitted immediately before is_maximized flipped true.
+        commit_pending_normal_rect(shared, true, false, now_ms, false);
+        return;
+    }
+
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let safe_scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    if let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) {
+        let lpos = pos.to_logical::<f64>(safe_scale);
+        let lsize = size.to_logical::<f64>(safe_scale);
+        let x = lpos.x.round();
+        let y = lpos.y.round();
+        let w = lsize.width.round();
+        let h = lsize.height.round();
+        if x > -10000.0
+            && y > -10000.0
+            && x.abs() <= MAX_WINDOW_DIMENSION
+            && y.abs() <= MAX_WINDOW_DIMENSION
+            && (200.0..=MAX_WINDOW_DIMENSION).contains(&w)
+            && (150.0..=MAX_WINDOW_DIMENSION).contains(&h)
+        {
+            if let Ok(mut pending) = shared.pending_normal_rect.lock() {
+                *pending = Some((x, y, w, h, now_ms));
+            }
+        }
+    }
+}
+
+fn spawn_desktop_state_writer(app: AppHandle, shared: Arc<SharedState>) {
+    if shared
+        .desktop_state_writer_started
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_millis(150));
+        let now_ms = now_epoch_millis();
+        if let Some(main_win) = app.get_webview_window("main") {
+            let is_max = main_win.is_maximized().unwrap_or(false);
+            let is_min = main_win.is_minimized().unwrap_or(false);
+            if is_max {
+                let mut changed = false;
+                if let Ok(mut state) = shared.desktop_state.lock() {
+                    if state.main.maximized != Some(true) {
+                        state.main.maximized = Some(true);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    shared.desktop_state_dirty_seq.fetch_add(1, Ordering::SeqCst);
+                    shared.desktop_state_last_change_ms.store(now_ms, Ordering::SeqCst);
+                }
+            }
+            commit_pending_normal_rect(&shared, is_max, is_min, now_ms, false);
+        }
+        let dirty_seq = shared.desktop_state_dirty_seq.load(Ordering::SeqCst);
+        let saved_seq = shared.desktop_state_saved_seq.load(Ordering::SeqCst);
+        if dirty_seq > saved_seq {
+            let last_ms = shared.desktop_state_last_change_ms.load(Ordering::SeqCst);
+            if now_ms.saturating_sub(last_ms) >= 250 {
+                persist_desktop_state_now(&shared);
+            }
+        }
+        if shared.allow_main_close.load(Ordering::SeqCst) {
+            persist_desktop_state_now(&shared);
+            break;
+        }
+    });
 }
 
 fn set_window_dirty(shared: &SharedState, label: &str, dirty: bool) {
@@ -1277,6 +1887,7 @@ fn stream_child_pipe<R: Read>(pipe: R, shared: Arc<SharedState>, log_file: PathB
 }
 
 fn force_exit_app(app: &AppHandle, shared: &Arc<SharedState>) {
+    persist_desktop_state_now(shared);
     shared.allow_main_close.store(true, Ordering::SeqCst);
     kill_child_process(shared);
     let app_handle = app.clone();
@@ -1497,11 +2108,21 @@ fn is_routine_http_access_log(line: &str) -> bool {
     false
 }
 
+fn is_error_sidecar_log(line: &str) -> bool {
+    let upper = line.to_ascii_uppercase();
+    upper.contains("ERROR")
+        || upper.contains("CRITICAL")
+        || upper.contains("TRACEBACK")
+        || upper.contains("EXCEPTION")
+        || upper.contains("FATAL")
+        || upper.contains("PANIC")
+}
+
 fn summarize_sidecar_crash_logs(logs: &VecDeque<String>) -> String {
     let meaningful: Vec<String> = logs
         .iter()
         .rev()
-        .filter(|line| !is_routine_http_access_log(line))
+        .filter(|line| !is_routine_http_access_log(line) && is_error_sidecar_log(line))
         .take(6)
         .cloned()
         .collect::<Vec<_>>()
@@ -1915,7 +2536,10 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                     return;
                 }
                 set_status(&shared, true, 1.0, "工作站已就绪，正在进入 BDF Studio… / Ready!", "", port);
-                let target_str = format!("http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless");
+                let saved_zoom = read_persisted_zoom(&shared);
+                let target_str = format!(
+                    "http://127.0.0.1:{port}/?desktop=1&shell=tauri&chrome=frameless&zoom={saved_zoom:.2}"
+                );
                 if let Ok(url) = tauri::Url::parse(&target_str) {
                     if let Some(main_win) = app.get_webview_window("main") {
                         if let Ok(current_url) = main_win.url() {
@@ -1924,6 +2548,9 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                             }
                         }
                         let _ = main_win.navigate(url);
+                        if (saved_zoom - 1.0).abs() > 1e-3 {
+                            let _ = main_win.set_zoom(saved_zoom);
+                        }
                     }
                 }
                 became_ready = true;
@@ -2118,13 +2745,14 @@ fn desktop_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn desktop_set_zoom(window: tauri::WebviewWindow, zoom: f64) -> Result<f64, String> {
-    let clamped = if zoom.is_finite() {
-        zoom.clamp(UI_ZOOM_MIN, UI_ZOOM_MAX)
-    } else {
-        1.0
-    };
+fn desktop_set_zoom(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<SharedState>>,
+    zoom: f64,
+) -> Result<f64, String> {
+    let clamped = clamp_ui_zoom(zoom);
     window.set_zoom(clamped).map_err(|e| e.to_string())?;
+    persist_ui_zoom(state.inner(), clamped);
     Ok(clamped)
 }
 
@@ -2257,6 +2885,7 @@ async fn desktop_open_subwindow(
     if !ready || port == 0 {
         return Err("Backend is not ready yet".to_string());
     }
+    let saved_zoom = read_persisted_zoom(state.inner());
     let (title, width, height) = subwindow_spec(&normalized_kind);
     let mut url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).map_err(|e| e.to_string())?;
     {
@@ -2265,6 +2894,7 @@ async fn desktop_open_subwindow(
         qp.append_pair("shell", "tauri");
         qp.append_pair("chrome", "frameless");
         qp.append_pair("window", &normalized_kind);
+        qp.append_pair("zoom", &format!("{saved_zoom:.2}"));
         if let Some(pid) = project_id.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
             qp.append_pair("project", pid);
         }
@@ -2285,6 +2915,9 @@ async fn desktop_open_subwindow(
         if port_changed || project_changed {
             let _ = existing.navigate(url);
         }
+        if (saved_zoom - 1.0).abs() > 1e-3 {
+            let _ = existing.set_zoom(saved_zoom);
+        }
         let _ = existing.unminimize();
         let _ = existing.set_focus();
         return Ok(true);
@@ -2299,7 +2932,10 @@ async fn desktop_open_subwindow(
         .on_navigation(|nav_url| is_allowed_navigation_url(nav_url));
     #[cfg(target_os = "windows")]
     let builder = apply_optional_cdp_options(builder);
-    builder.build().map_err(|e| e.to_string())?;
+    let sub_win = builder.build().map_err(|e| e.to_string())?;
+    if (saved_zoom - 1.0).abs() > 1e-3 {
+        let _ = sub_win.set_zoom(saved_zoom);
+    }
     Ok(true)
 }
 
@@ -2575,7 +3211,15 @@ pub fn run() {
                 *lock_guard = Some(guard);
             }
             if let Ok(mut d) = shared.data_dir.lock() {
-                *d = Some(early_data_dir);
+                *d = Some(early_data_dir.clone());
+            }
+            let state_path = early_data_dir.join("desktop_state.json");
+            let loaded_state = load_persisted_desktop_state(&state_path);
+            if let Ok(mut sp) = shared.desktop_state_path.lock() {
+                *sp = Some(state_path);
+            }
+            if let Ok(mut ds) = shared.desktop_state.lock() {
+                *ds = loaded_state;
             }
             if let Ok(mut l) = shared.log_dir.lock() {
                 *l = Some(early_log_dir);
@@ -2642,19 +3286,30 @@ pub fn run() {
             desktop_reveal_path,
             desktop_resolve_close,
         ])
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if window.label() == "main" {
+                    let state = window.state::<Arc<SharedState>>();
+                    record_main_window_geometry(state.inner(), window);
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } => {
                 let label = window.label().to_string();
                 let state = window.state::<Arc<SharedState>>();
                 let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
                 let allow = is_window_close_allowed(state.inner(), &label);
                 if label == "main" {
+                    record_main_window_geometry(state.inner(), window);
                     let dirty_subs = active_dirty_subwindows(window.app_handle(), state.inner());
                     let dirty = is_window_dirty(state.inner(), "main") || !dirty_subs.is_empty();
                     if !allow && ready && dirty {
                         api.prevent_close();
                         trigger_window_close_flow(window.app_handle().clone(), label, Arc::clone(state.inner()));
                     } else {
+                        let is_max = window.is_maximized().unwrap_or(false);
+                        let is_min = window.is_minimized().unwrap_or(false);
+                        commit_pending_normal_rect(state.inner(), is_max, is_min, now_epoch_millis(), true);
+                        persist_desktop_state_now(state.inner());
                         set_window_close_allowed(state.inner(), "main", true);
                         for (sub_label, win) in window.app_handle().webview_windows() {
                             if sub_label != "main" {
@@ -2673,21 +3328,59 @@ pub fn run() {
                     }
                 }
             }
+            _ => {}
         })
         .setup(|app| {
-            let win_cfg = app
+            let mut win_cfg = app
                 .config()
                 .app
                 .windows
                 .first()
                 .cloned()
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing main window config"))?;
-            let main_builder = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
+            let state = app.state::<Arc<SharedState>>();
+            let saved_main = state
+                .desktop_state
+                .lock()
+                .map(|s| s.main.clone())
+                .unwrap_or_default();
+            let saved_zoom = read_persisted_zoom(state.inner());
+            let (monitors, primary) = collect_monitor_work_areas(app.handle());
+            let resolved = resolve_main_window_geometry(&saved_main, &monitors, primary);
+            win_cfg.width = resolved.width;
+            win_cfg.height = resolved.height;
+            win_cfg.center = resolved.x.is_none() || resolved.y.is_none();
+            let mut main_builder = WebviewWindowBuilder::from_config(app.handle(), &win_cfg)?
                 .on_navigation(|nav_url| is_allowed_navigation_url(nav_url));
+            if let (Some(x), Some(y)) = (resolved.x, resolved.y) {
+                main_builder = main_builder.position(x, y);
+            }
+            if resolved.maximized {
+                main_builder = main_builder.maximized(true);
+            }
             #[cfg(target_os = "windows")]
             let main_builder = apply_optional_cdp_options(main_builder);
-            main_builder.build()?;
-            let state = app.state::<Arc<SharedState>>();
+            let _main_win = main_builder.build()?;
+            let log_file = state
+                .log_dir
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .map(|d| d.join("desktop_sidecar.log"));
+            push_log(
+                state.inner(),
+                format!(
+                    "[BDF Studio] Restored main window geometry x={:?} y={:?} width={} height={} maximized={} fallback={} zoom={saved_zoom:.2}",
+                    resolved.x, resolved.y, resolved.width, resolved.height, resolved.maximized, resolved.used_fallback
+                ),
+                log_file.as_deref(),
+            );
+            let tracking_shared = Arc::clone(state.inner());
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(250));
+                tracking_shared.desktop_state_tracking_enabled.store(true, Ordering::SeqCst);
+            });
+            spawn_desktop_state_writer(app.handle().clone(), Arc::clone(state.inner()));
             spawn_backend_supervisor(app.handle().clone(), Arc::clone(state.inner()));
             Ok(())
         })
@@ -2712,6 +3405,7 @@ pub fn run() {
             }
         }
         RunEvent::Exit => {
+            persist_desktop_state_now(&exit_shared);
             exit_shared.allow_main_close.store(true, Ordering::SeqCst);
             if let Ok(mut gen_guard) = exit_shared.generation.lock() {
                 *gen_guard = gen_guard.wrapping_add(1);
@@ -3646,16 +4340,142 @@ mod tests {
         let mut logs = std::collections::VecDeque::new();
         logs.push_back("INFO:     127.0.0.1:57201 - \"GET /api/system/diagnostics HTTP/1.1\" 200 OK".to_string());
         logs.push_back("INFO:     127.0.0.1:56750 - \"PUT /api/projects/p1 HTTP/1.1\" 200 OK".to_string());
+        logs.push_back("INFO:     Started server process [12345]".to_string());
+        logs.push_back("INFO:     Application startup complete.".to_string());
+        logs.push_back("DeprecationWarning: on_event is deprecated".to_string());
         let empty_summary = super::summarize_sidecar_crash_logs(&logs);
         assert!(!empty_summary.contains("200 OK"));
+        assert!(!empty_summary.contains("Started server process"));
+        assert!(!empty_summary.contains("Application startup complete"));
         assert!(empty_summary.contains("No error details"));
 
         logs.push_back("ERROR:    audio worker aborted".to_string());
+        logs.push_back("CRITICAL: unrecoverable sidecar crash".to_string());
+        logs.push_back("[redacted traceback]".to_string());
+        logs.push_back("RuntimeError: [redacted exception]".to_string());
         logs.push_back("INFO:     127.0.0.1:56750 - \"GET /api/jobs HTTP/1.1\" 304 Not Modified".to_string());
         let summary = super::summarize_sidecar_crash_logs(&logs);
         assert!(summary.contains("audio worker aborted"));
+        assert!(summary.contains("CRITICAL: unrecoverable sidecar crash"));
+        assert!(summary.contains("[redacted traceback]"));
+        assert!(summary.contains("RuntimeError: [redacted exception]"));
         assert!(!summary.contains("200 OK"));
         assert!(!summary.contains("304 Not Modified"));
+        assert!(!summary.contains("Started server process"));
+    }
+
+    #[test]
+    fn desktop_state_roundtrip_and_offscreen_fallback_are_safe() {
+        let temp = TempDir::new("desktop_state");
+        let state_path = temp.path().join("desktop_state.json");
+        let mut state = super::PersistedDesktopState::default();
+        state.zoom = 1.25;
+        state.main.x = Some(120.0);
+        state.main.y = Some(80.0);
+        state.main.width = Some(1280.0);
+        state.main.height = Some(760.0);
+        state.main.maximized = Some(true);
+        super::save_persisted_desktop_state(&state_path, &state).expect("save state");
+        let loaded = super::load_persisted_desktop_state(&state_path);
+        assert_eq!(loaded.zoom, 1.25);
+        assert_eq!(loaded.main.x, Some(120.0));
+        assert_eq!(loaded.main.y, Some(80.0));
+        assert_eq!(loaded.main.width, Some(1280.0));
+        assert_eq!(loaded.main.height, Some(760.0));
+        assert_eq!(loaded.main.maximized, Some(true));
+
+        let primary = super::LogicalRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1032.0,
+        };
+        let offscreen = super::PersistedWindowGeometry {
+            x: Some(4200.0),
+            y: Some(2500.0),
+            width: Some(1280.0),
+            height: Some(760.0),
+            maximized: Some(false),
+            ..Default::default()
+        };
+        let resolved_offscreen = super::resolve_main_window_geometry(&offscreen, &[primary], Some(primary));
+        assert!(resolved_offscreen.used_fallback);
+        assert_eq!(resolved_offscreen.x, Some(320.0));
+        assert_eq!(resolved_offscreen.y, Some(136.0));
+        assert_eq!(resolved_offscreen.width, 1280.0);
+        assert_eq!(resolved_offscreen.height, 760.0);
+
+        let valid_secondary = super::LogicalRect {
+            x: -1280.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 984.0,
+        };
+        let on_secondary = super::PersistedWindowGeometry {
+            x: Some(-1200.0),
+            y: Some(40.0),
+            width: Some(1100.0),
+            height: Some(700.0),
+            maximized: Some(false),
+            ..Default::default()
+        };
+        let resolved_secondary = super::resolve_main_window_geometry(
+            &on_secondary,
+            &[primary, valid_secondary],
+            Some(primary),
+        );
+        assert!(!resolved_secondary.used_fallback);
+        assert_eq!(resolved_secondary.x, Some(-1200.0));
+        assert_eq!(resolved_secondary.y, Some(40.0));
+
+        // Corrupt JSON and partial bad fields must degrade safely.
+        std::fs::write(&state_path, "{broken json").expect("write corrupt");
+        let corrupt = super::load_persisted_desktop_state(&state_path);
+        assert_eq!(corrupt.zoom, 1.0);
+        std::fs::write(
+            &state_path,
+            r#"{"version":1,"zoom":1.4,"main":{"x":"bad","width":400,"height":300,"maximized":"false"}}"#,
+        )
+        .expect("write partial");
+        let partial = super::load_persisted_desktop_state(&state_path);
+        assert_eq!(partial.zoom, 1.4);
+        assert_eq!(partial.main.x, None);
+        assert_eq!(partial.main.maximized, Some(false));
+        let clamped = super::resolve_main_window_geometry(&partial.main, &[primary], Some(primary));
+        assert_eq!(clamped.width, super::MAIN_MIN_WIDTH);
+        assert_eq!(clamped.height, super::MAIN_MIN_HEIGHT);
+        assert!(!clamped.maximized);
+    }
+
+    #[test]
+    fn pending_normal_rect_is_discarded_on_maximize_and_committed_when_stable() {
+        let shared = super::SharedState::default();
+        {
+            let mut state = shared.desktop_state.lock().unwrap();
+            state.main.x = Some(140.0);
+            state.main.y = Some(90.0);
+            state.main.width = Some(1244.0);
+            state.main.height = Some(771.0);
+            state.main.maximized = Some(false);
+        }
+        // Transient maximize transition frame arrives before is_maximized() flips true.
+        *shared.pending_normal_rect.lock().unwrap() = Some((-8.0, -8.0, 2560.0, 1392.0, 1000));
+        super::commit_pending_normal_rect(&shared, true, false, 1050, false);
+        assert!(shared.pending_normal_rect.lock().unwrap().is_none());
+        let after_max = shared.desktop_state.lock().unwrap().main.clone();
+        assert_eq!(after_max.x, Some(140.0));
+        assert_eq!(after_max.width, Some(1244.0));
+
+        // Real normal resize stabilizes past 300ms and commits.
+        *shared.pending_normal_rect.lock().unwrap() = Some((200.0, 120.0, 1300.0, 800.0, 2000));
+        super::commit_pending_normal_rect(&shared, false, false, 2100, false);
+        assert_eq!(shared.desktop_state.lock().unwrap().main.width, Some(1244.0));
+        super::commit_pending_normal_rect(&shared, false, false, 2350, false);
+        let after_commit = shared.desktop_state.lock().unwrap().main.clone();
+        assert_eq!(after_commit.x, Some(200.0));
+        assert_eq!(after_commit.y, Some(120.0));
+        assert_eq!(after_commit.width, Some(1300.0));
+        assert_eq!(after_commit.height, Some(800.0));
     }
 
     #[test]
