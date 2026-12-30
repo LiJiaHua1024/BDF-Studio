@@ -366,6 +366,8 @@ export default function TransportBar(props: Props) {
   const recordingStartedPlaybackRef = useRef(false)
   const recordingDiscardedRef = useRef(false)
   const recordingSessionSeqRef = useRef(0)
+  const recordListenerCleanupRef = useRef<(() => void) | null>(null)
+  const recordStopRequestedRef = useRef(false)
   const punchTailTimerRef = useRef<number | null>(null)
   const prevProjectIdRef = useRef(props.project.id)
   const latencyCompMsRef = useRef(latencyCompMs)
@@ -600,6 +602,48 @@ export default function TransportBar(props: Props) {
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(candidate => MediaRecorder.isTypeSupported(candidate))
       const recorder = new MediaRecorder(captureStream, mimeType ? { mimeType } : undefined)
       const chunks: Blob[] = []
+      const audioTrack = stream.getAudioTracks()[0]
+      let recordingListenersDetached = false
+      const detachRecordingListeners = () => {
+        if (recordingListenersDetached) return
+        recordingListenersDetached = true
+        audioTrack?.removeEventListener('ended', handleTrackEnded)
+        recorder.removeEventListener('error', handleRecorderError)
+        if (recordListenerCleanupRef.current === detachRecordingListeners) recordListenerCleanupRef.current = null
+      }
+      const interruptRecording = (message: string) => {
+        if (recordingSessionSeqRef.current !== sessionSeq) return
+        const cancelCountIn = countInCancelRef.current
+        countInCancelRef.current = null
+        if (cancelCountIn) cancelCountIn()
+        detachRecordingListeners()
+        clearPunchStopTimer()
+        punchSessionRef.current = null
+        recordingSessionSeqRef.current += 1
+        recordStopRequestedRef.current = false
+        if (recorder.state !== 'inactive') {
+          try { recorder.stop() } catch {}
+        }
+        stream.getTracks().forEach(track => { try { track.stop() } catch {} })
+        if (recordStreamRef.current === stream) recordStreamRef.current = null
+        if (recorderRef.current === recorder) recorderRef.current = null
+        recordingStartedPlaybackRef.current = false
+        setPreCounting(false)
+        setCountInBeat('')
+        setRecording(false)
+        setRecordBusy(false)
+        setRecordBusyPhase('idle')
+        setRecordError(message)
+      }
+      function handleTrackEnded() {
+        interruptRecording(t('Recording input was interrupted. Check the input device and try again.'))
+      }
+      function handleRecorderError() {
+        interruptRecording(t('Recording failed because of an audio input error. Check the input device and try again.'))
+      }
+      recordListenerCleanupRef.current = detachRecordingListeners
+      if (audioTrack) audioTrack.addEventListener('ended', handleTrackEnded)
+      recorder.addEventListener('error', handleRecorderError)
       const preCountStartTicks = Math.max(0, Math.round(propsRef.current.playheadTicks))
       const targetTrackId = targetTrackIdOverride || props.recordingTrackId
       let captureStartTicks = preCountStartTicks
@@ -607,14 +651,27 @@ export default function TransportBar(props: Props) {
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
       recorder.onstop = () => {
         const isCurrent = recordingSessionSeqRef.current === sessionSeq
-        const discarded = !isCurrent || recordingDiscardedRef.current
+        const stopRequested = recordStopRequestedRef.current
+        recordStopRequestedRef.current = false
+        const discarded = !isCurrent || recordingDiscardedRef.current || !stopRequested
         if (isCurrent) recordingDiscardedRef.current = false
+        detachRecordingListeners()
+        clearPunchStopTimer()
+        punchSessionRef.current = null
         stream.getTracks().forEach(track => track.stop())
         if (recordStreamRef.current === stream) recordStreamRef.current = null
         if (recorderRef.current === recorder) recorderRef.current = null
-        if (isCurrent) punchSessionRef.current = null
+        if (isCurrent) {
+          setPreCounting(false)
+          setCountInBeat('')
+          setRecording(false)
+        }
         if (discarded || propsRef.current.project.id !== captureProjectId) {
-          if (isCurrent) setRecordBusy(false)
+          if (isCurrent) {
+            setRecordBusy(false)
+            setRecordBusyPhase('idle')
+            if (!stopRequested) setRecordError(t('Recording input was interrupted. Check the input device and try again.'))
+          }
           return
         }
         void finishRecording(new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' }), captureStartTicks, targetTrackId, requestedChannel, capturePunch, captureProjectId, sessionSeq)
@@ -622,6 +679,7 @@ export default function TransportBar(props: Props) {
       recorderRef.current = recorder
       const beginCapture = () => {
         if (recordingSessionSeqRef.current !== sessionSeq || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+          recordListenerCleanupRef.current?.()
           stream.getTracks().forEach(track => track.stop())
           if (recordStreamRef.current === stream) recordStreamRef.current = null
           if (recorderRef.current === recorder) recorderRef.current = null
@@ -683,6 +741,7 @@ export default function TransportBar(props: Props) {
           discarded = true
           countInCancelRef.current = null
           countIn.cancel()
+          recordListenerCleanupRef.current?.()
           stream.getTracks().forEach(track => track.stop())
           if (recordStreamRef.current === stream) recordStreamRef.current = null
           if (recorderRef.current === recorder) recorderRef.current = null
@@ -694,6 +753,7 @@ export default function TransportBar(props: Props) {
         const completed = await countIn.promise
         countInCancelRef.current = null
         if (!completed || discarded || recordingSessionSeqRef.current !== sessionSeq || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
+          recordListenerCleanupRef.current?.()
           stream.getTracks().forEach(track => track.stop())
           if (recordStreamRef.current === stream) recordStreamRef.current = null
           if (recorderRef.current === recorder) recorderRef.current = null
@@ -703,6 +763,7 @@ export default function TransportBar(props: Props) {
       beginCapture()
     } catch (error: any) {
       if (recordingSessionSeqRef.current !== sessionSeq) return
+      recordListenerCleanupRef.current?.()
       recordStreamRef.current?.getTracks().forEach(track => track.stop())
       recordStreamRef.current = null
       recorderRef.current = null
@@ -733,7 +794,22 @@ export default function TransportBar(props: Props) {
 
   function stopRecording() {
     const recorder = recorderRef.current
-    if (!recorder || recorder.state === 'inactive') return
+    if (!recorder || recorder.state === 'inactive') {
+      recordStopRequestedRef.current = false
+      recordListenerCleanupRef.current?.()
+      clearPunchStopTimer()
+      punchSessionRef.current = null
+      recordStreamRef.current?.getTracks().forEach(track => { try { track.stop() } catch {} })
+      recordStreamRef.current = null
+      if (recorderRef.current === recorder) recorderRef.current = null
+      setPreCounting(false)
+      setCountInBeat('')
+      setRecording(false)
+      setRecordBusy(false)
+      setRecordBusyPhase('idle')
+      return
+    }
+    recordStopRequestedRef.current = true
     clearPunchStopTimer()
     punchSessionRef.current = null
     setRecording(false)
@@ -759,6 +835,8 @@ export default function TransportBar(props: Props) {
 
   function cancelActiveRecording() {
     countInCancelRef.current?.()
+    recordListenerCleanupRef.current?.()
+    recordStopRequestedRef.current = false
     clearPunchStopTimer()
     punchSessionRef.current = null
     recordingSessionSeqRef.current += 1

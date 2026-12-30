@@ -166,6 +166,8 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'Recording import': '录制导入',
   'no': '0 ',
   'recording contained no audio data': '录制内容不包含有效音频数据',
+  'Recording input was interrupted. Check the input device and try again.': '录音输入已中断，请检查输入设备后重试。',
+  'Recording failed because of an audio input error. Check the input device and try again.': '录音因音频输入错误而失败，请检查输入设备后重试。',
   'recording is too short or empty': '录制时间过短或为空',
   'Input channel {channel} is unavailable; captured audio contains {count} channels': '输入通道 {channel} 不可用；采集到的音频仅包含 {count} 个通道',
   'recording is too short after latency compensation': '应用延迟补偿后录制音频过短',

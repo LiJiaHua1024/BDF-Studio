@@ -4097,6 +4097,9 @@ export default function App() {
       const held = Array.from(new Set(virtualKeysDownRef.current.values()))
       virtualKeysDownRef.current.clear()
       for (const pitch of held) midiNoteOff(pitch)
+      // Release every still-sounding monitored note from external MIDI inputs too,
+      // so a missed Note-Off while the window loses focus cannot leave hanging tones.
+      for (const key of Array.from(midiMonitorNotesRef.current.keys())) stopMonitoredMidiNote(key, false)
     }
     window.addEventListener('blur', onWindowBlur)
     return () => window.removeEventListener('blur', onWindowBlur)
