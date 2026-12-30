@@ -36,6 +36,22 @@ def default_desktop_state() -> dict[str, Any]:
     }
 
 
+def _parse_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return default
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"false", "0", "no", "off", ""}:
+            return False
+        if lowered in {"true", "1", "yes", "on"}:
+            return True
+    return default
+
+
 def _finite_int(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -59,9 +75,9 @@ def normalize_window_state(raw: Any) -> dict[str, Any]:
                 continue
             normalized[key] = number
     if "maximized" in raw:
-        normalized["maximized"] = bool(raw.get("maximized"))
+        normalized["maximized"] = _parse_bool(raw.get("maximized"))
     if "open" in raw:
-        normalized["open"] = bool(raw.get("open"))
+        normalized["open"] = _parse_bool(raw.get("open"))
     project_id = raw.get("project_id")
     if isinstance(project_id, str) and project_id.strip():
         normalized["project_id"] = project_id.strip()[:MAX_PROJECT_ID_LENGTH]
@@ -72,7 +88,7 @@ def normalize_desktop_state(raw: Any) -> dict[str, Any]:
     state = default_desktop_state()
     if not isinstance(raw, dict):
         return state
-    state["restore_subwindows"] = bool(raw.get("restore_subwindows", True))
+    state["restore_subwindows"] = _parse_bool(raw.get("restore_subwindows", True), default=True)
     state["main"] = normalize_window_state(raw.get("main"))
     raw_subwindows = raw.get("subwindows")
     if isinstance(raw_subwindows, dict):
@@ -146,15 +162,11 @@ def rectangle_has_usable_visibility(
     strip_height = min(40, height)
     strip_required_width = min(64, width)
     strip_required_height = min(12, strip_height)
-    body_visible = False
-    strip_visible = False
     for screen in rectangles:
         overlap_width, overlap_height = _intersection_size(x, y, width, height, screen)
-        if overlap_width >= required_width and overlap_height >= required_height:
-            body_visible = True
+        body_visible = overlap_width >= required_width and overlap_height >= required_height
         strip_width, strip_overlap_height = _intersection_size(x, y, width, strip_height, screen)
-        if strip_width >= strip_required_width and strip_overlap_height >= strip_required_height:
-            strip_visible = True
+        strip_visible = strip_width >= strip_required_width and strip_overlap_height >= strip_required_height
         if body_visible and strip_visible:
             return True
     return False
@@ -221,7 +233,7 @@ def resolve_window_geometry(
             height = _clamped_dimension(saved_height, min_height)
         saved_x = _finite_int(saved.get("x"))
         saved_y = _finite_int(saved.get("y"))
-        maximized = bool(saved.get("maximized", False))
+        maximized = _parse_bool(saved.get("maximized", False))
         if saved_x is not None and saved_y is not None:
             x, y = saved_x, saved_y
             had_saved_position = True
@@ -304,7 +316,7 @@ class DesktopStateStore:
                 continue
             updates[key] = number
         if "maximized" in geometry:
-            updates["maximized"] = bool(geometry.get("maximized"))
+            updates["maximized"] = _parse_bool(geometry.get("maximized"))
         if not updates:
             return
         with self._lock:

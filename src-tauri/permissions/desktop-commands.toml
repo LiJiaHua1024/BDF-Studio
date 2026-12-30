@@ -1,4 +1,36 @@
 [[permission]]
+identifier = "allow-splash-commands"
+description = "Allows BDF Studio local splash and recovery screen to monitor startup, retry engine launch, open logs, drag, and close."
+commands.allow = [
+  "get_backend_status",
+  "get_startup_logs",
+  "retry_backend_start",
+  "open_startup_log_dir",
+  "desktop_start_dragging",
+  "desktop_close",
+  "desktop_resolve_close",
+]
+
+[[permission]]
+identifier = "allow-subwindow-commands"
+description = "Allows BDF Studio independent subwindows to manage their own window chrome, dirty state, zoom, token, and file reveal."
+commands.allow = [
+  "get_desktop_token",
+  "desktop_set_dirty",
+  "desktop_ack_close_prompt",
+  "desktop_start_dragging",
+  "desktop_set_zoom",
+  "desktop_window_state",
+  "desktop_minimize",
+  "desktop_toggle_maximize",
+  "desktop_close",
+  "desktop_set_title",
+  "desktop_close_subwindow",
+  "desktop_reveal_path",
+  "desktop_resolve_close",
+]
+
+[[permission]]
 identifier = "allow-desktop-commands"
 description = "Allows BDF Studio local splash and localhost workstation windows to invoke desktop shell commands."
 commands.allow = [

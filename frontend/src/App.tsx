@@ -39,13 +39,37 @@ import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForT
 import { cloneProjectForUpdate, frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { PlaybackBufferCache } from './playbackBufferCache'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
-import { ackDesktopClosePrompt, applyDesktopOrCssZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, setDesktopDirtyState, shouldSuppressDesktopShortcut, takeInitialDesktopOpenFile, updateNativeTitle, type StudioSyncChannel } from './desktopBridge'
+import { ackDesktopClosePrompt, applyDesktopOrCssZoom, classifyDesktopOpenFileKind, clampUiZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, setDesktopDirtyState, shouldSuppressDesktopShortcut, stepUiZoom, takeInitialDesktopOpenFile, UI_ZOOM_MAX, UI_ZOOM_MIN, updateNativeTitle, type DesktopOpenFileKind, type StudioSyncChannel } from './desktopBridge'
 import { ensureRunningContextWithRebuild, isPlaybackStartStale, withPlaybackTimeout } from './playbackGuard'
 import { publishTimelineScroll, setLiveScrollTicks } from './timelineScrollStore'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from './shortcuts'
 import { useShortcutVersion } from './shortcutHooks'
 import { MASTER_OUTPUT_TARGET, activeSends, busTopology, planRoutingLatency, routingEdgeKey, routingOutputTarget } from './routing'
+
+const SUBWINDOW_LABEL_KEYS: Record<SubWindowKind, string> = {
+  mixer: 'BDF Studio Mixer',
+  video: 'BDF Studio Video Monitor',
+  setup: 'BDF Studio AI Engine Setup',
+  jobs: 'BDF Studio Render Jobs',
+}
+
+function normalizeDirtySubwindowKinds(raw?: string[]): SubWindowKind[] {
+  if (!Array.isArray(raw)) return []
+  const result: SubWindowKind[] = []
+  for (const label of raw) {
+    const cleaned = String(label || '').trim().toLowerCase().replace(/^sub_/, '')
+    if ((cleaned === 'mixer' || cleaned === 'video' || cleaned === 'setup' || cleaned === 'jobs') && !result.includes(cleaned)) {
+      result.push(cleaned)
+    }
+  }
+  return result
+}
+
+function basenameFromPath(filePath: string): string {
+  const parts = filePath.split(/[\\/]/)
+  return parts[parts.length - 1] || filePath
+}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
@@ -1589,18 +1613,22 @@ export default function App() {
   const saveErrorRef = useRef(saveError)
   saveStateRef.current = saveState
   saveErrorRef.current = saveError
-  const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string }>({ open: false, busy: false, error: '' })
+  const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string; dirtySubWindows: SubWindowKind[] }>({ open: false, busy: false, error: '', dirtySubWindows: [] })
+  const [pendingOpenFilePrompt, setPendingOpenFilePrompt] = useState<{ open: boolean; path: string; kind: DesktopOpenFileKind; busy: boolean; error: string }>({ open: false, path: '', kind: 'bdfproj', busy: false, error: '' })
+  const pendingOpenFileQueueRef = useRef<Array<{ path: string; kind: DesktopOpenFileKind }>>([])
+  const pendingOpenFilePromptOpenRef = useRef(false)
+  pendingOpenFilePromptOpenRef.current = pendingOpenFilePrompt.open
   const [uiZoom, setUiZoom] = useState(() => {
     normalizeStoredScaleRoot()
-    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, 0.8, 1.6)
-    return Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100))
+    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, UI_ZOOM_MIN, UI_ZOOM_MAX)
+    return clampUiZoom(raw)
   })
   const uiZoomRef = useRef(uiZoom)
   uiZoomRef.current = uiZoom
   const [uiZoomNotice, setUiZoomNotice] = useState('')
   const uiZoomTimerRef = useRef<number | null>(null)
   const applyUiZoom = useCallback((nextRaw: number) => {
-    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 100) / 100))
+    const clamped = clampUiZoom(nextRaw)
     uiZoomRef.current = clamped
     setUiZoom(clamped)
     safeStorageSet('bdf_studio_ui_zoom', String(clamped))
@@ -2066,10 +2094,16 @@ export default function App() {
     setClosePrompt(current => ({ ...current, busy: true, error: '' }))
     const result = await resolveDesktopClose(action)
     if (!result?.ok) {
-      setClosePrompt({ open: true, busy: false, error: result?.error || tr('Unable to complete the close action') })
+      const nextDirtySubs = normalizeDirtySubwindowKinds(result?.dirty_subwindows)
+      setClosePrompt(current => ({
+        open: true,
+        busy: false,
+        error: result?.error || tr('Unable to complete the close action'),
+        dirtySubWindows: nextDirtySubs.length > 0 ? nextDirtySubs : current.dirtySubWindows,
+      }))
       return false
     }
-    if (action === 'cancel') setClosePrompt({ open: false, busy: false, error: '' })
+    if (action === 'cancel') setClosePrompt({ open: false, busy: false, error: '', dirtySubWindows: [] })
     else setClosePrompt(current => ({ ...current, busy: false }))
     return true
   }, [])
@@ -2088,34 +2122,46 @@ export default function App() {
   }, [finishDesktopClose])
 
   const saveProjectAndExitDesktop = useCallback(async () => {
+    if (closePrompt.dirtySubWindows.length > 0) {
+      const names = closePrompt.dirtySubWindows.map(kind => t(SUBWINDOW_LABEL_KEYS[kind])).join(', ')
+      setClosePrompt(existing => ({
+        ...existing,
+        busy: false,
+        error: t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', { windows: names }),
+      }))
+      return
+    }
     const current = projectRef.current
     if (!current) {
+      await setDesktopDirtyState(false)
       await finishDesktopClose('close')
       return
     }
     setClosePrompt(existing => ({ ...existing, busy: true, error: '' }))
     const saved = await saveProjectNow(current)
     if (!saved) {
-      setClosePrompt({ open: true, busy: false, error: saveErrorRef.current || tr('Save failed; close was cancelled') })
+      setClosePrompt(existing => ({ ...existing, open: true, busy: false, error: saveErrorRef.current || tr('Save failed; close was cancelled') }))
       return
     }
     if (desktopHasUnsavedChanges()) {
-      setClosePrompt({ open: true, busy: false, error: tr('The project changed while saving; save again or choose how to close') })
+      setClosePrompt(existing => ({ ...existing, open: true, busy: false, error: tr('The project changed while saving; save again or choose how to close') }))
       return
     }
+    await setDesktopDirtyState(false)
     await finishDesktopClose('close')
-  }, [desktopHasUnsavedChanges, finishDesktopClose, saveProjectNow])
+  }, [closePrompt.dirtySubWindows, desktopHasUnsavedChanges, finishDesktopClose, saveProjectNow, t])
 
   useEffect(() => {
     if (!isDesktopWebView() || parseSubWindowParams(window.location.search).kind) return
     const target = window as any
-    target.__bdfStudioCloseRequested = () => {
-      if (!desktopHasUnsavedChanges()) {
+    target.__bdfStudioCloseRequested = (payload?: { dirtySubWindows?: string[] }) => {
+      const dirtySubWindows = normalizeDirtySubwindowKinds(payload?.dirtySubWindows)
+      if (!desktopHasUnsavedChanges() && dirtySubWindows.length === 0) {
         void finishDesktopClose('close')
         return true
       }
       void ackDesktopClosePrompt()
-      setClosePrompt({ open: true, busy: false, error: '' })
+      setClosePrompt({ open: true, busy: false, error: '', dirtySubWindows })
       return true
     }
     return () => {
@@ -2140,31 +2186,20 @@ export default function App() {
       try {
         if (isTauriDesktop() && !parseSubWindowParams(window.location.search).kind) {
           const desktopToken = await initDesktopSessionToken()
-          const openFilePath = await takeInitialDesktopOpenFile()
-          if (openFilePath) {
-            const lower = openFilePath.trim().toLowerCase()
-            const kind = lower.endsWith('.svp')
-              ? 'svp'
-              : lower.endsWith('.ufdata')
-                ? 'ufdata'
-                : (lower.endsWith('.mid') || lower.endsWith('.midi'))
-                  ? 'midi'
-                  : (lower.endsWith('.musicxml') || lower.endsWith('.mxl') || lower.endsWith('.xml'))
-                    ? 'musicxml'
-                    : (lower.endsWith('.ustx') || lower.endsWith('.zip'))
-                      ? 'ustx'
-                      : (lower.endsWith('.bdfproj') || lower.endsWith('.bdf.json'))
-                        ? 'bdfproj'
-                        : /\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)
-                          ? 'audio'
-                          : null
-            if (kind) {
-              try {
-                const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopToken || desktopSessionToken())
-                if (imported?.id) safeStorageSet('bdf_studio_current_project_id', imported.id)
-              } catch {
-                // Fall back to standard workspace boot if CLI file association import fails.
-              }
+          const initialPaths: string[] = []
+          for (let i = 0; i < 64; i += 1) {
+            const openFilePath = await takeInitialDesktopOpenFile()
+            if (!openFilePath) break
+            initialPaths.push(openFilePath)
+          }
+          for (const openFilePath of initialPaths) {
+            const kind = classifyDesktopOpenFileKind(openFilePath)
+            if (!kind) continue
+            try {
+              const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopToken || desktopSessionToken())
+              if (imported?.id) safeStorageSet('bdf_studio_current_project_id', imported.id)
+            } catch {
+              // Fall back gracefully if a CLI file-association import fails.
             }
           }
         }
@@ -2810,46 +2845,144 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
 
+  const activateImportedDesktopFile = useCallback(async (openFilePath: string, kind: DesktopOpenFileKind) => {
+    const transitionSeq = ++projectTransitionSeqRef.current
+    stopPlaybackAudioRef.current()
+    cancelAnimationFrame(playback.current.raf)
+    setPlaying(false)
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    clearTransactionState()
+    const epoch = ++activeProjectEpochRef.current
+    saveVersion.current += 1
+    const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopSessionToken())
+    if (!imported?.id) return false
+    if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return false
+    safeStorageSet('bdf_studio_current_project_id', imported.id)
+    const [list, loaded] = await Promise.all([api.listProjects(), api.getProject(imported.id)])
+    if (projectTransitionSeqRef.current !== transitionSeq || activeProjectEpochRef.current !== epoch) return false
+    setProjectList(list)
+    setProjectRef(loaded)
+    markCleanServerSnapshot(loaded)
+    await setDesktopDirtyState(false)
+    applyLoopFromProject(loaded)
+    setSelectedTrackId(loaded.tracks[0]?.id)
+    setSelectedMidiClipId(undefined)
+    setSelectedVocalClipId(undefined)
+    setAudioEditorOpen(false)
+    setPlayheadTicks(0)
+    setClipEditorAnchorTicks(0)
+    setSourceAudio('')
+    setSourceClipId(undefined)
+    lastDirectEdit.current = { key: '', time: 0 }
+    setPast([])
+    setFuture([])
+    setError('')
+    setFirstRunWelcomeOpen(false)
+    syncChannelRef.current?.post({ type: 'project_switch', projectId: loaded.id })
+    return true
+  }, [applyLoopFromProject, markCleanServerSnapshot, setProjectRef])
+
+  const advancePendingOpenFileQueue = useCallback(() => {
+    const next = pendingOpenFileQueueRef.current.shift()
+    if (next) {
+      setPendingOpenFilePrompt({ open: true, path: next.path, kind: next.kind, busy: false, error: '' })
+    } else {
+      setPendingOpenFilePrompt(existing => ({ ...existing, open: false, busy: false, error: '' }))
+    }
+  }, [])
+
+  const cancelPendingOpenFile = useCallback(() => {
+    advancePendingOpenFileQueue()
+  }, [advancePendingOpenFileQueue])
+
+  const discardAndOpenPendingFile = useCallback(async () => {
+    const { path, kind } = pendingOpenFilePrompt
+    if (!path) {
+      advancePendingOpenFileQueue()
+      return
+    }
+    setPendingOpenFilePrompt(existing => ({ ...existing, busy: true, error: '' }))
+    try {
+      await activateImportedDesktopFile(path, kind)
+      advancePendingOpenFileQueue()
+    } catch (err) {
+      setPendingOpenFilePrompt(existing => ({
+        ...existing,
+        open: true,
+        busy: false,
+        error: err instanceof Error ? err.message : String(err),
+      }))
+    }
+  }, [activateImportedDesktopFile, advancePendingOpenFileQueue, pendingOpenFilePrompt])
+
+  const saveAndOpenPendingFile = useCallback(async () => {
+    const { path, kind } = pendingOpenFilePrompt
+    if (!path) {
+      advancePendingOpenFileQueue()
+      return
+    }
+    const current = projectRef.current
+    setPendingOpenFilePrompt(existing => ({ ...existing, busy: true, error: '' }))
+    if (current) {
+      const saved = await saveProjectNow(current)
+      if (!saved) {
+        setPendingOpenFilePrompt(existing => ({
+          ...existing,
+          open: true,
+          busy: false,
+          error: saveErrorRef.current || tr('Save failed; open was cancelled'),
+        }))
+        return
+      }
+      if (desktopHasUnsavedChanges()) {
+        setPendingOpenFilePrompt(existing => ({
+          ...existing,
+          open: true,
+          busy: false,
+          error: tr('The project changed while saving; save again or choose how to open'),
+        }))
+        return
+      }
+    }
+    try {
+      await activateImportedDesktopFile(path, kind)
+      advancePendingOpenFileQueue()
+    } catch (err) {
+      setPendingOpenFilePrompt(existing => ({
+        ...existing,
+        open: true,
+        busy: false,
+        error: err instanceof Error ? err.message : String(err),
+      }))
+    }
+  }, [activateImportedDesktopFile, advancePendingOpenFileQueue, desktopHasUnsavedChanges, pendingOpenFilePrompt, saveProjectNow])
+
   useEffect(() => {
     if (!isTauriDesktop() || parseSubWindowParams(window.location.search).kind) return
     const onDesktopOpenFile = (event: Event) => {
       const detail = (event as CustomEvent<{ path?: string }>).detail
       const openFilePath = typeof detail?.path === 'string' ? detail.path.trim() : ''
       if (!openFilePath) return
-      const lower = openFilePath.toLowerCase()
-      const kind = lower.endsWith('.svp')
-        ? 'svp'
-        : lower.endsWith('.ufdata')
-          ? 'ufdata'
-          : (lower.endsWith('.mid') || lower.endsWith('.midi'))
-            ? 'midi'
-            : (lower.endsWith('.musicxml') || lower.endsWith('.mxl') || lower.endsWith('.xml'))
-              ? 'musicxml'
-              : (lower.endsWith('.ustx') || lower.endsWith('.zip'))
-                ? 'ustx'
-                : (lower.endsWith('.bdfproj') || lower.endsWith('.bdf.json'))
-                  ? 'bdfproj'
-                  : /\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)
-                    ? 'audio'
-                    : null
+      const kind = classifyDesktopOpenFileKind(openFilePath)
       if (!kind) return
-      void (async () => {
-        try {
-          const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopSessionToken())
-          if (imported?.id) {
-            safeStorageSet('bdf_studio_current_project_id', imported.id)
-            const [list, loaded] = await Promise.all([api.listProjects(), api.getProject(imported.id)])
-            setProjectList(list)
-            setProjectRef(loaded)
-          }
-        } catch (err) {
-          setError(err instanceof Error ? err.message : String(err))
+      if (desktopHasUnsavedChanges() || pendingOpenFilePromptOpenRef.current) {
+        if (pendingOpenFilePromptOpenRef.current) {
+          pendingOpenFileQueueRef.current.push({ path: openFilePath, kind })
+        } else {
+          setPendingOpenFilePrompt({ open: true, path: openFilePath, kind, busy: false, error: '' })
         }
-      })()
+        return
+      }
+      void activateImportedDesktopFile(openFilePath, kind).catch(err => {
+        setError(err instanceof Error ? err.message : String(err))
+      })
     }
     window.addEventListener('bdf-desktop-open-file', onDesktopOpenFile)
     return () => window.removeEventListener('bdf-desktop-open-file', onDesktopOpenFile)
-  }, [])
+  }, [activateImportedDesktopFile, desktopHasUnsavedChanges])
 
   const updateProject = useCallback((mutator: (next: Project) => void, transient = true, skipSave = false, undoKey?: string) => {
     if (!transient && transactionBase.current !== null) {
@@ -6410,14 +6543,7 @@ export default function App() {
         const isZoomReset = event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0'
         if (isZoomIn || isZoomOut || isZoomReset) {
           event.preventDefault()
-          const steps = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6]
-          const cur = uiZoomRef.current
-          const next = isZoomReset
-            ? 1.0
-            : isZoomIn
-              ? (steps.find(s => s > cur + 0.005) ?? steps[steps.length - 1])
-              : ([...steps].reverse().find(s => s < cur - 0.005) ?? steps[0])
-          applyUiZoom(next)
+          applyUiZoom(stepUiZoom(uiZoomRef.current, isZoomReset ? 'reset' : isZoomIn ? 'in' : 'out'))
           return
         }
       }
@@ -7749,14 +7875,65 @@ export default function App() {
         onClose={cancelDesktopClose}
         footer={(
           <>
-            <button type="button" className="bdf-btn primary" disabled={closePrompt.busy} onClick={() => void saveProjectAndExitDesktop()}>{closePrompt.busy ? t('Working…') : t('Save and exit')}</button>
+            {closePrompt.dirtySubWindows.map(kind => (
+              <button
+                key={kind}
+                type="button"
+                className="bdf-btn primary"
+                disabled={closePrompt.busy}
+                onClick={() => void openSubWindow(kind, projectRef.current?.id, desktopCapabilities)}
+              >
+                {t('Switch to {window}', { window: t(SUBWINDOW_LABEL_KEYS[kind]) })}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="bdf-btn primary"
+              disabled={closePrompt.busy || closePrompt.dirtySubWindows.length > 0}
+              onClick={() => void saveProjectAndExitDesktop()}
+            >
+              {closePrompt.busy ? t('Working…') : t('Save and exit')}
+            </button>
             <button type="button" className="bdf-btn danger" disabled={closePrompt.busy} onClick={exitDesktopWithoutSaving}>{t('Exit without saving')}</button>
             <button type="button" className="bdf-btn" disabled={closePrompt.busy} onClick={cancelDesktopClose}>{t('Cancel')}</button>
           </>
         )}
       >
-        <p>{t('This project has unsaved changes. Save before closing BDF Studio?')}</p>
+        <p>
+          {closePrompt.dirtySubWindows.length > 0
+            ? t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', {
+                windows: closePrompt.dirtySubWindows.map(kind => t(SUBWINDOW_LABEL_KEYS[kind])).join(', '),
+              })
+            : t('This project has unsaved changes. Save before closing BDF Studio?')}
+        </p>
         {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
+      </DawModal>
+      <DawModal
+        open={pendingOpenFilePrompt.open}
+        title={t('Save before opening')}
+        width={460}
+        className="desktop-open-file-modal"
+        onClose={cancelPendingOpenFile}
+        footer={(
+          <>
+            <button type="button" className="bdf-btn primary" disabled={pendingOpenFilePrompt.busy} onClick={() => void saveAndOpenPendingFile()}>
+              {pendingOpenFilePrompt.busy ? t('Working…') : t('Save and open')}
+            </button>
+            <button type="button" className="bdf-btn danger" disabled={pendingOpenFilePrompt.busy} onClick={() => void discardAndOpenPendingFile()}>
+              {t('Discard and open')}
+            </button>
+            <button type="button" className="bdf-btn" disabled={pendingOpenFilePrompt.busy} onClick={cancelPendingOpenFile}>
+              {t('Cancel')}
+            </button>
+          </>
+        )}
+      >
+        <p>
+          {t('This project has unsaved changes. Save before opening “{name}”?', {
+            name: basenameFromPath(pendingOpenFilePrompt.path),
+          })}
+        </p>
+        {pendingOpenFilePrompt.error && <p className="inline-error" role="alert">{pendingOpenFilePrompt.error}</p>}
       </DawModal>
       <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
       <div className={`bdf-bottom-toast-stack ${studioDrawerTab !== null ? 'drawer-open' : ''} ${contextualClipEditorVisible || audioEditorOpen ? 'above-editor-bar' : ''}`}>

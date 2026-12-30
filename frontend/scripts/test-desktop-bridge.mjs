@@ -42,6 +42,9 @@ const {
   resetDesktopSessionTokenCacheForTests,
   takeInitialDesktopOpenFile,
   applyDesktopOrCssZoom,
+  clampUiZoom,
+  stepUiZoom,
+  classifyDesktopOpenFileKind,
   subWindowUrl,
   shouldSuppressDesktopShortcut,
 } = require(join(outDir, 'desktopBridge.js'))
@@ -181,4 +184,25 @@ test('applyDesktopOrCssZoom clears CSS zoom when native zoom succeeds and falls 
     delete global.window
     delete global.document
   }
+})
+
+test('shared zoom helpers and desktop open file classifier stay consistent across windows', () => {
+  assert.equal(clampUiZoom(0.1), 0.8)
+  assert.equal(clampUiZoom(5.0), 1.6)
+  assert.equal(clampUiZoom(Number.NaN), 1.0)
+  assert.equal(stepUiZoom(1.0, 'in'), 1.1)
+  assert.equal(stepUiZoom(1.1, 'in'), 1.25)
+  assert.equal(stepUiZoom(1.6, 'in'), 1.6)
+  assert.equal(stepUiZoom(1.0, 'out'), 0.9)
+  assert.equal(stepUiZoom(0.8, 'out'), 0.8)
+  assert.equal(stepUiZoom(1.4, 'reset'), 1.0)
+
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.bdfproj'), 'bdfproj')
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.USTX'), 'ustx')
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.svp'), 'svp')
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.ufdata'), 'ufdata')
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.mid'), 'midi')
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.mxl'), 'musicxml')
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.wav'), 'audio')
+  assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.txt'), null)
 })

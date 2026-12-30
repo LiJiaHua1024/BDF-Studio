@@ -1,14 +1,15 @@
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -26,7 +27,27 @@ const WINDOWS_SAFE_PATH_THRESHOLD: usize = 248;
 const MAX_LOG_LINES: usize = 300;
 const MAX_PIPE_LINE_BYTES: usize = 16 * 1024;
 const MAX_SIDECAR_LOG_BYTES: u64 = 2 * 1024 * 1024;
-const CLOSE_REQUEST_HOOK_JS: &str = "if (window.__bdfStudioCloseRequested) { window.__bdfStudioCloseRequested(); } else if (window.__TAURI__ && window.__TAURI__.core) { window.__TAURI__.core.invoke('desktop_resolve_close', { action: 'close' }); } else if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) { window.__TAURI_INTERNALS__.invoke('desktop_resolve_close', { action: 'close' }); }";
+const UI_ZOOM_MIN: f64 = 0.8;
+const UI_ZOOM_MAX: f64 = 1.6;
+const APP_IDENTIFIER: &str = "studio.bdf.workstation";
+static HANDOFF_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn close_request_hook_js(dirty: bool, dirty_subwindows: &[String]) -> String {
+    let payload = serde_json::json!({
+        "dirty": dirty,
+        "dirtySubWindows": dirty_subwindows,
+    });
+    if !dirty && dirty_subwindows.is_empty() {
+        format!(
+            "if (window.__bdfStudioCloseRequested) {{ window.__bdfStudioCloseRequested({payload}); }} else if (window.__TAURI__ && window.__TAURI__.core) {{ window.__TAURI__.core.invoke('desktop_resolve_close', {{ action: 'close' }}); }} else if (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) {{ window.__TAURI_INTERNALS__.invoke('desktop_resolve_close', {{ action: 'close' }}); }}"
+        )
+    } else {
+        // Never silently force-close when dirty state exists and the close hook is missing.
+        format!(
+            "if (window.__bdfStudioCloseRequested) {{ window.__bdfStudioCloseRequested({payload}); }} else {{ console.warn('[BDF Studio] Close request blocked because unsaved changes exist and close hook is unavailable.'); }}"
+        )
+    }
+}
 
 fn generate_desktop_token_from<F>(mut fill: F) -> Result<String, String>
 where
@@ -94,11 +115,28 @@ fn is_allowed_navigation_url(url: &tauri::Url) -> bool {
     }
 }
 
-fn is_path_delimiter(b: u8) -> bool {
+fn is_hard_path_delimiter(b: u8) -> bool {
     matches!(
         b,
-        b'"' | b'\'' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}' | b'<' | b'>'
+        b'"' | b'\r' | b'\n' | b',' | b';' | b')' | b']' | b'}' | b'<' | b'>'
     )
+}
+
+fn is_unquoted_apostrophe_in_path(bytes: &[u8], idx: usize) -> bool {
+    bytes.get(idx) == Some(&b'\'')
+        && idx > 0
+        && idx + 1 < bytes.len()
+        && !bytes[idx - 1].is_ascii_whitespace()
+        && !bytes[idx + 1].is_ascii_whitespace()
+        && !is_hard_path_delimiter(bytes[idx + 1])
+}
+
+fn is_path_delimiter_at(bytes: &[u8], idx: usize) -> bool {
+    let b = bytes[idx];
+    if b == b'\'' {
+        return !is_unquoted_apostrophe_in_path(bytes, idx);
+    }
+    is_hard_path_delimiter(b)
 }
 
 fn is_path_stop_word(word: &str) -> bool {
@@ -138,7 +176,7 @@ fn consume_path_span(input: &str, start: usize, quoted: Option<u8>, allow_spaced
         }
         return j;
     }
-    while j < bytes.len() && !is_path_delimiter(bytes[j]) {
+    while j < bytes.len() && !is_path_delimiter_at(bytes, j) {
         if bytes[j] == b'\t' {
             break;
         }
@@ -150,19 +188,28 @@ fn consume_path_span(input: &str, start: usize, quoted: Option<u8>, allow_spaced
             while next_word_end < bytes.len()
                 && bytes[next_word_end] != b' '
                 && bytes[next_word_end] != b'\t'
-                && !is_path_delimiter(bytes[next_word_end])
+                && !is_path_delimiter_at(bytes, next_word_end)
             {
                 next_word_end += 1;
             }
-            while k < bytes.len() && !is_path_delimiter(bytes[k]) && bytes[k] != b'\t' {
-                if bytes[k] == b'\\' || bytes[k] == b'/' {
-                    saw_sep = true;
-                    break;
+            let next_word = &input[j + 1..next_word_end];
+            let next_word_is_kv = next_word.contains('=')
+                && !next_word.contains('\\')
+                && !next_word.contains('/');
+            if !next_word_is_kv {
+                while k < bytes.len() && !is_path_delimiter_at(bytes, k) && bytes[k] != b'\t' {
+                    if bytes[k] == b'\\' || bytes[k] == b'/' {
+                        saw_sep = true;
+                        break;
+                    }
+                    if bytes[k] == b':' && k + 1 < bytes.len() && (bytes[k + 1] == b'\\' || bytes[k + 1] == b'/') {
+                        break;
+                    }
+                    if bytes[k] == b'=' && !input[j + 1..k].contains('\\') && !input[j + 1..k].contains('/') {
+                        break;
+                    }
+                    k += 1;
                 }
-                if bytes[k] == b':' && k + 1 < bytes.len() && (bytes[k + 1] == b'\\' || bytes[k + 1] == b'/') {
-                    break;
-                }
-                k += 1;
             }
             if saw_sep {
                 j += 1;
@@ -170,7 +217,6 @@ fn consume_path_span(input: &str, start: usize, quoted: Option<u8>, allow_spaced
             }
             // Also check if the space-separated final segment is a filename with extension or user-dir second token
             if next_word_end > j + 1 {
-                let next_word = &input[j + 1..next_word_end];
                 let looks_like_file = next_word
                     .rsplit_once('.')
                     .map(|(stem, ext)| {
@@ -769,6 +815,14 @@ impl Drop for InstanceLockGuard {
     }
 }
 
+#[derive(Default)]
+struct WindowCloseState {
+    dirty: bool,
+    prompt_acked: bool,
+    allow_close: bool,
+    last_request: Option<Instant>,
+}
+
 struct SharedState {
     status: Mutex<BackendStatusPayload>,
     logs: Mutex<VecDeque<String>>,
@@ -779,12 +833,14 @@ struct SharedState {
     data_dir: Mutex<Option<PathBuf>>,
     log_dir: Mutex<Option<PathBuf>>,
     generation: Mutex<u64>,
-    open_file_arg: Mutex<Option<String>>,
+    open_file_args: Mutex<VecDeque<String>>,
+    watcher_started: AtomicBool,
     desktop_token: String,
     allow_main_close: AtomicBool,
     has_unsaved_changes: AtomicBool,
     close_prompt_acked: AtomicBool,
     last_close_request: Mutex<Option<Instant>>,
+    window_close: Mutex<HashMap<String, WindowCloseState>>,
 }
 
 impl Default for SharedState {
@@ -806,15 +862,157 @@ impl Default for SharedState {
             data_dir: Mutex::new(None),
             log_dir: Mutex::new(None),
             generation: Mutex::new(0),
-            open_file_arg: Mutex::new(None),
+            open_file_args: Mutex::new(VecDeque::new()),
+            watcher_started: AtomicBool::new(false),
             desktop_token: generate_desktop_token_checked()
                 .expect("OS CSPRNG unavailable while generating desktop session token"),
             allow_main_close: AtomicBool::new(false),
             has_unsaved_changes: AtomicBool::new(false),
             close_prompt_acked: AtomicBool::new(false),
             last_close_request: Mutex::new(None),
+            window_close: Mutex::new(HashMap::new()),
         }
     }
+}
+
+fn set_window_dirty(shared: &SharedState, label: &str, dirty: bool) {
+    if label == "main" {
+        shared.has_unsaved_changes.store(dirty, Ordering::SeqCst);
+        if !dirty {
+            shared.close_prompt_acked.store(false, Ordering::SeqCst);
+            if let Ok(mut guard) = shared.last_close_request.lock() {
+                *guard = None;
+            }
+        }
+    }
+    if let Ok(mut map) = shared.window_close.lock() {
+        let entry = map.entry(label.to_string()).or_default();
+        entry.dirty = dirty;
+        if !dirty {
+            entry.prompt_acked = false;
+            entry.last_request = None;
+        }
+    }
+}
+
+fn is_window_dirty(shared: &SharedState, label: &str) -> bool {
+    if label == "main" {
+        return shared.has_unsaved_changes.load(Ordering::SeqCst);
+    }
+    shared
+        .window_close
+        .lock()
+        .ok()
+        .and_then(|map| map.get(label).map(|s| s.dirty))
+        .unwrap_or(false)
+}
+
+fn is_window_close_allowed(shared: &SharedState, label: &str) -> bool {
+    if label == "main" {
+        return shared.allow_main_close.load(Ordering::SeqCst);
+    }
+    shared
+        .window_close
+        .lock()
+        .ok()
+        .and_then(|map| map.get(label).map(|s| s.allow_close))
+        .unwrap_or(false)
+}
+
+fn set_window_close_allowed(shared: &SharedState, label: &str, allowed: bool) {
+    if label == "main" {
+        shared.allow_main_close.store(allowed, Ordering::SeqCst);
+    }
+    if let Ok(mut map) = shared.window_close.lock() {
+        let entry = map.entry(label.to_string()).or_default();
+        entry.allow_close = allowed;
+    }
+}
+
+fn is_window_prompt_acked(shared: &SharedState, label: &str) -> bool {
+    if label == "main" {
+        return shared.close_prompt_acked.load(Ordering::SeqCst);
+    }
+    shared
+        .window_close
+        .lock()
+        .ok()
+        .and_then(|map| map.get(label).map(|s| s.prompt_acked))
+        .unwrap_or(false)
+}
+
+fn set_window_prompt_acked(shared: &SharedState, label: &str, acked: bool) {
+    if label == "main" {
+        shared.close_prompt_acked.store(acked, Ordering::SeqCst);
+    }
+    if let Ok(mut map) = shared.window_close.lock() {
+        let entry = map.entry(label.to_string()).or_default();
+        entry.prompt_acked = acked;
+    }
+}
+
+fn reset_window_close_state(shared: &SharedState, label: &str) {
+    if label == "main" {
+        shared.allow_main_close.store(false, Ordering::SeqCst);
+        shared.close_prompt_acked.store(false, Ordering::SeqCst);
+        shared.has_unsaved_changes.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = shared.last_close_request.lock() {
+            *guard = None;
+        }
+    }
+    if let Ok(mut map) = shared.window_close.lock() {
+        map.remove(label);
+    }
+}
+
+fn active_dirty_subwindows(app: &AppHandle, shared: &SharedState) -> Vec<String> {
+    let Ok(map) = shared.window_close.lock() else {
+        return Vec::new();
+    };
+    let mut dirty: Vec<String> = map
+        .iter()
+        .filter(|(label, state)| {
+            label.starts_with("sub_") && state.dirty && app.get_webview_window(label).is_some()
+        })
+        .map(|(label, _)| label.clone())
+        .collect();
+    dirty.sort();
+    dirty
+}
+
+fn resolve_data_dir_early() -> PathBuf {
+    let raw_data_dir = match std::env::var_os("BDF_STUDIO_DATA_DIR").filter(|v| !v.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => {
+            #[cfg(target_os = "windows")]
+            let base = std::env::var_os("LOCALAPPDATA")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("USERPROFILE")
+                        .filter(|v| !v.is_empty())
+                        .map(|p| PathBuf::from(p).join("AppData").join("Local"))
+                })
+                .unwrap_or_else(std::env::temp_dir);
+            #[cfg(target_os = "macos")]
+            let base = std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|p| PathBuf::from(p).join("Library").join("Application Support"))
+                .unwrap_or_else(std::env::temp_dir);
+            #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+            let base = std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .filter(|v| !v.is_empty())
+                        .map(|p| PathBuf::from(p).join(".local").join("share"))
+                })
+                .unwrap_or_else(std::env::temp_dir);
+            base.join(APP_IDENTIFIER).join("BDFStudioData")
+        }
+    };
+    strip_windows_verbatim_prefix(raw_data_dir)
 }
 
 fn rotate_log_if_oversized(path: &Path, max_bytes: u64) {
@@ -1099,48 +1297,119 @@ fn should_force_exit_on_double_click(has_unsaved_changes: bool, close_prompt_ack
     !has_unsaved_changes && !close_prompt_acked
 }
 
-fn trigger_main_close_flow(app: AppHandle, shared: Arc<SharedState>) {
-    if let Ok(mut guard) = shared.last_close_request.lock() {
-        let double_click = guard
+/// Returns `Some(true)` to force-close on clean double-click, `Some(false)` to open the close hook,
+/// or `None` when a close prompt is already acknowledged for this window.
+fn begin_window_close_request(
+    shared: &SharedState,
+    label: &str,
+    effective_dirty: bool,
+) -> Option<bool> {
+    let mut should_force = false;
+    let mut already_acked = false;
+    if let Ok(mut map) = shared.window_close.lock() {
+        let entry = map.entry(label.to_string()).or_default();
+        let dc = entry
+            .last_request
             .as_ref()
             .map(|prev| prev.elapsed() < Duration::from_secs(4))
             .unwrap_or(false);
-        if shared.close_prompt_acked.load(Ordering::SeqCst) {
-            return;
+        let acked = if label == "main" {
+            shared.close_prompt_acked.load(Ordering::SeqCst)
+        } else {
+            entry.prompt_acked
+        };
+        if acked {
+            already_acked = true;
+        } else if dc && should_force_exit_on_double_click(effective_dirty, false) {
+            entry.last_request = None;
+            should_force = true;
+        } else {
+            entry.last_request = Some(Instant::now());
         }
-        let dirty = shared.has_unsaved_changes.load(Ordering::SeqCst);
-        if double_click && !shared.close_prompt_acked.load(Ordering::SeqCst) && should_force_exit_on_double_click(dirty, false) {
-            *guard = None;
-            drop(guard);
-            force_exit_app(&app, &shared);
-            return;
-        }
-        *guard = Some(Instant::now());
     }
-    shared.close_prompt_acked.store(false, Ordering::SeqCst);
+    if already_acked {
+        return None;
+    }
+    if label == "main" {
+        if let Ok(mut guard) = shared.last_close_request.lock() {
+            *guard = if should_force { None } else { Some(Instant::now()) };
+        }
+    }
+    Some(should_force)
+}
+
+fn trigger_window_close_flow(app: AppHandle, label: String, shared: Arc<SharedState>) {
+    let is_main = label == "main";
+    let dirty_subs = if is_main {
+        active_dirty_subwindows(&app, &shared)
+    } else {
+        Vec::new()
+    };
+    let effective_dirty = is_window_dirty(&shared, &label) || !dirty_subs.is_empty();
+    let Some(double_click) = begin_window_close_request(&shared, &label, effective_dirty) else {
+        return;
+    };
+    if double_click {
+        if is_main {
+            force_exit_app(&app, &shared);
+        } else {
+            let app_handle = app.clone();
+            let lbl = label.clone();
+            let shared_clone = Arc::clone(&shared);
+            let _ = app.run_on_main_thread(move || {
+                set_window_close_allowed(&shared_clone, &lbl, true);
+                if let Some(win) = app_handle.get_webview_window(&lbl) {
+                    let _ = win.destroy();
+                }
+                reset_window_close_state(&shared_clone, &lbl);
+            });
+        }
+        return;
+    }
+    set_window_prompt_acked(&shared, &label, false);
+    let hook_js = close_request_hook_js(is_window_dirty(&shared, &label), &dirty_subs);
     let app_for_eval = app.clone();
     thread::spawn(move || {
         let app_handle = app_for_eval.clone();
+        let target_label = label.clone();
         let _ = app_for_eval.run_on_main_thread(move || {
-            if let Some(main_win) = app_handle.get_webview_window("main") {
-                let _ = main_win.eval(CLOSE_REQUEST_HOOK_JS);
+            if let Some(win) = app_handle.get_webview_window(&target_label) {
+                let _ = win.eval(&hook_js);
             }
         });
-        let dirty = shared.has_unsaved_changes.load(Ordering::SeqCst);
-        let wait_ticks = if dirty { 60 } else { 25 };
+        let wait_ticks = if effective_dirty { 60 } else { 25 };
         for _ in 0..wait_ticks {
-            if shared.allow_main_close.load(Ordering::SeqCst)
-                || shared.close_prompt_acked.load(Ordering::SeqCst)
+            if is_window_close_allowed(&shared, &label)
+                || is_window_prompt_acked(&shared, &label)
             {
                 return;
             }
             thread::sleep(Duration::from_millis(100));
         }
-        if !shared.allow_main_close.load(Ordering::SeqCst)
-            && !shared.close_prompt_acked.load(Ordering::SeqCst)
-            && should_force_exit_after_close_timeout(shared.has_unsaved_changes.load(Ordering::SeqCst))
+        let still_dirty_subs = if is_main {
+            active_dirty_subwindows(&app, &shared)
+        } else {
+            Vec::new()
+        };
+        let still_dirty = is_window_dirty(&shared, &label) || !still_dirty_subs.is_empty();
+        if !is_window_close_allowed(&shared, &label)
+            && !is_window_prompt_acked(&shared, &label)
+            && should_force_exit_after_close_timeout(still_dirty)
         {
-            force_exit_app(&app, &shared);
+            if is_main {
+                force_exit_app(&app, &shared);
+            } else {
+                let app_handle = app.clone();
+                let lbl = label.clone();
+                let shared_clone = Arc::clone(&shared);
+                let _ = app.run_on_main_thread(move || {
+                    set_window_close_allowed(&shared_clone, &lbl, true);
+                    if let Some(win) = app_handle.get_webview_window(&lbl) {
+                        let _ = win.destroy();
+                    }
+                    reset_window_close_state(&shared_clone, &lbl);
+                });
+            }
         }
     });
 }
@@ -1202,8 +1471,71 @@ fn probe_health_with_nonce(port: u16, expected_nonce: Option<&str>) -> bool {
     validate_health_response(&text, expected_nonce)
 }
 
+#[cfg(test)]
 fn probe_health(port: u16) -> bool {
     probe_health_with_nonce(port, None)
+}
+
+fn is_routine_http_access_log(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if let Some((_, after_proto)) = trimmed.split_once(" HTTP/1.").or_else(|| trimmed.split_once(" HTTP/2")) {
+        let after_quote = after_proto
+            .split_once('"')
+            .map(|(_, rest)| rest.trim_start())
+            .unwrap_or_else(|| after_proto.trim_start());
+        let code: String = after_quote.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if matches!(
+            code.as_str(),
+            "200" | "201" | "202" | "204" | "206" | "301" | "302" | "304" | "307" | "308"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn summarize_sidecar_crash_logs(logs: &VecDeque<String>) -> String {
+    let meaningful: Vec<String> = logs
+        .iter()
+        .rev()
+        .filter(|line| !is_routine_http_access_log(line))
+        .take(6)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if meaningful.is_empty() {
+        "No error details recorded before exit. Open the log folder for full logs.".to_string()
+    } else {
+        meaningful.join(" | ")
+    }
+}
+
+fn resolve_close_decision(
+    label: &str,
+    action: &str,
+    ready: bool,
+    window_dirty: bool,
+    dirty_subwindows: &[String],
+) -> Result<&'static str, String> {
+    match action.trim().to_ascii_lowercase().as_str() {
+        "cancel" => Ok("cancel"),
+        "exit" => Ok("exit"),
+        "close" => {
+            if ready && (window_dirty || (label == "main" && !dirty_subwindows.is_empty())) {
+                if label == "main" && !dirty_subwindows.is_empty() {
+                    return Err("Unsaved or conflicting changes exist in open subwindow(s); resolve them or explicitly confirm exiting without saving.".to_string());
+                }
+                return Err("Unsaved changes exist; save first or explicitly confirm exiting without saving.".to_string());
+            }
+            Ok("close")
+        }
+        other => Err(format!("unsupported close action: {other}")),
+    }
 }
 
 fn set_status(shared: &SharedState, ready: bool, progress: f32, message: &str, error: &str, port: u16) {
@@ -1234,14 +1566,45 @@ fn enqueue_open_file_handoff(data_dir: &Path, file_path: &str) -> Result<PathBuf
     fs::create_dir_all(&dir).map_err(|e| format!("failed to create handoff dir: {e}"))?;
     let nonce = generate_desktop_token_checked()?;
     let pid = std::process::id();
-    let tmp_path = dir.join(format!(".handoff-{pid}-{nonce}.tmp"));
-    let final_path = dir.join(format!("open-{pid}-{nonce}.req"));
+    let seq = HANDOFF_SEQ.fetch_add(1, Ordering::SeqCst);
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let tmp_path = dir.join(format!(".handoff-{millis:016}-{pid}-{seq:04}-{nonce}.tmp"));
+    let final_path = dir.join(format!("open-{millis:016}-{pid}-{seq:04}-{nonce}.req"));
     fs::write(&tmp_path, file_path.as_bytes()).map_err(|e| format!("failed to write handoff request: {e}"))?;
     fs::rename(&tmp_path, &final_path).map_err(|e| {
         let _ = fs::remove_file(&tmp_path);
         format!("failed to publish handoff request: {e}")
     })?;
     Ok(final_path)
+}
+
+fn enqueue_focus_handoff(data_dir: &Path) -> Result<PathBuf, String> {
+    let dir = open_file_handoff_dir(data_dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("failed to create handoff dir: {e}"))?;
+    let nonce = generate_desktop_token_checked()?;
+    let pid = std::process::id();
+    let final_path = dir.join(format!("focus-{pid}-{nonce}.focus"));
+    fs::write(&final_path, b"focus").map_err(|e| format!("failed to write focus request: {e}"))?;
+    Ok(final_path)
+}
+
+fn drain_focus_handoff(data_dir: &Path) -> bool {
+    let dir = open_file_handoff_dir(data_dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return false;
+    };
+    let mut found = false;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) == Some("focus") {
+            found = true;
+            let _ = fs::remove_file(&p);
+        }
+    }
+    found
 }
 
 fn drain_open_file_handoff(data_dir: &Path) -> Vec<String> {
@@ -1267,6 +1630,17 @@ fn drain_open_file_handoff(data_dir: &Path) -> Vec<String> {
     paths
 }
 
+fn focus_main_window(app: &AppHandle) {
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(main_win) = app_handle.get_webview_window("main") {
+            let _ = main_win.unminimize();
+            let _ = main_win.show();
+            let _ = main_win.set_focus();
+        }
+    });
+}
+
 fn spawn_open_file_handoff_watcher(app: AppHandle, shared: Arc<SharedState>, data_dir: PathBuf) {
     thread::spawn(move || {
         loop {
@@ -1274,14 +1648,25 @@ fn spawn_open_file_handoff_watcher(app: AppHandle, shared: Arc<SharedState>, dat
             if shared.allow_main_close.load(Ordering::SeqCst) {
                 break;
             }
+            let focus_requested = drain_focus_handoff(&data_dir);
             let requests = drain_open_file_handoff(&data_dir);
             if requests.is_empty() {
+                if focus_requested {
+                    focus_main_window(&app);
+                }
+                continue;
+            }
+            let ready = shared.status.lock().map(|s| s.ready).unwrap_or(false);
+            if !ready {
+                if let Ok(mut g) = shared.open_file_args.lock() {
+                    for file_path in requests {
+                        g.push_back(file_path);
+                    }
+                }
+                focus_main_window(&app);
                 continue;
             }
             for file_path in requests {
-                if let Ok(mut g) = shared.open_file_arg.lock() {
-                    *g = Some(file_path.clone());
-                }
                 let app_handle = app.clone();
                 let payload_json = serde_json::to_string(&file_path).unwrap_or_else(|_| "\"\"".to_string());
                 let _ = app.run_on_main_thread(move || {
@@ -1329,34 +1714,30 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
         }
 
         let log_file = paths.log_dir.join("desktop_sidecar.log");
-        let mut acquired_fresh_lock = false;
         if let Ok(mut lock_guard) = shared.instance_lock.lock() {
             if lock_guard.is_none() {
                 let lock_path = paths.data_dir.join("runtime").join("tauri_instance.lock");
                 match InstanceLockGuard::acquire(lock_path) {
                     Ok(guard) => {
                         *lock_guard = Some(guard);
-                        acquired_fresh_lock = true;
                     }
                     Err(err) => {
-                        // Forward file-association open request to the running primary instance (TAURI-01).
-                        let forwarded_file = shared.open_file_arg.lock().ok().and_then(|mut g| g.take());
-                        if let Some(file_path) = forwarded_file {
-                            match enqueue_open_file_handoff(&paths.data_dir, &file_path) {
-                                Ok(_) => {
-                                    push_log(
-                                        &shared,
-                                        format!("[BDF Studio] Forwarded file open request to running instance: {file_path}"),
-                                        Some(&log_file),
-                                    );
-                                    force_exit_app(&app, &shared);
-                                    return;
-                                }
-                                Err(handoff_err) => {
+                        let pending_files: Vec<String> = shared
+                            .open_file_args
+                            .lock()
+                            .ok()
+                            .map(|mut q| q.drain(..).collect())
+                            .unwrap_or_default();
+                        if !pending_files.is_empty() {
+                            for file_path in pending_files {
+                                if let Err(handoff_err) = enqueue_open_file_handoff(&paths.data_dir, &file_path) {
                                     push_log(&shared, format!("[BDF Studio] Handoff failed: {handoff_err}"), Some(&log_file));
                                 }
                             }
+                            force_exit_app(&app, &shared);
+                            return;
                         }
+                        let _ = enqueue_focus_handoff(&paths.data_dir);
                         push_log(&shared, &err, Some(&log_file));
                         set_status(
                             &shared,
@@ -1371,7 +1752,11 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                 }
             }
         }
-        if acquired_fresh_lock {
+        if shared
+            .watcher_started
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
             spawn_open_file_handoff_watcher(app.clone(), Arc::clone(&shared), paths.data_dir.clone());
         }
 
@@ -1512,7 +1897,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                         let tail = shared
                             .logs
                             .lock()
-                            .map(|q| q.iter().rev().take(6).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | "))
+                            .map(|q| summarize_sidecar_crash_logs(&q))
                             .unwrap_or_default();
                         let err = format!("Sidecar exited early ({exit_status}). {tail}");
                         push_log(&shared, &err, Some(&log_file));
@@ -1587,7 +1972,7 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                 let tail = shared
                     .logs
                     .lock()
-                    .map(|q| q.iter().rev().take(6).cloned().collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | "))
+                    .map(|q| summarize_sidecar_crash_logs(&q))
                     .unwrap_or_default();
                 let err = format!("Sidecar exited unexpectedly after startup ({exit_status}). {tail}");
                 push_log(&shared, &err, Some(&log_file));
@@ -1604,13 +1989,15 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                 } else {
                     "tauri://localhost/index.html"
                 };
-                if let Some(recovery_url) = splash_url.clone().or_else(|| tauri::Url::parse(fallback_splash).ok()) {
-                    if let Some(main_win) = app.get_webview_window("main") {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.set_title("BDF Studio");
+                    if let Some(recovery_url) = splash_url.clone().or_else(|| tauri::Url::parse(fallback_splash).ok()) {
                         let _ = main_win.navigate(recovery_url);
                     }
                 }
                 for (win_label, win) in app.webview_windows() {
                     if win_label.starts_with("sub_") {
+                        reset_window_close_state(&shared, &win_label);
                         let _ = win.destroy();
                     }
                 }
@@ -1693,8 +2080,14 @@ async fn open_startup_log_dir(app: AppHandle, state: State<'_, Arc<SharedState>>
 }
 
 #[tauri::command]
-fn take_initial_open_file(state: State<'_, Arc<SharedState>>) -> Option<String> {
-    state.open_file_arg.lock().ok().and_then(|mut g| g.take())
+fn take_initial_open_file(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<SharedState>>,
+) -> Result<Option<String>, String> {
+    if window.label() != "main" {
+        return Err("take_initial_open_file is restricted to the main window".to_string());
+    }
+    Ok(state.open_file_args.lock().ok().and_then(|mut g| g.pop_front()))
 }
 
 #[tauri::command]
@@ -1703,19 +2096,20 @@ fn get_desktop_token(state: State<'_, Arc<SharedState>>) -> String {
 }
 
 #[tauri::command]
-fn desktop_set_dirty(state: State<'_, Arc<SharedState>>, dirty: bool) {
-    state.has_unsaved_changes.store(dirty, Ordering::SeqCst);
-    if !dirty {
-        state.close_prompt_acked.store(false, Ordering::SeqCst);
-        if let Ok(mut guard) = state.last_close_request.lock() {
-            *guard = None;
-        }
-    }
+fn desktop_set_dirty(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<SharedState>>,
+    dirty: bool,
+) {
+    set_window_dirty(state.inner(), window.label(), dirty);
 }
 
 #[tauri::command]
-fn desktop_ack_close_prompt(state: State<'_, Arc<SharedState>>) {
-    state.close_prompt_acked.store(true, Ordering::SeqCst);
+fn desktop_ack_close_prompt(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<SharedState>>,
+) {
+    set_window_prompt_acked(state.inner(), window.label(), true);
 }
 
 #[tauri::command]
@@ -1725,7 +2119,11 @@ fn desktop_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 fn desktop_set_zoom(window: tauri::WebviewWindow, zoom: f64) -> Result<f64, String> {
-    let clamped = if zoom.is_finite() { zoom.clamp(0.75, 2.0) } else { 1.0 };
+    let clamped = if zoom.is_finite() {
+        zoom.clamp(UI_ZOOM_MIN, UI_ZOOM_MAX)
+    } else {
+        1.0
+    };
     window.set_zoom(clamped).map_err(|e| e.to_string())?;
     Ok(clamped)
 }
@@ -1796,36 +2194,38 @@ fn desktop_close(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<SharedState>>,
 ) -> WindowControlResult {
-    if window.label() == "main" {
-        let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
-        let dirty = state.has_unsaved_changes.load(Ordering::SeqCst);
-        if ready && dirty && !state.allow_main_close.load(Ordering::SeqCst) {
-            trigger_main_close_flow(app, Arc::clone(state.inner()));
-            return WindowControlResult {
-                ok: true,
-                error: None,
-                minimized: None,
-                maximized: None,
-                frameless: Some(true),
-                closed: Some(false),
-            };
-        }
-        let shared_clone = Arc::clone(state.inner());
-        let app_clone = app.clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(60));
-            force_exit_app(&app_clone, &shared_clone);
-        });
+    let label = window.label().to_string();
+    let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
+    let dirty_subs = if label == "main" {
+        active_dirty_subwindows(&app, state.inner())
+    } else {
+        Vec::new()
+    };
+    let dirty = is_window_dirty(state.inner(), &label) || !dirty_subs.is_empty();
+    let allow = is_window_close_allowed(state.inner(), &label);
+    if ready && dirty && !allow {
+        trigger_window_close_flow(app, label, Arc::clone(state.inner()));
         return WindowControlResult {
             ok: true,
             error: None,
             minimized: None,
             maximized: None,
             frameless: Some(true),
-            closed: Some(true),
+            closed: Some(false),
         };
     }
-    let _ = window.destroy();
+    if label == "main" {
+        let shared_clone = Arc::clone(state.inner());
+        let app_clone = app.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            force_exit_app(&app_clone, &shared_clone);
+        });
+    } else {
+        set_window_close_allowed(state.inner(), &label, true);
+        let _ = window.destroy();
+        reset_window_close_state(state.inner(), &label);
+    }
     WindowControlResult {
         ok: true,
         error: None,
@@ -2055,55 +2455,162 @@ async fn desktop_reveal_path(app: AppHandle, path: String) -> RevealResultPayloa
 #[tauri::command]
 async fn desktop_resolve_close(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, Arc<SharedState>>,
     action: String,
 ) -> Result<serde_json::Value, String> {
-    let normalized = action.trim().to_ascii_lowercase();
-    match normalized.as_str() {
-        "cancel" => {
-            state.allow_main_close.store(false, Ordering::SeqCst);
-            state.close_prompt_acked.store(false, Ordering::SeqCst);
-            if let Ok(mut guard) = state.last_close_request.lock() {
-                *guard = None;
+    let label = window.label().to_string();
+    let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
+    let dirty_subs = if label == "main" {
+        active_dirty_subwindows(&app, state.inner())
+    } else {
+        Vec::new()
+    };
+    let window_dirty = is_window_dirty(state.inner(), &label);
+    match resolve_close_decision(&label, &action, ready, window_dirty, &dirty_subs) {
+        Ok("cancel") => {
+            set_window_close_allowed(state.inner(), &label, false);
+            set_window_prompt_acked(state.inner(), &label, false);
+            if label == "main" {
+                if let Ok(mut guard) = state.last_close_request.lock() {
+                    *guard = None;
+                }
+            }
+            if let Ok(mut map) = state.window_close.lock() {
+                if let Some(entry) = map.get_mut(&label) {
+                    entry.last_request = None;
+                }
             }
             Ok(serde_json::json!({ "ok": true, "cancelled": true }))
         }
-        "close" | "exit" | "exit_without_saving" | "discard" => {
-            state.allow_main_close.store(true, Ordering::SeqCst);
-            let shared_clone = Arc::clone(state.inner());
-            let app_clone = app.clone();
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(60));
-                force_exit_app(&app_clone, &shared_clone);
-            });
+        Ok("close") | Ok("exit") => {
+            if label == "main" {
+                set_window_close_allowed(state.inner(), "main", true);
+                let shared_clone = Arc::clone(state.inner());
+                let app_clone = app.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(60));
+                    force_exit_app(&app_clone, &shared_clone);
+                });
+            } else {
+                set_window_close_allowed(state.inner(), &label, true);
+                let app_clone = app.clone();
+                let shared_clone = Arc::clone(state.inner());
+                let lbl = label.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(win) = app_clone.get_webview_window(&lbl) {
+                        let _ = win.destroy();
+                    }
+                    reset_window_close_state(&shared_clone, &lbl);
+                });
+            }
             Ok(serde_json::json!({ "ok": true }))
         }
-        _ => Ok(serde_json::json!({ "ok": false, "error": format!("unsupported close action: {action}") })),
+        Err(err) => Ok(serde_json::json!({
+            "ok": false,
+            "error": err,
+            "dirty_subwindows": dirty_subs,
+        })),
+        Ok(_) => Ok(serde_json::json!({ "ok": false, "error": format!("unsupported close action: {action}") })),
     }
 }
 
-fn normalize_open_file_arg(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.starts_with('-') {
+fn is_flag_os_arg(raw: &std::ffi::OsStr) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        return raw.encode_wide().next() == Some(b'-' as u16);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        raw.as_bytes().first() == Some(&b'-')
+    }
+}
+
+fn normalize_open_file_os_arg(raw: &std::ffi::OsStr) -> Option<String> {
+    if raw.is_empty() || is_flag_os_arg(raw) {
         return None;
     }
-    let path = Path::new(trimmed);
-    if !path.exists() {
+    let path = Path::new(raw);
+    if !path.exists() || !path.is_file() {
         return None;
     }
     let resolved = fs::canonicalize(path)
         .or_else(|_| std::env::current_dir().map(|cwd| cwd.join(path)))
         .unwrap_or_else(|_| path.to_path_buf());
-    Some(strip_windows_verbatim_prefix(resolved).to_string_lossy().to_string())
+    let cleaned = strip_windows_verbatim_prefix(resolved).to_string_lossy().trim().to_string();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn collect_open_file_args_from<I>(args: I) -> Vec<String>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut collected = Vec::new();
+    for raw in args {
+        if let Some(normalized) = normalize_open_file_os_arg(&raw) {
+            if !collected.iter().any(|existing: &String| existing == &normalized) {
+                collected.push(normalized);
+            }
+        }
+    }
+    collected
 }
 
 pub fn run() {
     let shared = Arc::new(SharedState::default());
-    if let Some(arg) = std::env::args().nth(1) {
-        if let Some(normalized) = normalize_open_file_arg(&arg) {
-            if let Ok(mut g) = shared.open_file_arg.lock() {
-                *g = Some(normalized);
+    let file_args = collect_open_file_args_from(std::env::args_os().skip(1));
+    let early_data_dir = resolve_data_dir_early();
+    let early_log_dir = strip_windows_verbatim_prefix(early_data_dir.join("logs"));
+    let _ = fs::create_dir_all(&early_log_dir);
+    let early_log_file = early_log_dir.join("desktop_sidecar.log");
+
+    // Acquire single-instance lock BEFORE building any WebView2 window so duplicate
+    // launches sharing the same WEBVIEW2_USER_DATA_FOLDER forward cleanly and exit 0.
+    let lock_path = early_data_dir.join("runtime").join("tauri_instance.lock");
+    match InstanceLockGuard::acquire(lock_path) {
+        Ok(guard) => {
+            if let Ok(mut lock_guard) = shared.instance_lock.lock() {
+                *lock_guard = Some(guard);
             }
+            if let Ok(mut d) = shared.data_dir.lock() {
+                *d = Some(early_data_dir);
+            }
+            if let Ok(mut l) = shared.log_dir.lock() {
+                *l = Some(early_log_dir);
+            }
+            if let Ok(mut q) = shared.open_file_args.lock() {
+                for p in file_args {
+                    q.push_back(p);
+                }
+            }
+        }
+        Err(err) => {
+            if !file_args.is_empty() {
+                for p in &file_args {
+                    match enqueue_open_file_handoff(&early_data_dir, p) {
+                        Ok(_) => push_log(
+                            &shared,
+                            format!("[BDF Studio] Forwarded file open request to running instance: {p}"),
+                            Some(&early_log_file),
+                        ),
+                        Err(handoff_err) => push_log(
+                            &shared,
+                            format!("[BDF Studio] Handoff failed: {handoff_err}"),
+                            Some(&early_log_file),
+                        ),
+                    }
+                }
+            } else {
+                let _ = enqueue_focus_handoff(&early_data_dir);
+                push_log(
+                    &shared,
+                    format!("[BDF Studio] Focus forwarded to running instance ({err})"),
+                    Some(&early_log_file),
+                );
+            }
+            return;
         }
     }
 
@@ -2136,21 +2643,33 @@ pub fn run() {
             desktop_resolve_close,
         ])
         .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let state = window.state::<Arc<SharedState>>();
-                    let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
-                    let dirty = state.has_unsaved_changes.load(Ordering::SeqCst);
-                    if !state.allow_main_close.load(Ordering::SeqCst) && ready && dirty {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let label = window.label().to_string();
+                let state = window.state::<Arc<SharedState>>();
+                let ready = state.status.lock().map(|s| s.ready).unwrap_or(false);
+                let allow = is_window_close_allowed(state.inner(), &label);
+                if label == "main" {
+                    let dirty_subs = active_dirty_subwindows(window.app_handle(), state.inner());
+                    let dirty = is_window_dirty(state.inner(), "main") || !dirty_subs.is_empty();
+                    if !allow && ready && dirty {
                         api.prevent_close();
-                        trigger_main_close_flow(window.app_handle().clone(), Arc::clone(state.inner()));
+                        trigger_window_close_flow(window.app_handle().clone(), label, Arc::clone(state.inner()));
                     } else {
-                        state.allow_main_close.store(true, Ordering::SeqCst);
-                        for (label, win) in window.app_handle().webview_windows() {
-                            if label != "main" {
+                        set_window_close_allowed(state.inner(), "main", true);
+                        for (sub_label, win) in window.app_handle().webview_windows() {
+                            if sub_label != "main" {
+                                reset_window_close_state(state.inner(), &sub_label);
                                 let _ = win.destroy();
                             }
                         }
+                    }
+                } else if label.starts_with("sub_") {
+                    let dirty = is_window_dirty(state.inner(), &label);
+                    if !allow && ready && dirty {
+                        api.prevent_close();
+                        trigger_window_close_flow(window.app_handle().clone(), label, Arc::clone(state.inner()));
+                    } else {
+                        reset_window_close_state(state.inner(), &label);
                     }
                 }
             }
@@ -2176,8 +2695,23 @@ pub fn run() {
         .expect("error while building BDF Studio desktop application");
 
     let exit_shared = Arc::clone(&shared);
-    app.run(move |_app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(move |app_handle, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            if !exit_shared.allow_main_close.load(Ordering::SeqCst) {
+                let ready = exit_shared.status.lock().map(|s| s.ready).unwrap_or(false);
+                let dirty_subs = active_dirty_subwindows(app_handle, &exit_shared);
+                let dirty = is_window_dirty(&exit_shared, "main") || !dirty_subs.is_empty();
+                if ready && dirty {
+                    api.prevent_exit();
+                    trigger_window_close_flow(
+                        app_handle.clone(),
+                        "main".to_string(),
+                        Arc::clone(&exit_shared),
+                    );
+                }
+            }
+        }
+        RunEvent::Exit => {
             exit_shared.allow_main_close.store(true, Ordering::SeqCst);
             if let Ok(mut gen_guard) = exit_shared.generation.lock() {
                 *gen_guard = gen_guard.wrapping_add(1);
@@ -2187,6 +2721,7 @@ pub fn run() {
                 *lock_guard = None;
             }
         }
+        _ => {}
     });
 }
 
@@ -2237,25 +2772,78 @@ mod tests {
             "desktop_resolve_close",
         ];
 
+        let splash_only_cmds = [
+            "get_backend_status",
+            "get_startup_logs",
+            "retry_backend_start",
+            "open_startup_log_dir",
+            "desktop_start_dragging",
+            "desktop_close",
+            "desktop_resolve_close",
+        ];
+        let subwindow_allowed_cmds = [
+            "get_desktop_token",
+            "desktop_set_dirty",
+            "desktop_ack_close_prompt",
+            "desktop_start_dragging",
+            "desktop_set_zoom",
+            "desktop_window_state",
+            "desktop_minimize",
+            "desktop_toggle_maximize",
+            "desktop_close",
+            "desktop_set_title",
+            "desktop_close_subwindow",
+            "desktop_reveal_path",
+            "desktop_resolve_close",
+        ];
+        let subwindow_denied_cmds = [
+            "take_initial_open_file",
+            "get_backend_status",
+            "get_startup_logs",
+            "retry_backend_start",
+            "open_startup_log_dir",
+            "desktop_open_subwindow",
+            "desktop_open_file_dialog",
+            "desktop_open_folder_dialog",
+            "desktop_save_file_dialog",
+        ];
+
         for cmd in custom_commands {
-            assert!(
-                authority.resolve_access(cmd, "main", "main", &local_origin).is_some(),
-                "{cmd} should be allowed for local splash origin"
-            );
             assert!(
                 authority.resolve_access(cmd, "main", "main", &remote_main).is_some(),
                 "{cmd} should be allowed for localhost main origin"
             );
             assert!(
-                authority
-                    .resolve_access(cmd, "sub_setup", "sub_setup", &remote_sub)
-                    .is_some(),
-                "{cmd} should be allowed for localhost subwindow origin"
-            );
-            assert!(
                 authority.resolve_access(cmd, "main", "main", &untrusted).is_none(),
                 "{cmd} must be denied for untrusted remote origin"
             );
+            if splash_only_cmds.contains(&cmd) {
+                assert!(
+                    authority.resolve_access(cmd, "main", "main", &local_origin).is_some(),
+                    "{cmd} should be allowed for local splash origin"
+                );
+            } else {
+                assert!(
+                    authority.resolve_access(cmd, "main", "main", &local_origin).is_none(),
+                    "{cmd} must be denied for local splash origin"
+                );
+            }
+            if subwindow_allowed_cmds.contains(&cmd) {
+                assert!(
+                    authority
+                        .resolve_access(cmd, "sub_setup", "sub_setup", &remote_sub)
+                        .is_some(),
+                    "{cmd} should be allowed for localhost subwindow origin"
+                );
+            }
+            if subwindow_denied_cmds.contains(&cmd) {
+                assert!(
+                    authority
+                        .resolve_access(cmd, "sub_setup", "sub_setup", &remote_sub)
+                        .is_none(),
+                    "{cmd} must be denied for localhost subwindow origin"
+                );
+            }
         }
 
         for core_cmd in [
@@ -3040,5 +3628,114 @@ mod tests {
         super::rotate_log_if_oversized(&log_file, 100);
         assert!(!log_file.exists());
         assert!(temp.path().join("desktop_sidecar.log.1").is_file());
+    }
+
+    #[test]
+    fn redact_log_line_scrubs_non_users_spaced_apostrophe_paths() {
+        let raw = r"[BDF Studio] Starting sidecar python=C:\Temp\BDF 壳测试_日本語's dir 2B\py\python.exe data_dir=C:\Temp\BDF 壳测试_日本語's dir 2B\c1_default_nocdp\data";
+        let redacted = super::redact_log_line(raw);
+        assert!(!redacted.contains("壳测试"), "leaked CJK path tail: {redacted}");
+        assert!(!redacted.contains("c1_default_nocdp"), "leaked tail dir: {redacted}");
+        assert!(!redacted.contains("python.exe"), "leaked exe tail: {redacted}");
+        assert!(redacted.contains("python=<redacted-path>"), "missing redacted python: {redacted}");
+        assert!(redacted.contains("data_dir=<redacted-path>"), "missing redacted data_dir: {redacted}");
+    }
+
+    #[test]
+    fn summarize_sidecar_crash_logs_filters_routine_http_access_lines() {
+        let mut logs = std::collections::VecDeque::new();
+        logs.push_back("INFO:     127.0.0.1:57201 - \"GET /api/system/diagnostics HTTP/1.1\" 200 OK".to_string());
+        logs.push_back("INFO:     127.0.0.1:56750 - \"PUT /api/projects/p1 HTTP/1.1\" 200 OK".to_string());
+        let empty_summary = super::summarize_sidecar_crash_logs(&logs);
+        assert!(!empty_summary.contains("200 OK"));
+        assert!(empty_summary.contains("No error details"));
+
+        logs.push_back("ERROR:    audio worker aborted".to_string());
+        logs.push_back("INFO:     127.0.0.1:56750 - \"GET /api/jobs HTTP/1.1\" 304 Not Modified".to_string());
+        let summary = super::summarize_sidecar_crash_logs(&logs);
+        assert!(summary.contains("audio worker aborted"));
+        assert!(!summary.contains("200 OK"));
+        assert!(!summary.contains("304 Not Modified"));
+    }
+
+    #[test]
+    fn close_request_hook_blocks_silent_force_close_when_dirty() {
+        let dirty_js = super::close_request_hook_js(true, &[]);
+        assert!(!dirty_js.contains("desktop_resolve_close"));
+        assert!(dirty_js.contains("__bdfStudioCloseRequested"));
+
+        let sub_dirty_js = super::close_request_hook_js(false, &["sub_mixer".to_string()]);
+        assert!(!sub_dirty_js.contains("desktop_resolve_close"));
+        assert!(sub_dirty_js.contains("sub_mixer"));
+
+        let clean_js = super::close_request_hook_js(false, &[]);
+        assert!(clean_js.contains("desktop_resolve_close"));
+    }
+
+    #[test]
+    fn resolve_close_decision_enforces_allowed_actions_and_dirty_guard() {
+        assert_eq!(super::resolve_close_decision("main", "cancel", true, true, &[]), Ok("cancel"));
+        assert_eq!(super::resolve_close_decision("main", "exit", true, true, &["sub_mixer".to_string()]), Ok("exit"));
+        assert_eq!(super::resolve_close_decision("main", "close", true, false, &[]), Ok("close"));
+        assert!(super::resolve_close_decision("main", "close", true, true, &[]).is_err());
+        assert!(super::resolve_close_decision("main", "close", true, false, &["sub_mixer".to_string()]).is_err());
+        assert!(super::resolve_close_decision("sub_mixer", "close", true, true, &[]).is_err());
+        assert_eq!(super::resolve_close_decision("sub_mixer", "close", true, false, &[]), Ok("close"));
+        assert_eq!(super::resolve_close_decision("sub_mixer", "exit", true, true, &[]), Ok("exit"));
+        for forbidden in ["discard", "exit_without_saving", "save_and_exit", "bogus"] {
+            assert!(super::resolve_close_decision("main", forbidden, true, false, &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn collect_open_file_args_preserves_multiple_files_and_skips_invalid_os_strings() {
+        let temp = TempDir::new("multi_args");
+        let f1 = temp.path().join("first.bdfproj");
+        let f2 = temp.path().join("second 中文.bdfproj");
+        std::fs::write(&f1, b"{}").expect("create f1");
+        std::fs::write(&f2, b"{}").expect("create f2");
+        let mut args = vec![
+            std::ffi::OsString::from("--flag"),
+            f1.clone().into_os_string(),
+            f2.clone().into_os_string(),
+            f1.clone().into_os_string(),
+            temp.path().join("missing.bdfproj").into_os_string(),
+        ];
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            args.push(std::ffi::OsString::from_wide(&[b'C' as u16, b':' as u16, b'\\' as u16, 0xD800]));
+        }
+        let collected = super::collect_open_file_args_from(args);
+        assert_eq!(collected.len(), 2);
+        assert!(collected[0].ends_with("first.bdfproj"));
+        assert!(collected[1].ends_with("second 中文.bdfproj"));
+    }
+
+    #[test]
+    fn open_file_handoff_preserves_fifo_order_and_focus_signal() {
+        let temp = TempDir::new("fifo_handoff");
+        super::enqueue_open_file_handoff(temp.path(), "C:\\tmp\\first.bdfproj").expect("enqueue 1");
+        super::enqueue_open_file_handoff(temp.path(), "C:\\tmp\\second.bdfproj").expect("enqueue 2");
+        assert_eq!(
+            super::drain_open_file_handoff(temp.path()),
+            vec!["C:\\tmp\\first.bdfproj".to_string(), "C:\\tmp\\second.bdfproj".to_string()]
+        );
+        super::enqueue_focus_handoff(temp.path()).expect("enqueue focus");
+        assert!(super::drain_focus_handoff(temp.path()));
+        assert!(!super::drain_focus_handoff(temp.path()));
+    }
+
+    #[test]
+    fn begin_window_close_request_handles_subwindow_without_deadlock() {
+        let shared = super::SharedState::default();
+        super::set_window_dirty(&shared, "sub_mixer", true);
+        assert_eq!(super::begin_window_close_request(&shared, "sub_mixer", true), Some(false));
+        assert_eq!(super::begin_window_close_request(&shared, "sub_mixer", true), Some(false));
+        super::set_window_prompt_acked(&shared, "sub_mixer", true);
+        assert_eq!(super::begin_window_close_request(&shared, "sub_mixer", true), None);
+        super::set_window_dirty(&shared, "sub_mixer", false);
+        assert_eq!(super::begin_window_close_request(&shared, "sub_mixer", false), Some(false));
+        assert_eq!(super::begin_window_close_request(&shared, "sub_mixer", false), Some(true));
     }
 }

@@ -2768,7 +2768,7 @@ def desktop_import_audio_clip(payload: DesktopAudioClipImportRequest, request: R
         if destination is not None:
             destination.unlink(missing_ok=True)
         raise
-    except (OSError, TypeError, ValueError) as exc:
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
         if destination is not None:
             destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc
@@ -2795,7 +2795,7 @@ def desktop_import_audio_files(payload: DesktopAudioFilesImportRequest, request:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise HTTPException(404, str(exc)) from exc
-    except (OSError, TypeError, ValueError) as exc:
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
         for destination, _ in copied:
             destination.unlink(missing_ok=True)
         raise HTTPException(422, str(exc)) from exc

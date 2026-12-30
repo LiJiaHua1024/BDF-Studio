@@ -7835,6 +7835,10 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   padding: 20px;
 }
 
+.first-run-welcome-backdrop.is-frameless-desktop {
+  top: 40px;
+}
+
 .first-run-welcome-backdrop > .first-run-welcome {
   position: static;
   top: auto;

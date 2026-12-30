@@ -4,6 +4,7 @@ import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
 import { useI18n } from '../i18n'
 import type { BuiltinProjectTemplate } from '../types'
 import { builtinTemplateDescription, builtinTemplateName } from '../welcomeTemplates'
+import { isFramelessDesktopChrome } from '../desktopBridge'
 import { BdfStudioMark } from './DesktopWindowChrome'
 
 interface Props {
@@ -41,7 +42,7 @@ export default function FirstRunWelcomeCard(props: Props) {
   const busy = Boolean(props.busy)
   const showFlash = Boolean(props.showFlashEntry && props.onFlashScore)
   return (
-    <div className="first-run-welcome-backdrop" role="presentation">
+    <div className={`first-run-welcome-backdrop ${isFramelessDesktopChrome() ? 'is-frameless-desktop' : ''}`.trim()} role="presentation">
       <aside ref={cardRef} className="first-run-welcome" role="dialog" aria-modal="true" aria-labelledby="first-run-welcome-title">
         <div className="first-run-welcome-head">
           <div className="first-run-welcome-brand"><BdfStudioMark size={22} /><span>BDF Studio</span></div>

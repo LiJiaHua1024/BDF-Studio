@@ -26,7 +26,8 @@ test('SubWindowApp localizes cross-window conflict banners and action buttons in
   const sub = readFileSync(join(frontendDir, 'src/components/SubWindowApp.tsx'), 'utf-8')
   const zhShell = readFileSync(join(frontendDir, 'src/i18n/zhCN/shell.ts'), 'utf-8')
 
-  assert.match(sub, /message: t\('Another window updated conflicting fields \(\{fields\}\)\. Autosave paused to preserve both edits\.', \{ fields: conflicts\.slice\(0, 3\)\.join\(', '\) \}\)/)
+  assert.match(sub, /message: t\('Another window updated conflicting fields \(\{fields\}\)\. Autosave paused to preserve both edits\.', \{ fields: friendlyFields \}\)/)
+  assert.match(sub, /formatConflictFieldLabel\(field, base, current, incoming\)/)
   assert.match(sub, /message: t\('Another window saved a newer version while this window had unsaved edits\. Autosave paused\.'\)/)
   assert.match(sub, /message: t\('Another window saved conflicting changes \(\{fields\}\)\. Autosave paused to avoid overwriting\.'/)
   assert.match(sub, /\{t\('Load newer version'\)\}/)

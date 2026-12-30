@@ -3,6 +3,39 @@ import type { DesktopCapabilities, DesktopFileDialogPayload, DesktopFileDialogRe
 
 const VALID_SUBWINDOW_KINDS: ReadonlySet<string> = new Set(['mixer', 'video', 'setup', 'jobs'])
 
+export const UI_ZOOM_MIN = 0.8
+export const UI_ZOOM_MAX = 1.6
+export const UI_ZOOM_STEPS = [0.8, 0.85, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6] as const
+
+export function clampUiZoom(raw: number): number {
+  if (!Number.isFinite(raw)) return 1.0
+  return Math.max(UI_ZOOM_MIN, Math.min(UI_ZOOM_MAX, Math.round(raw * 100) / 100))
+}
+
+export function stepUiZoom(current: number, direction: 'in' | 'out' | 'reset'): number {
+  if (direction === 'reset') return 1.0
+  const clamped = clampUiZoom(current)
+  if (direction === 'in') {
+    return UI_ZOOM_STEPS.find(s => s > clamped + 0.005) ?? UI_ZOOM_MAX
+  }
+  return [...UI_ZOOM_STEPS].reverse().find(s => s < clamped - 0.005) ?? UI_ZOOM_MIN
+}
+
+export type DesktopOpenFileKind = 'svp' | 'ufdata' | 'midi' | 'musicxml' | 'ustx' | 'bdfproj' | 'audio'
+
+export function classifyDesktopOpenFileKind(filePath: string): DesktopOpenFileKind | null {
+  const lower = String(filePath || '').trim().toLowerCase()
+  if (!lower) return null
+  if (lower.endsWith('.svp')) return 'svp'
+  if (lower.endsWith('.ufdata')) return 'ufdata'
+  if (lower.endsWith('.mid') || lower.endsWith('.midi')) return 'midi'
+  if (lower.endsWith('.musicxml') || lower.endsWith('.mxl') || lower.endsWith('.xml')) return 'musicxml'
+  if (lower.endsWith('.ustx') || lower.endsWith('.zip')) return 'ustx'
+  if (lower.endsWith('.bdfproj') || lower.endsWith('.bdf.json')) return 'bdfproj'
+  if (/\.(wav|mp3|flac|ogg|m4a|aac|aiff|aif|ape)$/i.test(lower)) return 'audio'
+  return null
+}
+
 export interface ParsedSubWindowParams {
   kind: SubWindowKind | null
   projectId: string | null
@@ -417,8 +450,8 @@ export async function revealDesktopPath(path: string): Promise<{ ok: boolean; pa
   }
 }
 
-export async function resolveDesktopClose(action: 'close' | 'exit' | 'cancel'): Promise<{ ok: boolean; error?: string } | null> {
-  const tauriRes = await invokeTauriCommand<{ ok: boolean; error?: string }>('desktop_resolve_close', { action })
+export async function resolveDesktopClose(action: 'close' | 'exit' | 'cancel'): Promise<{ ok: boolean; error?: string; dirty_subwindows?: string[] } | null> {
+  const tauriRes = await invokeTauriCommand<{ ok: boolean; error?: string; dirty_subwindows?: string[] }>('desktop_resolve_close', { action })
   if (tauriRes) return tauriRes
   if (!isDesktopWebView()) return null
   try {

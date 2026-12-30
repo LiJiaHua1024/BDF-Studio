@@ -3,18 +3,26 @@ import { X } from 'lucide-react'
 import { api, renderFileUrl } from '../api'
 import { subscribeServerEvents, subscribeServerReconnect } from '../eventStream'
 import { safeStorageGet, safeStorageGetFiniteNumber, safeStorageSet } from '../safeStorage'
-import { DawAudioPlayer } from './daw'
+import { DawAudioPlayer, DawModal } from './daw'
 import { chordTrack } from '../chords'
 import {
+  ackDesktopClosePrompt,
   applyDesktopOrCssZoom,
+  clampUiZoom,
+  closeCurrentDesktopWindow,
   closeSubWindow,
   createStudioSyncChannel,
   isFramelessDesktopChrome,
   isDesktopWebView,
   isTauriDesktop,
   parseSubWindowParams,
+  resolveDesktopClose,
   revealDesktopPath,
+  setDesktopDirtyState,
   shouldSuppressDesktopShortcut,
+  stepUiZoom,
+  UI_ZOOM_MAX,
+  UI_ZOOM_MIN,
   type StudioSyncChannel,
 } from '../desktopBridge'
 import { formatRuntimeMessage, tr, tStatus, useI18n } from '../i18n'
@@ -265,6 +273,33 @@ function emptySyncedLoudnessReading(): LoudnessReading {
   return { available: false, exact48k: false, sampleRate: 0, momentary: -120, shortTerm: -120, integrated: -120, truePeakDb: -120, maxMomentary: -120, maxShortTerm: -120, history: [] }
 }
 
+function formatConflictFieldLabel(
+  field: string,
+  base: Project | null,
+  local: Project | null,
+  remote: Project | null,
+): string {
+  const trackMatch = /^tracks\[([^\]]+)\](?:\.(.+))?$/.exec(field)
+  if (trackMatch) {
+    const [, id, prop] = trackMatch
+    const found =
+      local?.tracks?.find(item => item.id === id)
+      || remote?.tracks?.find(item => item.id === id)
+      || base?.tracks?.find(item => item.id === id)
+    if (found?.name) return prop ? `${found.name} (${prop})` : found.name
+  }
+  const busMatch = /^buses\[([^\]]+)\](?:\.(.+))?$/.exec(field)
+  if (busMatch) {
+    const [, id, prop] = busMatch
+    const found =
+      local?.buses?.find(item => item.id === id)
+      || remote?.buses?.find(item => item.id === id)
+      || base?.buses?.find(item => item.id === id)
+    if (found?.name) return prop ? `${found.name} (${prop})` : found.name
+  }
+  return field
+}
+
 const WINDOW_TITLE_KEYS: Record<SubWindowKind, string> = {
   mixer: 'BDF Studio Mixer',
   video: 'BDF Studio Video Monitor',
@@ -295,14 +330,16 @@ export default function SubWindowApp(props: Props) {
   const [cancelingJobIds, setCancelingJobIds] = useState<string[]>([])
   const cancelingJobIdsRef = useRef<Set<string>>(new Set())
   const [copiedJobErrorId, setCopiedJobErrorId] = useState('')
+  const [closePrompt, setClosePrompt] = useState<{ open: boolean; busy: boolean; error: string }>({ open: false, busy: false, error: '' })
+  const [subwindowDirty, setSubwindowDirty] = useState(false)
   const [uiZoom, setUiZoom] = useState(() => {
-    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, 0.8, 1.6)
-    return Math.max(0.8, Math.min(1.6, Math.round(raw * 100) / 100))
+    const raw = safeStorageGetFiniteNumber('bdf_studio_ui_zoom', 1, UI_ZOOM_MIN, UI_ZOOM_MAX)
+    return clampUiZoom(raw)
   })
   const uiZoomRef = useRef(uiZoom)
   uiZoomRef.current = uiZoom
   const applyUiZoom = useCallback((nextRaw: number) => {
-    const clamped = Math.max(0.8, Math.min(1.6, Math.round(nextRaw * 100) / 100))
+    const clamped = clampUiZoom(nextRaw)
     uiZoomRef.current = clamped
     setUiZoom(clamped)
     safeStorageSet('bdf_studio_ui_zoom', String(clamped))
@@ -320,10 +357,25 @@ export default function SubWindowApp(props: Props) {
   const localDirtySeqRef = useRef(0)
   const syncedDirtySeqRef = useRef(0)
   const inFlightSaveRef = useRef(false)
+  const saveErrorRef = useRef('')
   const pendingSseProjectRef = useRef<Project | null>(null)
   const saveVersionRef = useRef(0)
   const crossWindowConflictRef = useRef<{ remote: Project; message: string } | null>(null)
   crossWindowConflictRef.current = crossWindowConflict
+  const subwindowHasUnsavedChanges = useCallback(() => {
+    return (
+      saveTimerRef.current !== null
+      || inFlightSaveRef.current
+      || localDirtySeqRef.current > syncedDirtySeqRef.current
+      || crossWindowConflictRef.current !== null
+      || Boolean(saveErrorRef.current)
+    )
+  }, [])
+  const syncSubwindowDirty = useCallback(() => {
+    const dirty = subwindowHasUnsavedChanges()
+    setSubwindowDirty(dirty)
+    if (isTauriDesktop()) void setDesktopDirtyState(dirty)
+  }, [subwindowHasUnsavedChanges])
   const updateCrossWindowConflict = useCallback((next: { remote: Project; message: string } | null) => {
     crossWindowConflictRef.current = next
     if (next && saveTimerRef.current) {
@@ -331,7 +383,8 @@ export default function SubWindowApp(props: Props) {
       saveTimerRef.current = null
     }
     setCrossWindowConflict(next)
-  }, [])
+    syncSubwindowDirty()
+  }, [syncSubwindowDirty])
   const syncChannelRef = useRef<StudioSyncChannel | null>(null)
   const syncedMixerLevelsRef = useRef<{ projectId: string; levels: Record<string, number>; master: number; at: number } | null>(null)
   const syncedLoudnessRef = useRef<{ projectId: string; reading: LoudnessReading; at: number } | null>(null)
@@ -353,10 +406,17 @@ export default function SubWindowApp(props: Props) {
     serverUpdatedAtRef.current = Number(snapshot.updated_at || 0)
     localDirtySeqRef.current = 0
     syncedDirtySeqRef.current = 0
+    saveErrorRef.current = ''
     updateCrossWindowConflict(null)
     setPastMutations([])
     setFutureMutations([])
-  }, [updateCrossWindowConflict])
+    syncSubwindowDirty()
+  }, [updateCrossWindowConflict, syncSubwindowDirty])
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return
+    void setDesktopDirtyState(subwindowDirty)
+  }, [subwindowDirty])
 
   const hasLocalDirtyChanges = useCallback(() => {
     return localDirtySeqRef.current > syncedDirtySeqRef.current
@@ -387,7 +447,7 @@ export default function SubWindowApp(props: Props) {
         const isZoomReset = event.key === '0' || event.code === 'Digit0' || event.code === 'Numpad0'
         if (isZoomIn || isZoomOut || isZoomReset) {
           event.preventDefault()
-          applyUiZoom(isZoomReset ? 1.0 : uiZoomRef.current + (isZoomIn ? 0.1 : -0.1))
+          applyUiZoom(stepUiZoom(uiZoomRef.current, isZoomReset ? 'reset' : isZoomIn ? 'in' : 'out'))
         }
       }
     }
@@ -555,6 +615,7 @@ export default function SubWindowApp(props: Props) {
         return
       }
       if (message.type === 'mixer_levels') {
+        if (!projectRef.current || message.projectId !== projectRef.current.id) return
         syncedMixerLevelsRef.current = {
           projectId: message.projectId,
           levels: message.levels || {},
@@ -734,9 +795,13 @@ export default function SubWindowApp(props: Props) {
         }
         return
       }
+      const friendlyFields = conflicts
+        .slice(0, 3)
+        .map(field => formatConflictFieldLabel(field, base, current, incoming))
+        .join(', ')
       updateCrossWindowConflict({
         remote: clone(incoming),
-        message: t('Another window updated conflicting fields ({fields}). Autosave paused to preserve both edits.', { fields: conflicts.slice(0, 3).join(', ') }),
+        message: t('Another window updated conflicting fields ({fields}). Autosave paused to preserve both edits.', { fields: friendlyFields }),
       })
       return
     }
@@ -763,6 +828,7 @@ export default function SubWindowApp(props: Props) {
         if (!latest || latest.id !== next.id) return
         const seqAtStart = localDirtySeqRef.current
         inFlightSaveRef.current = true
+        syncSubwindowDirty()
         try {
           const preMergeLocal = clone(latest)
           let remoteMerged = false
@@ -780,9 +846,13 @@ export default function SubWindowApp(props: Props) {
                   ? mergeCrossWindowProjects(base, latest, latestRemote)
                   : { merged: latestRemote, conflicts: ['project'] }
               if (mergedResult.conflicts.length > 0) {
+                const friendlyFields = mergedResult.conflicts
+                  .slice(0, 3)
+                  .map(field => formatConflictFieldLabel(field, base, latest, latestRemote))
+                  .join(', ')
                 updateCrossWindowConflict({
                   remote: clone(latestRemote),
-                  message: t('Another window saved conflicting changes ({fields}). Autosave paused to avoid overwriting.', { fields: mergedResult.conflicts.slice(0, 3).join(', ') }),
+                  message: t('Another window saved conflicting changes ({fields}). Autosave paused to avoid overwriting.', { fields: friendlyFields }),
                 })
                 return
               }
@@ -802,13 +872,17 @@ export default function SubWindowApp(props: Props) {
             }
           } catch (fetchErr: any) {
             if (saveVersionRef.current === versionAtSchedule) {
-              setError(fetchErr?.message || String(fetchErr))
+              const msg = fetchErr?.message || String(fetchErr)
+              saveErrorRef.current = msg
+              setError(msg)
+              syncSubwindowDirty()
             }
             return
           }
           pendingSseProjectRef.current = null
           const saved = await api.saveProject(payloadToSave)
           if (saveVersionRef.current !== versionAtSchedule) return
+          saveErrorRef.current = ''
           recordServerSnapshot(saved)
           if (localDirtySeqRef.current === seqAtStart) {
             syncedDirtySeqRef.current = seqAtStart
@@ -821,9 +895,13 @@ export default function SubWindowApp(props: Props) {
             const mergeBase = remoteMerged ? preMergeLocal : payloadToSave
             const mergedAfter = mergeCrossWindowProjects(mergeBase, current, saved)
             if (mergedAfter.conflicts.length > 0) {
+              const friendlyFields = mergedAfter.conflicts
+                .slice(0, 3)
+                .map(field => formatConflictFieldLabel(field, mergeBase, current, saved))
+                .join(', ')
               updateCrossWindowConflict({
                 remote: clone(saved),
-                message: t('Another window saved conflicting changes ({fields}). Autosave paused to avoid overwriting.', { fields: mergedAfter.conflicts.slice(0, 3).join(', ') }),
+                message: t('Another window saved conflicting changes ({fields}). Autosave paused to avoid overwriting.', { fields: friendlyFields }),
               })
               return
             }
@@ -839,10 +917,13 @@ export default function SubWindowApp(props: Props) {
           }
         } catch (err: any) {
           if (saveVersionRef.current === versionAtSchedule) {
-            setError(err?.message || String(err))
+            const msg = err?.message || String(err)
+            saveErrorRef.current = msg
+            setError(msg)
           }
         } finally {
           inFlightSaveRef.current = false
+          syncSubwindowDirty()
           const deferred = pendingSseProjectRef.current
           pendingSseProjectRef.current = null
           if (deferred && projectRef.current && deferred.id === projectRef.current.id && Number(deferred.updated_at || 0) > serverUpdatedAtRef.current + 1e-6) {
@@ -897,10 +978,12 @@ export default function SubWindowApp(props: Props) {
     lastUndoableEditRef.current = { key, time: now }
     localDirtySeqRef.current += 1
     setProjectRef(next)
+    syncSubwindowDirty()
     persistProject(next)
-  }, [setProjectRef, persistProject])
+  }, [setProjectRef, persistProject, syncSubwindowDirty])
 
   const undoMutation = useCallback(() => {
+    if (crossWindowConflictRef.current) return
     const current = projectRef.current
     if (!current || !pastMutations.length) return
     const previous = pastMutations[pastMutations.length - 1]
@@ -911,10 +994,12 @@ export default function SubWindowApp(props: Props) {
     lastUndoableEditRef.current = { key: '', time: 0 }
     localDirtySeqRef.current += 1
     setProjectRef(versioned)
+    syncSubwindowDirty()
     persistProject(versioned)
-  }, [pastMutations, setProjectRef, persistProject])
+  }, [pastMutations, setProjectRef, persistProject, syncSubwindowDirty])
 
   const redoMutation = useCallback(() => {
+    if (crossWindowConflictRef.current) return
     const current = projectRef.current
     if (!current || !futureMutations.length) return
     const nextMutation = futureMutations[futureMutations.length - 1]
@@ -925,8 +1010,9 @@ export default function SubWindowApp(props: Props) {
     lastUndoableEditRef.current = { key: '', time: 0 }
     localDirtySeqRef.current += 1
     setProjectRef(versioned)
+    syncSubwindowDirty()
     persistProject(versioned)
-  }, [futureMutations, setProjectRef, persistProject])
+  }, [futureMutations, setProjectRef, persistProject, syncSubwindowDirty])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -936,9 +1022,11 @@ export default function SubWindowApp(props: Props) {
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
       if (matchesShortcut(event, 'edit.redo')) {
         event.preventDefault()
+        if (crossWindowConflictRef.current) return
         redoMutation()
       } else if (matchesShortcut(event, 'edit.undo')) {
         event.preventDefault()
+        if (crossWindowConflictRef.current) return
         undoMutation()
       }
     }
@@ -1090,17 +1178,96 @@ export default function SubWindowApp(props: Props) {
 
   const handleStartInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full'; useChinaMirror: boolean }) => {
     const seq = ++installPollSeqRef.current
-    const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
-    if (installPollSeqRef.current === seq) setInstallState(next)
+    try {
+      const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
+      if (installPollSeqRef.current === seq) setInstallState(next)
+    } catch (err: any) {
+      setError(err?.message || String(err))
+      throw err
+    }
   }, [])
 
   const handleCancelInstall = useCallback(async () => {
     const seq = ++installPollSeqRef.current
-    const next = await api.cancelSystemInstall()
-    if (installPollSeqRef.current === seq) setInstallState(next)
+    try {
+      const next = await api.cancelSystemInstall()
+      if (installPollSeqRef.current === seq) setInstallState(next)
+    } catch (err: any) {
+      setError(err?.message || String(err))
+      throw err
+    }
   }, [])
 
+  const finishSubWindowClose = useCallback(async (action: 'close' | 'exit' | 'cancel') => {
+    setClosePrompt(current => ({ ...current, busy: true, error: '' }))
+    const result = await resolveDesktopClose(action)
+    if (!result?.ok) {
+      setClosePrompt({ open: true, busy: false, error: result?.error || tr('Unable to complete the close action') })
+      return false
+    }
+    if (action === 'cancel') setClosePrompt({ open: false, busy: false, error: '' })
+    else setClosePrompt(current => ({ ...current, busy: false }))
+    return true
+  }, [])
+
+  const cancelSubWindowClose = useCallback(() => {
+    void finishSubWindowClose('cancel')
+  }, [finishSubWindowClose])
+
+  const closeSubWindowWithoutSaving = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    saveVersionRef.current += 1
+    void finishSubWindowClose('exit')
+  }, [finishSubWindowClose])
+
+  const saveAndCloseSubWindow = useCallback(async () => {
+    if (crossWindowConflictRef.current) {
+      setClosePrompt({
+        open: true,
+        busy: false,
+        error: t('This window has conflicting edits from another window. Resolve the conflict first, or close without saving.'),
+      })
+      return
+    }
+    setClosePrompt(existing => ({ ...existing, busy: true, error: '' }))
+    const flushed = await flushPendingSave()
+    if (!flushed || subwindowHasUnsavedChanges()) {
+      setClosePrompt({
+        open: true,
+        busy: false,
+        error: saveErrorRef.current || tr('Save failed; close was cancelled'),
+      })
+      return
+    }
+    await setDesktopDirtyState(false)
+    await finishSubWindowClose('close')
+  }, [finishSubWindowClose, flushPendingSave, subwindowHasUnsavedChanges, t])
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return
+    const target = window as any
+    target.__bdfStudioCloseRequested = () => {
+      if (!subwindowHasUnsavedChanges()) {
+        void finishSubWindowClose('close')
+        return true
+      }
+      void ackDesktopClosePrompt()
+      setClosePrompt({ open: true, busy: false, error: '' })
+      return true
+    }
+    return () => {
+      if (target.__bdfStudioCloseRequested) delete target.__bdfStudioCloseRequested
+    }
+  }, [finishSubWindowClose, subwindowHasUnsavedChanges])
+
   const closeCurrentWindow = useCallback(() => {
+    if (isTauriDesktop()) {
+      void closeCurrentDesktopWindow()
+      return
+    }
     void closeSubWindow(props.kind)
   }, [props.kind])
 
@@ -1330,8 +1497,8 @@ export default function SubWindowApp(props: Props) {
             onDeleteBus={deleteBus}
             onUndo={undoMutation}
             onRedo={redoMutation}
-            canUndo={pastMutations.length > 0}
-            canRedo={futureMutations.length > 0}
+            canUndo={!crossWindowConflict && pastMutations.length > 0}
+            canRedo={!crossWindowConflict && futureMutations.length > 0}
             onMasterVolume={patchMasterVolume}
             onChordTrackPatch={patchChordTrack}
             onVideoTrackPatch={patchVideoTrack}
@@ -1384,6 +1551,49 @@ export default function SubWindowApp(props: Props) {
           <div className="empty-state">{t('Loading BDF Studio…')}</div>
         </div>
       )}
+
+      <DawModal
+        open={closePrompt.open}
+        title={t('Unsaved changes')}
+        width={440}
+        className="desktop-close-modal subwindow-close-modal"
+        onClose={cancelSubWindowClose}
+        footer={(
+          <>
+            <button
+              type="button"
+              className="bdf-btn primary"
+              disabled={closePrompt.busy || Boolean(crossWindowConflict)}
+              onClick={() => void saveAndCloseSubWindow()}
+            >
+              {closePrompt.busy ? t('Working…') : t('Save and close')}
+            </button>
+            <button
+              type="button"
+              className="bdf-btn danger"
+              disabled={closePrompt.busy}
+              onClick={closeSubWindowWithoutSaving}
+            >
+              {t('Close without saving')}
+            </button>
+            <button
+              type="button"
+              className="bdf-btn"
+              disabled={closePrompt.busy}
+              onClick={cancelSubWindowClose}
+            >
+              {t('Cancel')}
+            </button>
+          </>
+        )}
+      >
+        <p>
+          {crossWindowConflict
+            ? t('This window has conflicting edits from another window. Resolve the conflict first, or close without saving.')
+            : t('This window has unsaved changes. Save before closing?')}
+        </p>
+        {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
+      </DawModal>
     </div>
   )
 }

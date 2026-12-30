@@ -13,6 +13,20 @@
   DetailPrint "Process cleanup exit code: $0"
 !macroend
 
+; Tauri's APP_UNASSOCIATE restores ${FILECLASS}_backup into (default) and deletes the ProgID,
+; leaving Software\Classes\.${EXT} behind (often empty or pointing at the deleted ProgID when
+; reinstalling over an older copy). Remove our backup value and delete the key if empty or still
+; pointing at our own ProgID while preserving third-party associations.
+!macro _BDF_CLEAN_FILE_ASSOC EXT FILECLASS
+  DeleteRegValue SHCTX "Software\Classes\.${EXT}" "${FILECLASS}_backup"
+  ReadRegStr $R0 SHCTX "Software\Classes\.${EXT}" ""
+  ${If} $R0 == ""
+  ${OrIf} $R0 == "${FILECLASS}"
+    DeleteRegValue SHCTX "Software\Classes\.${EXT}" ""
+    DeleteRegKey /ifempty SHCTX "Software\Classes\.${EXT}"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   Push $0
   !insertmacro _BDF_STOP_INSTALL_DIR_PROCESSES
@@ -23,4 +37,15 @@
   Push $0
   !insertmacro _BDF_STOP_INSTALL_DIR_PROCESSES
   Pop $0
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    Push $R0
+    !insertmacro _BDF_CLEAN_FILE_ASSOC "bdfproj" "BDF Studio Project"
+    !insertmacro _BDF_CLEAN_FILE_ASSOC "ustx" "OpenUtau Project"
+    !insertmacro _BDF_CLEAN_FILE_ASSOC "svp" "Synthesizer V Project"
+    System::Call "shell32::SHChangeNotify(i,i,i,i) (0x08000000, 0x1000, 0, 0)"
+    Pop $R0
+  ${EndIf}
 !macroend

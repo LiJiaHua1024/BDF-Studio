@@ -58,14 +58,22 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
         assert png32.size == (32, 32)
         assert png32.convert("RGBA").tobytes() == ico_32
 
-    caps = json.loads((TAURI_DIR / "capabilities" / "default.json").read_text(encoding="utf-8"))
-    assert caps["local"] is True
-    remote_urls = caps["remote"]["urls"]
+    assert not (TAURI_DIR / "capabilities" / "default.json").exists(), "wildcard default.json should be split"
+    splash_caps = json.loads((TAURI_DIR / "capabilities" / "splash.json").read_text(encoding="utf-8"))
+    assert splash_caps["windows"] == ["main"]
+    assert splash_caps["local"] is True
+    assert "remote" not in splash_caps
+    assert "allow-splash-commands" in splash_caps["permissions"]
+
+    main_caps = json.loads((TAURI_DIR / "capabilities" / "main.json").read_text(encoding="utf-8"))
+    assert main_caps["windows"] == ["main"]
+    assert main_caps["local"] is False
+    remote_urls = main_caps["remote"]["urls"]
     assert "http://127.0.0.1:*" in remote_urls
     assert "http://127.0.0.1:*/*" in remote_urls
     assert "http://localhost:*" in remote_urls
     assert "http://localhost:*/*" in remote_urls
-    permissions = set(caps["permissions"])
+    permissions = set(main_caps["permissions"])
     for req_perm in (
         "core:window:allow-start-dragging",
         "core:window:allow-internal-toggle-maximize",
@@ -74,6 +82,13 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
         "allow-desktop-commands",
     ):
         assert req_perm in permissions
+
+    sub_caps = json.loads((TAURI_DIR / "capabilities" / "subwindows.json").read_text(encoding="utf-8"))
+    assert sub_caps["windows"] == ["sub_mixer", "sub_video", "sub_setup", "sub_jobs"]
+    assert sub_caps["local"] is False
+    assert "allow-subwindow-commands" in sub_caps["permissions"]
+    assert "allow-desktop-commands" not in sub_caps["permissions"]
+    assert "dialog:default" not in sub_caps["permissions"]
 
     build_rs = (TAURI_DIR / "build.rs").read_text(encoding="utf-8")
     assert "app_manifest" in build_rs

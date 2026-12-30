@@ -216,3 +216,47 @@ def test_resolve_geometry_sanitizes_dimensions_and_preserves_maximized_restore_r
         min_height=720,
     )
     assert (no_screens["x"], no_screens["y"]) == (300, 200)
+
+
+def test_rectangle_visibility_requires_body_and_strip_on_same_screen():
+    disjoint_screens = [
+        {"x": 0, "y": 0, "width": 500, "height": 30},
+        {"x": 0, "y": 50, "width": 500, "height": 500},
+    ]
+    assert rectangle_has_usable_visibility(100, 0, 200, 200, disjoint_screens) is False
+    assert rectangle_has_usable_visibility(100, 60, 200, 200, disjoint_screens) is True
+
+
+def test_normalize_parses_string_booleans_accurately(tmp_path):
+    path = tmp_path / "desktop_state.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "restore_subwindows": "false",
+                "main": {"maximized": "false", "open": "0"},
+                "subwindows": {
+                    "mixer": {"maximized": "TRUE", "open": "false"},
+                    "video": {"open": "no"},
+                    "jobs": {"open": "on"},
+                    "setup": {"open": "off"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = load_desktop_state(path)
+    assert state["restore_subwindows"] is False
+    assert state["main"] == {"maximized": False, "open": False}
+    assert state["subwindows"]["mixer"] == {"maximized": True, "open": False}
+    assert state["subwindows"]["video"] == {"open": False}
+    assert state["subwindows"]["jobs"] == {"open": True}
+    assert state["subwindows"]["setup"] == {"open": False}
+
+    resolved = resolve_window_geometry(
+        {"x": 100, "y": 100, "width": 800, "height": 600, "maximized": "false"},
+        SCREENS,
+        default_width=800,
+        default_height=600,
+    )
+    assert resolved["maximized"] is False
