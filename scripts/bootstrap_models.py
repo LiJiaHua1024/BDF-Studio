@@ -342,6 +342,105 @@ def _warn_if_windows_commit_limit_low() -> None:
         )
 
 
+def _probe_onnxruntime_status_subprocess() -> dict[str, object]:
+    """Inspect onnxruntime providers and CPU/GPU dist conflict in a child process."""
+    probe = (
+        "import importlib.metadata, json\n"
+        "def has_dist(name):\n"
+        "    try:\n"
+        "        importlib.metadata.version(name)\n"
+        "        return True\n"
+        "    except Exception:\n"
+        "        return False\n"
+        "providers = []\n"
+        "try:\n"
+        "    import onnxruntime as ort\n"
+        "    providers = [str(p) for p in ort.get_available_providers()]\n"
+        "except Exception:\n"
+        "    providers = []\n"
+        "torch_cuda = None\n"
+        "try:\n"
+        "    import importlib.util, re\n"
+        "    from pathlib import Path\n"
+        "    spec = importlib.util.find_spec('torch')\n"
+        "    if spec and spec.origin:\n"
+        "        txt = Path(spec.origin).with_name('version.py').read_text(encoding='utf-8')\n"
+        "        m = re.search(r\"^cuda(?::[^=]+)?=\\s*['\\\"]([^'\\\"]+)\", txt, re.M)\n"
+        "        if m:\n"
+        "            torch_cuda = m.group(1)\n"
+        "except Exception:\n"
+        "    pass\n"
+        "print(json.dumps({\n"
+        "    'has_cpu_dist': has_dist('onnxruntime'),\n"
+        "    'has_gpu_dist': has_dist('onnxruntime-gpu'),\n"
+        "    'providers': providers,\n"
+        "    'torch_cuda': torch_cuda,\n"
+        "}))\n"
+    )
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=utf8_subprocess_env(),
+            timeout=20,
+            check=False,
+            **subprocess_no_window_kwargs(),
+        )
+        if completed.returncode == 0 and completed.stdout.strip():
+            return json.loads(completed.stdout.strip().splitlines()[-1])
+    except Exception:
+        pass
+    return {"has_cpu_dist": False, "has_gpu_dist": False, "providers": [], "torch_cuda": None}
+
+
+def _onnxruntime_gpu_requirement(torch_cuda_version: str | None) -> str:
+    """Pick the highest compatible onnxruntime-gpu range for the installed CUDA major version."""
+    raw = str(torch_cuda_version or "").strip()
+    if raw:
+        try:
+            major = int(raw.split(".", 1)[0])
+            if major >= 13:
+                return "onnxruntime-gpu>=1.27,<2"
+        except ValueError:
+            pass
+    # onnxruntime-gpu 1.27+ switched its CUDA extras to CUDA 13; 1.20–1.26.x match cu12x wheels.
+    return "onnxruntime-gpu>=1.20,<1.27"
+
+
+def _ensure_nvidia_onnxruntime_gpu(pypi_mirror: str = "") -> bool:
+    """Replace shadowed/CPU onnxruntime with onnxruntime-gpu on NVIDIA CUDA hosts."""
+    if sys.platform not in {"win32", "linux"} or find_nvidia_smi() is None:
+        return False
+    status = _probe_onnxruntime_status_subprocess()
+    providers = list(status.get("providers") or [])
+    has_cpu_dist = bool(status.get("has_cpu_dist"))
+    has_gpu_dist = bool(status.get("has_gpu_dist"))
+    if "CUDAExecutionProvider" in providers and not (has_cpu_dist and has_gpu_dist):
+        return False
+    torch_cuda = status.get("torch_cuda")
+    if has_cpu_dist and has_gpu_dist:
+        print("Detected CPU onnxruntime co-installed with onnxruntime-gpu; replacing cleanly...")
+    else:
+        print("Detected CPU-only onnxruntime on an NVIDIA GPU host; installing onnxruntime-gpu...")
+    uninstall_pkgs = [pkg for pkg, present in (("onnxruntime", has_cpu_dist), ("onnxruntime-gpu", has_gpu_dist)) if present]
+    if uninstall_pkgs:
+        run([sys.executable, "-m", "pip", "uninstall", "-y", *uninstall_pkgs])
+    requirement = _onnxruntime_gpu_requirement(str(torch_cuda) if torch_cuda else None)
+    pip_install_packages([requirement], pypi_mirror)
+    after = _probe_onnxruntime_status_subprocess()
+    after_providers = list(after.get("providers") or [])
+    if "CUDAExecutionProvider" not in after_providers:
+        print(
+            f"Warning: {requirement} installed, but CUDAExecutionProvider is still unavailable "
+            f"(providers={after_providers}). Check NVIDIA driver / CUDA runtime compatibility.",
+            file=sys.stderr,
+        )
+    return True
+
+
 def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     """Install CUDA-enabled PyTorch wheels on Windows NVIDIA machines, replacing CPU-only wheels."""
     if not is_windows() or find_nvidia_smi() is None:
@@ -836,7 +935,16 @@ def main() -> int:
         help="PyTorch CUDA wheel index used on Windows NVIDIA GPUs when torch CUDA is absent",
     )
     parser.add_argument("--skip-cuda-torch", action="store_true", help="skip automatic Windows CUDA PyTorch wheel installation")
+    parser.add_argument(
+        "--ensure-ort-gpu",
+        action="store_true",
+        help="only verify/repair onnxruntime-gpu on NVIDIA GPU hosts (remove conflicting CPU onnxruntime)",
+    )
     args = parser.parse_args()
+
+    if args.ensure_ort_gpu:
+        _ensure_nvidia_onnxruntime_gpu(args.pypi_mirror)
+        return 0
 
     profile = "vocal" if (args.vocal_only or args.profile == "vocal") else "full"
     _check_preflight_hardware_requirements(profile, ROOT / "external")
@@ -890,7 +998,11 @@ def main() -> int:
             # rather than installing the Python<3.13-constrained upstream package,
             # so install the missing runtime dependencies explicitly.
             pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)
+        # Piper Chinese voices require unicode-rbnf, sentence-stream, and g2pW data tables
+        # (g2pW pulls CPU onnxruntime, so run _ensure_nvidia_onnxruntime_gpu strictly afterwards).
+        pip_install_packages(["unicode-rbnf>=2.4.0,<3", "sentence-stream>=1.2.1,<2", "g2pW>=0.1.1,<1"], args.pypi_mirror)
         _ensure_scientific_abi_or_repair(args.pypi_mirror)
+        _ensure_nvidia_onnxruntime_gpu(args.pypi_mirror)
         _ensure_nltk_g2p_data_subprocess()
 
     next_step("Downloading SoulX-Singer vocal model checkpoints")

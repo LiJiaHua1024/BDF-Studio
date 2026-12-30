@@ -151,6 +151,13 @@ export default function MusicEnhancerPanel(props: Props) {
     abPlayerRef.current = null
     abJobRef.current = ''
     abRequestRef.current = ''
+    if (audioContextRef.current) {
+      const ctx = audioContextRef.current
+      audioContextRef.current = null
+      if (ctx.state !== 'closed') {
+        ctx.close().catch(() => {})
+      }
+    }
     setAbState(null)
   }
 

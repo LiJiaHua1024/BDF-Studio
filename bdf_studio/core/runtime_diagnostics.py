@@ -566,6 +566,7 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
     acestep_missing.extend(f"python module {module}" for module in acestep_dependency_missing)
 
     piper_available = importlib.util.find_spec("piper_tts") is not None
+    piper_zh_missing = _missing_python_modules(["unicode_rbnf", "sentence_stream", "transformers", "g2pw"])
     voices_dir = data / "speech_voices"
     installed_voices = (
         sorted(p.stem for p in voices_dir.glob("*.onnx") if p.is_file())
@@ -578,6 +579,8 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
             if installed_voices
             else "piper-tts installed; voices download on first Speech synthesis."
         )
+        if piper_zh_missing:
+            piper_detail += f" Chinese voices need optional deps: {', '.join(piper_zh_missing)}."
     else:
         piper_detail = "piper-tts package is missing from the Python environment."
 
@@ -661,6 +664,8 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
             "status": "ready" if piper_available else "missing",
             "path": str(voices_dir),
             "installed_voices": installed_voices,
+            "zh_ready": piper_available and not piper_zh_missing,
+            "zh_missing": piper_zh_missing,
             "missing": [] if piper_available else ["piper_tts"],
             "detail": piper_detail,
         },
@@ -695,7 +700,49 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
     ]
 
 
-def _collect_diffsinger_status(data: Path) -> dict[str, Any]:
+def _inspect_ort_providers_lightweight() -> dict[str, Any]:
+    """Check installed ONNX Runtime providers and CPU/GPU package collision without importing torch."""
+    def _has_dist(name: str) -> bool:
+        try:
+            importlib.metadata.version(name)
+            return True
+        except Exception:
+            return False
+
+    has_cpu_dist = _has_dist("onnxruntime")
+    has_gpu_dist = _has_dist("onnxruntime-gpu")
+    providers: list[str] = []
+    if importlib.util.find_spec("onnxruntime") is not None:
+        try:
+            import onnxruntime as ort  # type: ignore
+
+            providers = [str(p) for p in ort.get_available_providers()]
+        except Exception:
+            providers = []
+    return {
+        "providers": providers,
+        "has_cpu_dist": has_cpu_dist,
+        "has_gpu_dist": has_gpu_dist,
+        "package_conflict": has_cpu_dist and has_gpu_dist,
+        "gpu_ready": any(p in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider"} for p in providers),
+    }
+
+
+def _collect_diffsinger_status(data: Path, *, cuda_capable: bool = False) -> dict[str, Any]:
+    ort_info = _inspect_ort_providers_lightweight()
+    ort_warning = ""
+    if cuda_capable and not ort_info["gpu_ready"]:
+        if ort_info["package_conflict"]:
+            ort_warning = (
+                "NVIDIA CUDA GPU detected, but CPU onnxruntime is co-installed with onnxruntime-gpu "
+                "and shadowed CUDAExecutionProvider (DiffSinger will fall back to CPU). "
+                "Run `python scripts/bootstrap_models.py --ensure-ort-gpu`."
+            )
+        elif ort_info["providers"]:
+            ort_warning = (
+                "NVIDIA CUDA GPU detected, but onnxruntime exposes only CPUExecutionProvider "
+                "(DiffSinger will run on CPU). Run `python scripts/bootstrap_models.py --ensure-ort-gpu`."
+            )
     try:
         lib = DiffSingerLibrary(data_dir=data)
         vbs = lib.list_voicebanks()
@@ -708,6 +755,10 @@ def _collect_diffsinger_status(data: Path) -> dict[str, Any]:
             "ready": ready,
             "voicebanks_count": len(vbs),
             "vocoders_count": len(vocs),
+            "onnxruntime_providers": ort_info["providers"],
+            "onnxruntime_gpu_ready": ort_info["gpu_ready"],
+            "onnxruntime_package_conflict": ort_info["package_conflict"],
+            "warning": ort_warning,
             "voicebanks": [
                 {"id": vb.id, "name": vb.name, "languages": list(vb.languages), "ready": vb.ready}
                 for vb in vbs
@@ -722,6 +773,10 @@ def _collect_diffsinger_status(data: Path) -> dict[str, Any]:
             "ready": False,
             "voicebanks_count": 0,
             "vocoders_count": 0,
+            "onnxruntime_providers": ort_info["providers"],
+            "onnxruntime_gpu_ready": ort_info["gpu_ready"],
+            "onnxruntime_package_conflict": ort_info["package_conflict"],
+            "warning": ort_warning,
             "voicebanks": [],
             "vocoders": [],
             "error": str(exc),
@@ -822,6 +877,10 @@ def collect_runtime_diagnostics(
     else:
         overall_status = "degraded"
 
+    diffsinger_status = _collect_diffsinger_status(data, cuda_capable=bool(gpu.get("name")))
+    if diffsinger_status.get("warning"):
+        warnings.append(str(diffsinger_status["warning"]))
+
     result = {
         "overall_status": overall_status,
         "fixture_mode": fixture_mode,
@@ -839,7 +898,7 @@ def collect_runtime_diagnostics(
         "vc_redist": vc_redist,
         "cache_dir": cache_dir_status,
         "models": models,
-        "diffsinger": _collect_diffsinger_status(data),
+        "diffsinger": diffsinger_status,
         "setup_commands": setup_commands,
         "warnings": warnings,
     }

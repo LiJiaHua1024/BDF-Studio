@@ -23,6 +23,7 @@ import soundfile as sf
 
 from bdf_studio.core.audio_editing import auto_analyze_long_clip_tempo
 from bdf_studio.core.audio_file_imports import probe_audio_file
+from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.models import AudioClip, Project, RenderMode, Track, TrackType
 from bdf_studio.core.platform_utils import (
     atomic_replace,
@@ -30,6 +31,7 @@ from bdf_studio.core.platform_utils import (
     is_windows,
     sanitize_filename_component,
 )
+from bdf_studio.engines.processes import JobCancelled
 from bdf_studio.exporters.abc_score import project_to_abc
 
 DEFAULT_FLASH_HOST = "127.0.0.1"
@@ -55,9 +57,12 @@ class FlashRequestError(ValueError):
 
 
 def windows_flash_start_hint() -> str:
-    """Return a PowerShell start command keeping runtime and vLLM/Inductor caches in short ASCII paths on Windows."""
+    """Return a PowerShell start command keeping runtime, temp, and vLLM/Inductor caches in short ASCII paths on Windows."""
     return (
-        'Windows PowerShell short ASCII-path workaround (avoids vLLM MAX_PATH and tvm-ffi non-ASCII DLL load errors): '
+        'Windows PowerShell short ASCII-path workaround (avoids vLLM MAX_PATH, DistStoreError on non-ASCII TEMP, and tvm-ffi DLL load errors): '
+        'New-Item -ItemType Directory -Force "C:\\acemusic_cache\\tmp" | Out-Null; '
+        '$env:TEMP="C:\\acemusic_cache\\tmp"; '
+        '$env:TMP="C:\\acemusic_cache\\tmp"; '
         '$env:ACEMUSIC_RUNTIME_DIR="C:\\acemusic_cache\\runtime"; '
         '$env:VLLM_DISABLE_COMPILE_CACHE="1"; '
         '$env:VLLM_CACHE_ROOT="C:\\acemusic_cache\\vllm"; '
@@ -246,14 +251,21 @@ class AceMusicFlashClient:
         return payload
 
     @staticmethod
-    def _extract_error_message(response: httpx.Response) -> str:
+    def _extract_error_message(response: httpx.Response, *, fallback: str = "") -> str:
         try:
             data = response.json()
             if isinstance(data, dict):
-                return str(data.get("error") or data.get("detail") or data.get("message") or "").strip()
+                raw_msg = str(data.get("error") or data.get("detail") or data.get("message") or "").strip()
+                if raw_msg:
+                    return redact_log_text(raw_msg)[:200]
         except ValueError:
             pass
-        return (response.text or "").strip()[:400]
+        text = " ".join((response.text or "").split()).strip()
+        if not text:
+            return fallback
+        if "<" in text or "Traceback" in text or len(text) > 160:
+            return fallback
+        return redact_log_text(text)[:160]
 
     def status(self, force: bool = False) -> dict[str, Any]:
         base = {
@@ -326,7 +338,7 @@ class AceMusicFlashClient:
             return self.status(force=True)
         return state
 
-    def shutdown_service(self, *, timeout_s: float = 10.0) -> dict[str, Any]:
+    def shutdown_service(self, *, timeout_s: float = 15.0) -> dict[str, Any]:
         """Gracefully unload or stop a resident local Flash server to reclaim GPU VRAM."""
         timeout_val = _validate_positive_timeout(timeout_s, "timeout_s")
         base_url = self.discover(force=False)
@@ -357,7 +369,7 @@ class AceMusicFlashClient:
                 last_error = str(exc)
 
         released = False
-        deadline = time.monotonic() + max(0.2, min(timeout_val, 6.0))
+        deadline = time.monotonic() + max(0.2, timeout_val)
         if method in {"/api/model/sleep", "/api/model/unload", "/api/shutdown"}:
             while True:
                 state = self.status(force=True)
@@ -421,21 +433,38 @@ class AceMusicFlashClient:
         else:
             body["abc"] = bool(abc)
         if duration is not None:
+            if isinstance(duration, bool):
+                raise FlashRequestError("duration must be a number between 0.08 and 600.0 seconds")
             dur_value = float(duration)
             if not math.isfinite(dur_value) or dur_value < 0.08 or dur_value > 600.0:
                 raise FlashRequestError("duration must be between 0.08 and 600.0 seconds")
             body["duration"] = dur_value
         if seed is not None:
-            body["seed"] = int(seed)
+            if isinstance(seed, bool) or (isinstance(seed, float) and (not math.isfinite(seed) or not seed.is_integer())):
+                raise FlashRequestError("seed must be an integer between -1 and 9223372036854775807")
+            seed_val = int(seed)
+            if seed_val < -1 or seed_val > (1 << 63) - 1:
+                raise FlashRequestError("seed must be an integer between -1 and 9223372036854775807")
+            body["seed"] = seed_val
         if bpm is not None:
+            if isinstance(bpm, bool):
+                raise FlashRequestError("bpm must be a number between 20.0 and 360.0")
             bpm_value = float(bpm)
-            if not math.isfinite(bpm_value) or bpm_value <= 0.0:
-                raise FlashRequestError("bpm must be a finite positive number")
+            if not math.isfinite(bpm_value) or bpm_value < 20.0 or bpm_value > 360.0:
+                raise FlashRequestError("bpm must be between 20.0 and 360.0")
             body["bpm"] = bpm_value
         if keyscale:
-            body["keyscale"] = str(keyscale).strip()
+            cleaned_keyscale = str(keyscale).strip()
+            if len(cleaned_keyscale) > 64 or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in cleaned_keyscale):
+                raise FlashRequestError("keyscale must be at most 64 printable characters")
+            body["keyscale"] = cleaned_keyscale
         if timesignature is not None:
-            body["timesignature"] = int(timesignature)
+            if isinstance(timesignature, bool) or (isinstance(timesignature, float) and (not math.isfinite(timesignature) or not timesignature.is_integer())):
+                raise FlashRequestError("timesignature must be an integer between 1 and 16")
+            ts_val = int(timesignature)
+            if not 1 <= ts_val <= 16:
+                raise FlashRequestError("timesignature must be an integer between 1 and 16")
+            body["timesignature"] = ts_val
 
         return self._request_json("POST", "/api/sessions", json_body=body, timeout=30.0)
 
@@ -490,10 +519,19 @@ class AceMusicFlashClient:
             with _http_client(base_url, timeout=120.0) as client:
                 with client.stream("GET", f"{base_url}/api/sessions/{sid}/{fmt}") as response:
                     if 400 <= response.status_code < 500:
-                        body = response.read().decode("utf-8", errors="replace")
-                        raise FlashRequestError(body or f"audio download rejected ({response.status_code})")
+                        response.read()
+                        detail = self._extract_error_message(
+                            response,
+                            fallback=f"audio download rejected ({response.status_code})",
+                        )
+                        raise FlashRequestError(detail)
                     if response.status_code >= 500:
-                        raise FlashUnavailableError(f"audio download failed ({response.status_code})")
+                        response.read()
+                        detail = self._extract_error_message(
+                            response,
+                            fallback=f"audio download failed ({response.status_code})",
+                        )
+                        raise FlashUnavailableError(detail)
                     if not (200 <= response.status_code < 300):
                         raise FlashUnavailableError(f"audio download returned unexpected status ({response.status_code})")
                     with temp.open("wb") as handle:
@@ -523,16 +561,26 @@ class AceMusicFlashClient:
         sid = _validate_session_id(session_id)
         body: dict[str, Any] = {}
         if seconds is not None:
+            if isinstance(seconds, bool):
+                raise FlashRequestError("retake seconds must be within [0, 600]")
             sec = float(seconds)
             if not math.isfinite(sec) or sec < 0.0 or sec > 600.0:
                 raise FlashRequestError("retake seconds must be within [0, 600]")
             body["seconds"] = sec
         elif abc_prefix is not None and abc_prefix.strip():
-            body["abc_prefix"] = abc_prefix.strip()
+            prefix_text = abc_prefix.strip()
+            if "\x00" in prefix_text or len(prefix_text) > 32768:
+                raise FlashRequestError("abc_prefix must be at most 32768 characters without null bytes")
+            body["abc_prefix"] = prefix_text
         else:
             raise FlashRequestError("retake requires either `seconds` or a non-empty `abc_prefix`")
         if seed is not None:
-            body["seed"] = int(seed)
+            if isinstance(seed, bool) or (isinstance(seed, float) and (not math.isfinite(seed) or not seed.is_integer())):
+                raise FlashRequestError("seed must be an integer between -1 and 9223372036854775807")
+            seed_val = int(seed)
+            if seed_val < -1 or seed_val > (1 << 63) - 1:
+                raise FlashRequestError("seed must be an integer between -1 and 9223372036854775807")
+            body["seed"] = seed_val
         return self._request_json("POST", f"/api/sessions/{sid}/retake", json_body=body, timeout=30.0)
 
     def wait_and_download(
@@ -571,7 +619,7 @@ class AceMusicFlashClient:
                     except Exception:
                         pass
                     finished_cleanly = True
-                    raise RuntimeError("Flash generation cancelled")
+                    raise JobCancelled("Flash generation cancelled")
 
                 page = self.poll_events(sid, since=seen_seq)
                 events = page.get("events") if isinstance(page.get("events"), list) else []

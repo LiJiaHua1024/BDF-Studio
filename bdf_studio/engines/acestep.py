@@ -703,10 +703,11 @@ class ACEStepEngine:
             clean_repo = strip_windows_verbatim_prefix(self.repo)
             clean_checkpoints = strip_windows_verbatim_prefix(self.repo / "checkpoints")
             clean_repo_root = strip_windows_verbatim_prefix(Path(__file__).resolve().parents[2])
+            compat_site = strip_windows_verbatim_prefix(Path(__file__).resolve().parents[1] / "_hf_compat_site")
             clean_python = strip_windows_verbatim_prefix(sys.executable)
             clean_config_path = strip_windows_verbatim_prefix(config_path)
             env["PYTHONPATH"] = os.pathsep.join(
-                part for part in (clean_repo, clean_repo_root, env.get("PYTHONPATH", "")) if part
+                part for part in (clean_repo, compat_site, clean_repo_root, env.get("PYTHONPATH", "")) if part
             )
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", clean_checkpoints)
             forced_dtype, _prec_label = resolve_acestep_precision(self.device, config.get("precision"))

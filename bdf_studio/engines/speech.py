@@ -1,5 +1,6 @@
 """Real local Piper neural speech synthesis adapter."""
 
+import importlib.util
 import math
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import soundfile as sf
 from bdf_studio.core.audio import read_audio, true_peak_db
 from bdf_studio.core.platform_utils import atomic_replace, utf8_subprocess_env
 from bdf_studio.core.speech import parse_speech_script
+from bdf_studio.engines.downloader import ensure_huggingface_hub_compat
 from bdf_studio.engines.processes import (
     CancellationToken,
     JobCancelled,
@@ -38,6 +40,21 @@ def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
     except BaseException:
         temp_path.unlink(missing_ok=True)
         raise
+
+
+_PIPER_ZH_REQUIRED_MODULES = ("unicode_rbnf", "sentence_stream", "transformers", "g2pw")
+
+
+def _missing_piper_zh_dependencies() -> list[str]:
+    missing: list[str] = []
+    for mod in _PIPER_ZH_REQUIRED_MODULES:
+        try:
+            present = importlib.util.find_spec(mod) is not None
+        except (ImportError, AttributeError, ValueError):
+            present = False
+        if not present:
+            missing.append(mod)
+    return missing
 
 
 class PiperSpeechEngine:
@@ -87,6 +104,15 @@ class PiperSpeechEngine:
             raise RuntimeError("Piper speech runtime is missing; install BDF Studio dependencies including piper-tts") from exc
         if voice_id in self._voices:
             return self._voices[voice_id]
+        if str(voice_id).startswith("zh_"):
+            missing_zh = _missing_piper_zh_dependencies()
+            if missing_zh:
+                raise RuntimeError(
+                    f"Piper Chinese voice '{voice_id}' requires optional dependencies (missing: {', '.join(missing_zh)}); "
+                    'install them with `pip install -e ".[speech-zh]"` (on NVIDIA GPU systems, follow with '
+                    "`python scripts/bootstrap_models.py --ensure-ort-gpu` so g2pW does not leave CPU onnxruntime active)"
+                )
+            ensure_huggingface_hub_compat()
         model = self.voices_root / f"{voice_id}.onnx"
         config = self.voices_root / f"{voice_id}.onnx.json"
         if not model.exists() or not config.exists():

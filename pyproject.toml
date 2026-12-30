@@ -47,6 +47,19 @@ gpu = [
   "nvidia-cublas-cu12; sys_platform == 'linux' and platform_machine == 'x86_64'",
   "nvidia-cudnn-cu12; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
+# Kept separate from `gpu` because core dependencies and `piper-tts` require CPU
+# `onnxruntime` under a different PyPI name; installing both in one pip/uv pass lets
+# CPU `onnxruntime` overwrite `onnxruntime-gpu` DLLs. scripts/bootstrap_models.py
+# replaces CPU `onnxruntime` after installing engine deps. <1.27 matches CUDA 12.x.
+gpu-ort = ["onnxruntime-gpu>=1.20,<1.27"]
+# Optional Chinese Piper phonemization deps. Kept out of core because g2pW declares
+# both `transformers` and CPU `onnxruntime`.
+speech-zh = [
+  "unicode-rbnf>=2.4.0,<3",
+  "sentence-stream>=1.2.1,<2",
+  "transformers>=4,<6",
+  "g2pW>=0.1.1,<1",
+]
 plugins = ["pedalboard>=0.9.26,<0.10"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.4", "playwright>=1.43", "nltk>=3.8"]
 

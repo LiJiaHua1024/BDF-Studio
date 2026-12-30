@@ -2325,7 +2325,7 @@ function shortEffectLabel(effect: EffectInstance, ownerKind: 'track' | 'bus' | '
   if (effect.type === 'vocal_deesser') return 'DEES'
   if (effect.type === 'vocal_eq') return 'VEQ'
   if (effect.type === 'master_limiter') return ownerKind === 'master' ? 'MLIM' : 'LIM'
-  if (effect.type === 'external_plugin') return (effect.external_plugin?.name || 'VST').slice(0, 8)
+  if (effect.type === 'external_plugin') return effect.external_plugin?.name || 'VST'
   return 'FX'
 }
 
@@ -2461,16 +2461,20 @@ export default function MixerPanel(props: Props) {
                 </div>
 
                 <div className="channel-fx-slots" onClick={event => event.stopPropagation()}>
-                  {effects.slice(0, 2).map(fx => (
-                    <button
-                      key={fx.id}
-                      type="button"
-                      className={`channel-fx-slot is-filled ${fx.active && !fx.bypassed ? 'is-active' : 'is-bypassed'}`}
-                      onClick={() => openFxTarget({ kind: 'track', trackId: track.id })}
-                    >
-                      {shortEffectLabel(fx, 'track')}
-                    </button>
-                  ))}
+                  {effects.slice(0, 2).map(fx => {
+                    const fxLabel = shortEffectLabel(fx, 'track')
+                    return (
+                      <button
+                        key={fx.id}
+                        type="button"
+                        className={`channel-fx-slot is-filled ${fx.active && !fx.bypassed ? 'is-active' : 'is-bypassed'}`}
+                        title={fxLabel}
+                        onClick={() => openFxTarget({ kind: 'track', trackId: track.id })}
+                      >
+                        <span className="channel-fx-slot-label">{fxLabel}</span>
+                      </button>
+                    )
+                  })}
                   <button
                     type="button"
                     className={`channel-fx-slot is-add ${isFxOpen ? 'active' : ''}`}
@@ -2821,16 +2825,20 @@ export default function MixerPanel(props: Props) {
               <div className="channel-top-accent master-accent" aria-hidden="true" />
               <div className="channel-header"><span className="mixer-strip-name">{t('Master')}</span></div>
               <div className="channel-fx-slots">
-                {(props.project.master_effects || []).slice(0, 2).map(fx => (
-                  <button
-                    key={fx.id}
-                    type="button"
-                    className={`channel-fx-slot is-filled ${fx.active && !fx.bypassed ? 'is-active' : 'is-bypassed'}`}
-                    onClick={() => openFxTarget({ kind: 'master' })}
-                  >
-                    {shortEffectLabel(fx, 'master')}
-                  </button>
-                ))}
+                {(props.project.master_effects || []).slice(0, 2).map(fx => {
+                  const fxLabel = shortEffectLabel(fx, 'master')
+                  return (
+                    <button
+                      key={fx.id}
+                      type="button"
+                      className={`channel-fx-slot is-filled ${fx.active && !fx.bypassed ? 'is-active' : 'is-bypassed'}`}
+                      title={fxLabel}
+                      onClick={() => openFxTarget({ kind: 'master' })}
+                    >
+                      <span className="channel-fx-slot-label">{fxLabel}</span>
+                    </button>
+                  )
+                })}
                 <button
                   type="button"
                   className={`channel-fx-slot is-add ${fxTarget?.kind === 'master' ? 'active' : ''}`}

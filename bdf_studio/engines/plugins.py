@@ -12,6 +12,8 @@ import importlib
 import json
 import math
 import os
+import platform
+import struct
 import subprocess
 import sys
 import tempfile
@@ -313,10 +315,70 @@ def _format_for_path(path: Path) -> str | None:
     return None
 
 
+def _windows_vst3_arch_order() -> tuple[str, ...]:
+    machine = (platform.machine() or os.environ.get("PROCESSOR_ARCHITECTURE") or "").strip().lower()
+    if "arm64" in machine or "aarch64" in machine:
+        return ("arm64-win", "x86_64-win", "x86-win")
+    if struct.calcsize("P") == 8 or machine in {"amd64", "x86_64", "x64"}:
+        return ("x86_64-win", "x86-win")
+    return ("x86-win",)
+
+
+def _expand_vst3_bundle_candidates(path: Path) -> list[Path]:
+    """Expand a Windows Steinberg VST3 3.6.10+ bundle dir to its inner ``Contents/<arch>-win/*.vst3`` binary."""
+    if not sys.platform.startswith("win") or path.suffix.lower() != ".vst3" or not path.is_dir():
+        return [path]
+    if path.is_symlink():
+        return []
+    contents = path / "Contents"
+    if contents.is_symlink() or not contents.is_dir():
+        return [path]
+    try:
+        bundle_root = path.resolve()
+        if not contents.resolve().is_relative_to(bundle_root):
+            return [path]
+    except OSError:
+        return [path]
+    for arch in _windows_vst3_arch_order():
+        arch_dir = contents / arch
+        if arch_dir.is_symlink() or not arch_dir.is_dir():
+            continue
+        try:
+            if not arch_dir.resolve().is_relative_to(bundle_root):
+                continue
+            entries = sorted(arch_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        binaries: list[Path] = []
+        for entry in entries:
+            if entry.is_symlink() or not entry.is_file() or _format_for_path(entry) != "vst3":
+                continue
+            try:
+                if not entry.resolve().is_relative_to(bundle_root):
+                    continue
+            except OSError:
+                continue
+            binaries.append(entry)
+        if binaries:
+            return binaries
+    return [path]
+
+
+def _strip_plugin_host_error_prefix(message: str) -> str:
+    text = str(message or "").strip()
+    while text.startswith("PluginHostError:"):
+        text = text[len("PluginHostError:"):].strip()
+    return text
+
+
+_HOST_INTERNAL_PARAMETER_NAMES = frozenset({"buffer_size_frames", "sample_rate_frames"})
+
+
 def iter_plugin_candidates(root: Path, max_depth: int = MAX_SCAN_DEPTH, max_visited: int = MAX_SCAN_VISITED, max_candidates: int = MAX_SCAN_PLUGINS):
     """Yield bounded non-symlink VST3/AU candidates below a validated directory."""
     if _format_for_path(root):
-        yield root
+        for resolved in _expand_vst3_bundle_candidates(root)[:max(0, max_candidates)]:
+            yield resolved
         return
     visited = 0
     found = 0
@@ -337,8 +399,11 @@ def iter_plugin_candidates(root: Path, max_depth: int = MAX_SCAN_DEPTH, max_visi
             if child.is_symlink():
                 continue
             if _format_for_path(child):
-                found += 1
-                yield child
+                for resolved in _expand_vst3_bundle_candidates(child):
+                    if found >= max_candidates:
+                        break
+                    found += 1
+                    yield resolved
                 continue
             if depth + 1 <= max_depth and visited <= max_visited:
                 kept_dirs.append(dirname)
@@ -389,6 +454,8 @@ def _parameter_metadata(plugin: Any) -> tuple[list[dict[str, Any]], list[str]]:
             used_names.add(python_name)
             parameter_items.append((python_name, parameter))
     for python_name, parameter in parameter_items[:512]:
+        if str(python_name).strip().lower() in _HOST_INTERNAL_PARAMETER_NAMES:
+            continue
         try:
             minimum = _scalar(getattr(parameter, "min_value", None))
             maximum = _scalar(getattr(parameter, "max_value", None))
@@ -400,6 +467,8 @@ def _parameter_metadata(plugin: Any) -> tuple[list[dict[str, Any]], list[str]]:
             boolean = bool(getattr(parameter, "is_boolean", False) or parameter_type is bool)
             valid_values = list(getattr(parameter, "valid_values", []) or [])
             discrete = bool(getattr(parameter, "is_discrete", False))
+            if discrete and not boolean and parameter_type is not str and len(valid_values) > 128:
+                discrete = False
             keep_options = boolean or discrete
             if keep_options and len(valid_values) > 128:
                 errors.append(f"{python_name}: discrete option metadata exceeded the 128-entry persistence limit; closed options omitted")
@@ -654,7 +723,7 @@ def inspect_plugins_isolated(path: str | Path, timeout: float = 12.0, plugin_nam
             plugins = [_sanitized_scan_descriptor(item, path) for item in raw_plugins]
             item_errors = [str(item)[:600] for item in list(payload.get("item_errors") or [])[:16]]
             return plugins, item_errors
-        raise PluginHostError(str(payload.get("error") or f"external plugin inspection failed for {path}")[:1200])
+        raise PluginHostError(_strip_plugin_host_error_prefix(str(payload.get("error") or f"external plugin inspection failed for {path}"))[:1200])
 
 
 def inspect_plugin_isolated(path: str | Path, timeout: float = 12.0, plugin_name: str | None = None) -> dict[str, Any]:
@@ -1064,7 +1133,10 @@ def _process_external_plugin_isolated(
             except Exception as exc:
                 raise PluginHostError(f"external plugin {settings.name} worker returned unreadable metadata") from exc
             if not result_meta.get("ok"):
-                raise PluginHostError(str(result_meta.get("error") or f"external plugin {settings.name} failed during render"))
+                err_detail = _strip_plugin_host_error_prefix(
+                    str(result_meta.get("error") or f"external plugin {settings.name} failed during render")
+                )
+                raise PluginHostError(err_detail or f"external plugin {settings.name} failed during render")
             if not out_wav.exists():
                 raise PluginHostError(f"external plugin {settings.name} worker exited without writing rendered audio")
             rendered, _out_sr = sf.read(str(out_wav), dtype="float32", always_2d=True)

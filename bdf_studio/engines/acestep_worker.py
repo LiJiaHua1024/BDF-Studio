@@ -37,6 +37,7 @@ from ._acestep_runner import (
     resolve_model_config_path,
 )
 from .base import EngineUnavailable
+from .downloader import ensure_huggingface_hub_compat
 from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
 
 sanitize_windows_verbatim_runtime_paths()
@@ -261,6 +262,7 @@ def _mock_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, 
 
 
 def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
+    ensure_huggingface_hub_compat()
     try:
         from acestep.constants import TASK_INSTRUCTIONS
         from acestep.handler import AceStepHandler
@@ -546,6 +548,7 @@ def _run_real_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[s
 
 def _worker_main() -> int:
     sanitize_windows_verbatim_runtime_paths()
+    ensure_huggingface_hub_compat()
     protocol_out = sys.stdout
     sys.stdout = sys.stderr
     backend = (env_get(ACESTEP_WORKER_BACKEND_ENV, "real") or "real").strip().lower() or "real"
@@ -698,9 +701,10 @@ class AceStepWorkerManager:
         if self._on_start is not None:
             self._on_start()
         app_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
+        compat_site = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[1] / "_hf_compat_site"))
         clean_repo = strip_windows_verbatim_prefix(str(self.repo.resolve()))
         env = utf8_subprocess_env()
-        extra_paths = [clean_repo, app_root]
+        extra_paths = [clean_repo, compat_site, app_root]
         existing = env.get("PYTHONPATH", "")
         if existing:
             extra_paths.extend(strip_windows_verbatim_prefix(part) for part in existing.split(os.pathsep) if part)

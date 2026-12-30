@@ -213,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    from bdf_studio.engines.downloader import ensure_huggingface_hub_compat
+
+    ensure_huggingface_hub_compat()
     from acestep.constants import TASK_INSTRUCTIONS
     from acestep.handler import AceStepHandler
     from acestep.inference import GenerationConfig, GenerationParams, generate_music

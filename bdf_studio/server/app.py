@@ -7691,7 +7691,7 @@ def wake_flash_service():
 
 @app.post("/api/flash/shutdown")
 def shutdown_flash_service():
-    result = flash_client.shutdown_service(timeout_s=10.0)
+    result = flash_client.shutdown_service(timeout_s=15.0)
     return {**result, "status": flash_client.status(force=True)}
 
 

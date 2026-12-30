@@ -11,6 +11,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -277,8 +278,58 @@ def clone_or_update(url: str, destination: Path) -> Path:
     return destination
 
 
+def _patch_transformers_hf_hub_2x() -> None:
+    """Wrap transformers<5 ``list_repo_templates`` to catch HF Hub 2.x httpx2 404/network errors."""
+    try:
+        from huggingface_hub.errors import (  # type: ignore
+            EntryNotFoundError,
+            GatedRepoError,
+            HfHubHTTPError,
+            OfflineModeIsEnabled,
+            RepositoryNotFoundError,
+            RevisionNotFoundError,
+        )
+    except Exception:
+        return
+    try:
+        import transformers.utils.hub as tf_hub  # type: ignore
+    except Exception:
+        return
+    orig_fn = getattr(tf_hub, "list_repo_templates", None)
+    if orig_fn is None or getattr(orig_fn, "_bdf_hf2_patched", False):
+        return
+
+    def _compat_list_repo_templates(*args: Any, **kwargs: Any) -> list[str]:
+        try:
+            return orig_fn(*args, **kwargs)
+        except (GatedRepoError, RepositoryNotFoundError, RevisionNotFoundError):
+            raise
+        except (EntryNotFoundError, HfHubHTTPError, OfflineModeIsEnabled):
+            if kwargs.get("local_files_only"):
+                return []
+            try:
+                return orig_fn(*args, **{**kwargs, "local_files_only": True})
+            except Exception:
+                return []
+
+    _compat_list_repo_templates._bdf_hf2_patched = True  # type: ignore[attr-defined]
+    tf_hub.list_repo_templates = _compat_list_repo_templates
+    tf_utils = sys.modules.get("transformers.utils")
+    if tf_utils is not None and hasattr(tf_utils, "list_repo_templates"):
+        tf_utils.list_repo_templates = _compat_list_repo_templates
+    try:
+        import transformers.tokenization_utils_base as tok_mod  # type: ignore
+
+        if hasattr(tok_mod, "list_repo_templates"):
+            tok_mod.list_repo_templates = _compat_list_repo_templates
+    except Exception:
+        tok_mod = sys.modules.get("transformers.tokenization_utils_base")
+        if tok_mod is not None and hasattr(tok_mod, "list_repo_templates"):
+            tok_mod.list_repo_templates = _compat_list_repo_templates
+
+
 def ensure_huggingface_hub_compat() -> None:
-    """Bridge huggingface-hub>=2.0 environments for transformers<5.0 callers such as SoulX."""
+    """Bridge huggingface-hub>=2.0 environments for transformers<5.0 callers such as SoulX, ACE-Step, and Piper ZH."""
     try:
         import huggingface_hub  # type: ignore
     except ImportError:
@@ -291,7 +342,7 @@ def ensure_huggingface_hub_compat() -> None:
         hf_major = int(hf_ver.split(".", 1)[0])
     except Exception:
         return
-    if hf_major < 1 or "transformers" in sys.modules:
+    if hf_major < 1:
         return
     try:
         tf_ver = importlib.metadata.version("transformers")
@@ -300,20 +351,22 @@ def ensure_huggingface_hub_compat() -> None:
         return
     if tf_major >= 5:
         return
-    orig_version = importlib.metadata.version
+    if "transformers" not in sys.modules:
+        orig_version = importlib.metadata.version
 
-    def _compat_version(distribution_name: str) -> str:
-        if distribution_name in {"huggingface-hub", "huggingface_hub"}:
-            return "0.36.0"
-        return orig_version(distribution_name)
+        def _compat_version(distribution_name: str) -> str:
+            if distribution_name in {"huggingface-hub", "huggingface_hub"}:
+                return "0.36.0"
+            return orig_version(distribution_name)
 
-    importlib.metadata.version = _compat_version
-    try:
-        import transformers  # noqa: F401
-    except Exception:
-        pass
-    finally:
-        importlib.metadata.version = orig_version
+        importlib.metadata.version = _compat_version
+        try:
+            import transformers  # noqa: F401
+        except Exception:
+            pass
+        finally:
+            importlib.metadata.version = orig_version
+    _patch_transformers_hf_hub_2x()
 
 
 def download_hf(repo_id: str, local_dir: Path, endpoint: str | None = None) -> Path:

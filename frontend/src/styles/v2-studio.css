@@ -8581,9 +8581,17 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.channel-fx-slot-label {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .channel-fx-slot.is-filled.is-active {

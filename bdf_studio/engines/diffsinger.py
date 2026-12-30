@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import importlib.metadata
 import inspect
 import json
 import logging
@@ -51,7 +52,7 @@ from .diffsinger_phonemes import (
     load_voicebank_phoneme_resources,
 )
 from .processes import CancellationToken, JobCancelled
-from .vram import VRAMManager, vram_manager
+from .vram import VRAMManager, query_cuda_visible_nvidia_gpu, vram_manager
 
 logger = logging.getLogger(__name__)
 
@@ -144,12 +145,30 @@ def preload_ort_cuda_libraries(*, force: bool = False) -> list[str]:
         return added
 
 
+def _detect_ort_package_conflict() -> tuple[bool, bool]:
+    """Return ``(has_cpu_dist, has_gpu_dist)`` from package metadata."""
+    def _has_dist(name: str) -> bool:
+        try:
+            importlib.metadata.version(name)
+            return True
+        except importlib.metadata.PackageNotFoundError:
+            return False
+        except Exception:
+            return False
+
+    return _has_dist("onnxruntime"), _has_dist("onnxruntime-gpu")
+
+
 def resolve_diffsinger_quality_steps(
     quality: str | None = None,
     steps: int | None = None,
 ) -> int:
     """Resolve optional Draft/Balanced/HQ preset names or explicit integer step counts."""
-    if steps is not None and not isinstance(steps, bool):
+    if steps is not None:
+        if isinstance(steps, bool) or (
+            isinstance(steps, float) and (not math.isfinite(steps) or not steps.is_integer())
+        ):
+            raise ValueError("diffsinger_steps must be an integer between 1 and 200")
         value = int(steps)
         if not 1 <= value <= 200:
             raise ValueError("diffsinger_steps must be between 1 and 200")
@@ -907,6 +926,31 @@ class DiffSingerEngine:
             pref = str(env_get("BDF_STUDIO_DIFFSINGER_PROVIDER", "auto") or "auto").strip().lower()
             fallback_reason = self._last_fallback_reason
         gpu_active = any(p in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider"} for p in active)
+        has_cpu_dist, has_gpu_dist = _detect_ort_package_conflict()
+        ort_pkg_conflict = has_cpu_dist and has_gpu_dist
+        cuda_gpu_detected = False
+        try:
+            cuda_gpu_detected = query_cuda_visible_nvidia_gpu() is not None
+        except Exception:
+            cuda_gpu_detected = False
+        cpu_forced = self.force_cpu or env_get("BDF_STUDIO_DIFFSINGER_CPU") == "1" or pref == "cpu"
+        cpu_fallback_warning = ""
+        if (
+            cuda_gpu_detected
+            and not cpu_forced
+            and "CUDAExecutionProvider" not in available
+            and not gpu_active
+        ):
+            if ort_pkg_conflict:
+                cpu_fallback_warning = (
+                    "NVIDIA CUDA GPU detected, but CPU onnxruntime is co-installed with onnxruntime-gpu "
+                    "and shadowed CUDAExecutionProvider. Run `python scripts/bootstrap_models.py --ensure-ort-gpu`."
+                )
+            else:
+                cpu_fallback_warning = (
+                    "NVIDIA CUDA GPU detected, but onnxruntime exposes only CPUExecutionProvider "
+                    "(onnxruntime-gpu missing). Run `python scripts/bootstrap_models.py --ensure-ort-gpu`."
+                )
         io_pref = str(env_get("BDF_STUDIO_DIFFSINGER_IO_BINDING", "auto") or "auto").strip().lower()
         return {
             "loaded_count": len(loaded),
@@ -919,6 +963,9 @@ class DiffSingerEngine:
             "active_provider": active[0] if active else "CPUExecutionProvider",
             "available_providers": available,
             "gpu_accelerated": gpu_active,
+            "cuda_gpu_detected": cuda_gpu_detected,
+            "onnxruntime_package_conflict": ort_pkg_conflict,
+            "cpu_fallback_warning": cpu_fallback_warning,
             "provider_preference": pref,
             "precision": self._last_precision,
             "precision_fallback": self._last_precision_fallback,
@@ -2371,7 +2418,16 @@ class DiffSingerEngine:
         frame_ms = 1000.0 * float(vb.mel_spec.hop_size) / float(vb.mel_spec.sample_rate)
         raw_mix = dict(getattr(track, "diffsinger_speaker_mix", {}) or {})
         speaker_mix = validate_speaker_mix(vb, raw_mix) if raw_mix else {}
-        req_steps = int(steps if steps is not None else getattr(track, "diffsinger_steps", 20) or 20)
+        raw_steps = steps if steps is not None else getattr(track, "diffsinger_steps", 20)
+        if isinstance(raw_steps, bool):
+            raise ValueError("diffsinger_steps must be an integer between 1 and 200")
+        if raw_steps is None or (steps is None and raw_steps == 0):
+            raw_steps = 20
+        if isinstance(raw_steps, float) and (not math.isfinite(raw_steps) or not raw_steps.is_integer()):
+            raise ValueError("diffsinger_steps must be an integer between 1 and 200")
+        req_steps = int(raw_steps)
+        if not 1 <= req_steps <= 200:
+            raise ValueError("diffsinger_steps must be between 1 and 200")
         req_depth = float(depth if depth is not None else getattr(track, "diffsinger_depth", 1.0) if getattr(track, "diffsinger_depth", None) is not None else 1.0)
         if not math.isfinite(req_depth) or req_depth <= 0.0:
             raise ValueError("diffsinger_depth must be finite and positive")
@@ -2470,7 +2526,7 @@ class DiffSingerEngine:
 
         if len(timeline) and not np.isfinite(timeline).all():
             raise EngineUnavailable("DiffSinger produced non-finite audio samples")
-        timeline = np.nan_to_num(timeline, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+        timeline = timeline.astype(np.float32, copy=False)
         peak = float(np.max(np.abs(timeline))) if len(timeline) else 0.0
         if len(phrases) > 0 and voiced_phrase_count > 0 and len(timeline) > 0 and peak <= 1e-5:
             raise EngineUnavailable("DiffSinger produced silent output")

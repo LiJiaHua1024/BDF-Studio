@@ -16,7 +16,9 @@ from urllib.parse import urlparse
 from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.platform_utils import (
     env_get,
+    find_nvidia_smi,
     sanitize_windows_verbatim_runtime_paths,
+    subprocess_no_window_kwargs,
     utf8_subprocess_env,
 )
 from bdf_studio.core.runtime_diagnostics import _redact_string_paths
@@ -328,6 +330,9 @@ class BootstrapInstallManager:
                     pass
 
         returncode = proc.wait()
+        ort_warning = ""
+        if returncode == 0 and install_deps and find_nvidia_smi() is not None:
+            ort_warning = self._probe_ort_gpu_warning()
         with self._lock:
             if self._id != run_id:
                 return
@@ -344,12 +349,58 @@ class BootstrapInstallManager:
                 self._stage = "Installation complete"
                 self._error = None
                 self._restart_recommended = bool(install_deps and not had_torch_before)
+                if ort_warning:
+                    self._append_log_locked(ort_warning)
             else:
                 self._status = "failed"
                 self._stage = f"Installer exited with code {returncode}"
                 tail = [line.strip() for line in self._logs[-6:] if line.strip()]
                 self._error = _sanitize_installer_text(tail[-1]) if tail else f"Installer failed with exit code {returncode}"
         self._publish(force=True)
+
+    @staticmethod
+    def _probe_ort_gpu_warning() -> str:
+        probe = (
+            "import importlib.metadata, json\n"
+            "def has_d(n):\n"
+            "    try:\n"
+            "        importlib.metadata.version(n); return True\n"
+            "    except Exception:\n"
+            "        return False\n"
+            "p = []\n"
+            "try:\n"
+            "    import onnxruntime as o\n"
+            "    p = [str(x) for x in o.get_available_providers()]\n"
+            "except Exception:\n"
+            "    pass\n"
+            "print(json.dumps({'cpu': has_d('onnxruntime'), 'gpu': has_d('onnxruntime-gpu'), 'providers': p}))\n"
+        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", probe],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=utf8_subprocess_env(),
+                timeout=15,
+                check=False,
+                **subprocess_no_window_kwargs(),
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return ""
+            import json
+
+            info = json.loads(proc.stdout.strip().splitlines()[-1])
+        except Exception:
+            return ""
+        providers = list(info.get("providers") or [])
+        if (info.get("cpu") and info.get("gpu")) or "CUDAExecutionProvider" not in providers:
+            return (
+                "Warning: CPU onnxruntime is active or shadowing onnxruntime-gpu on this NVIDIA host; "
+                "run `python scripts/bootstrap_models.py --ensure-ort-gpu` to restore CUDAExecutionProvider."
+            )
+        return ""
 
     @staticmethod
     def _terminate_process(proc: subprocess.Popen[str]) -> None:
