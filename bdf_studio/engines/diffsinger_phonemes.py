@@ -16,9 +16,11 @@ from pypinyin import Style, lazy_pinyin
 from bdf_studio.core.diffsinger_library import DiffSingerVoicebank
 from bdf_studio.core.models import Note
 from bdf_studio.core.phonemes import (
+    _ENGLISH_WORD_PATTERN,
     PhonemeError,
     cantonese_jyutping_syllables,
     english_tokens,
+    fold_latin_lyric_text,
     japanese_moras,
     phonemes_for_text,
 )
@@ -761,7 +763,8 @@ def _resolve_english_word(word: str, resources: DsPhonemeResources) -> list[str]
     if not entries:
         resources.ensure_language_loaded("default")
         entries = resources.entries_by_lang.get("default") or {}
-    cleaned = re.sub(r"^[^A-Za-z']+|[^A-Za-z']+$", "", word.replace("\u2019", "'").replace("\u2018", "'")).lower()
+    folded_word = fold_latin_lyric_text(word)
+    cleaned = re.sub(r"^[^A-Za-z']+|[^A-Za-z']+$", "", folded_word).strip("'").lower()
     if not cleaned:
         return []
     if cleaned in entries:
@@ -892,13 +895,13 @@ def resolve_note_diffsinger_phonemes(
                 )
         return _resolve_cantonese_text(raw, resources, jyutping_overrides=override_list), False
 
-    normalized_raw = raw.replace("\u2019", "'").replace("\u2018", "'")
+    normalized_raw = fold_latin_lyric_text(raw)
     if lang in {"mixed", "multilingual", "zh-en", "en-zh"}:
-        remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized_raw)
+        remainder = re.sub(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", normalized_raw)
         if remainder:
             raise PhonemeError(f"unsupported characters in mixed DiffSinger lyric '{raw}': '{remainder}'")
         phones = []
-        for token in re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized_raw):
+        for token in re.findall(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}", normalized_raw):
             if "\u3400" <= token[0] <= "\u9fff" or "\uf900" <= token[0] <= "\ufaff":
                 multi_py = lazy_pinyin(token, style=Style.NORMAL, errors=lambda _: []) if len(token) > 1 else []
                 for char_idx, ch in enumerate(token):
@@ -911,11 +914,11 @@ def resolve_note_diffsinger_phonemes(
         return phones, False
 
     if lang in {"mixed-yue", "yue-en", "en-yue", "cantonese-english"}:
-        remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized_raw)
+        remainder = re.sub(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", normalized_raw)
         if remainder:
             raise PhonemeError(f"unsupported characters in mixed Cantonese/English DiffSinger lyric '{raw}': '{remainder}'")
         phones = []
-        for token in re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized_raw):
+        for token in re.findall(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}", normalized_raw):
             if "\u3400" <= token[0] <= "\u9fff" or "\uf900" <= token[0] <= "\ufaff":
                 phones.extend(_resolve_cantonese_text(token, resources, jyutping_overrides=[jyutping_override] if jyutping_override and len(token) == 1 else None))
             else:

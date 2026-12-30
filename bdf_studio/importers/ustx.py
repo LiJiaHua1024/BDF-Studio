@@ -11,6 +11,7 @@ from bdf_studio.core.models import (
     AudioClip,
     EnvelopePoint,
     Note,
+    Phoneme,
     PitchPoint,
     Project,
     TempoPoint,
@@ -23,7 +24,10 @@ from bdf_studio.core.models import (
 from bdf_studio.core.phonemes import (
     PhonemeError,
     build_timed_phonemes_from_symbols,
+    is_latin_lyric_letter,
     phonemes_for_text,
+    validate_phoneme_inventory,
+    validate_phoneme_timing,
 )
 from bdf_studio.importers import trim_overlapping_monophonic_notes
 
@@ -167,6 +171,151 @@ def _ticks_offset_to_ms(project: Project | None, start_ticks: int, offset_ticks:
     return project.seconds_between_ticks(start_ticks, start_ticks + offset_ticks) * 1000.0
 
 
+def _rebase_phonemes_to_beat_anchor(raw_phonemes: list[Phoneme], note_ms: float) -> list[Phoneme]:
+    """Rebase imported phoneme timings so the first vowel anchors at 0ms.
+
+    Pre-vowel consonants are placed contiguously in the [-90ms, -40ms] preonset zone,
+    and post-onset phonemes span ``note_ms`` contiguously with positive durations.
+    Returns ``[]`` if ``raw_phonemes`` lacks a vowel or cannot satisfy beat-anchor rules.
+    """
+    if not raw_phonemes:
+        return []
+    first_vowel_idx = next((idx for idx, p in enumerate(raw_phonemes) if p.is_vowel), None)
+    if first_vowel_idx is None or first_vowel_idx * 5.0 > 90.0:
+        return []
+
+    rebased: list[Phoneme] = []
+    if first_vowel_idx > 0:
+        pre = raw_phonemes[:first_vowel_idx]
+        pre_durs = [max(5.0, float(p.duration_ms)) for p in pre]
+        pre_total = sum(pre_durs)
+        target_pre = min(90.0, max(40.0, pre_total))
+        scale = target_pre / pre_total if pre_total > 0 else 1.0
+        scaled_pre = [max(5.0, round(d * scale, 2)) for d in pre_durs]
+        if sum(scaled_pre) > 90.0:
+            excess = sum(scaled_pre) - 90.0
+            slack = sum(max(0.0, d - 5.0) for d in scaled_pre)
+            if slack + 1e-6 < excess:
+                return []
+            scaled_pre = [
+                round(max(5.0, d - excess * (max(0.0, d - 5.0) / slack)), 2) if slack > 0 else 5.0
+                for d in scaled_pre
+            ]
+        cursor = -round(sum(scaled_pre), 2)
+        for idx, (p, dur) in enumerate(zip(pre, scaled_pre, strict=False)):
+            start_ms = round(cursor, 2)
+            duration_ms = round(max(5.0, -start_ms), 2) if idx == first_vowel_idx - 1 else dur
+            rebased.append(
+                Phoneme(
+                    symbol=p.symbol,
+                    start_ms=start_ms,
+                    duration_ms=duration_ms,
+                    is_vowel=False,
+                    locked=bool(p.locked),
+                )
+            )
+            cursor = round(start_ms + duration_ms, 2)
+
+    post = raw_phonemes[first_vowel_idx:]
+    post_durs = [max(5.0, float(p.duration_ms)) for p in post]
+    post_total = sum(post_durs)
+    target_post = max(20.0, float(note_ms), 5.0 * len(post))
+    post_scale = target_post / post_total if post_total > 0 else 1.0
+    cursor = 0.0
+    for idx, (p, raw_d) in enumerate(zip(post, post_durs, strict=False)):
+        start_ms = 0.0 if idx == 0 else round(cursor, 2)
+        if idx == len(post) - 1:
+            duration_ms = round(max(5.0, target_post - start_ms), 2)
+        else:
+            duration_ms = max(5.0, round(raw_d * post_scale, 2))
+        rebased.append(
+            Phoneme(
+                symbol=p.symbol,
+                start_ms=start_ms,
+                duration_ms=duration_ms,
+                is_vowel=bool(p.is_vowel),
+                locked=bool(p.locked),
+            )
+        )
+        cursor = round(start_ms + duration_ms, 2)
+
+    try:
+        validate_phoneme_inventory(rebased)
+        validate_phoneme_timing(rebased, require_beat_anchor=True)
+        if first_vowel_idx > 0 and not (35.0 <= abs(rebased[0].start_ms) <= 95.0):
+            return []
+    except (PhonemeError, ValueError):
+        return []
+    return rebased
+
+
+def _build_beat_anchored_ustx_phonemes(
+    symbols: list[str],
+    note_ms: float,
+    *,
+    offsets_ms: list[float | None] | None = None,
+    locked_flags: list[bool] | None = None,
+) -> list[Phoneme]:
+    raw_phonemes: list[Phoneme] = []
+    try:
+        raw_phonemes = build_timed_phonemes_from_symbols(
+            symbols,
+            note_ms,
+            offsets_ms=offsets_ms,
+            locked_flags=locked_flags,
+        )
+    except (PhonemeError, ValueError):
+        try:
+            raw_phonemes = build_timed_phonemes_from_symbols(
+                symbols,
+                note_ms,
+                locked_flags=locked_flags,
+            )
+        except (PhonemeError, ValueError):
+            return []
+    rebased = _rebase_phonemes_to_beat_anchor(raw_phonemes, note_ms)
+    if rebased:
+        return rebased
+    try:
+        fallback = build_timed_phonemes_from_symbols(symbols, note_ms, locked_flags=locked_flags)
+    except (PhonemeError, ValueError):
+        return []
+    return _rebase_phonemes_to_beat_anchor(fallback, note_ms)
+
+
+def _infer_ustx_track_language(ordered_voice_parts: list[dict], openutau_phonemizer: str) -> str:
+    all_lyrics_parts: list[str] = []
+    override_prefixes: set[str] = set()
+    for part in ordered_voice_parts:
+        for raw_note in _array(part.get("notes"), "voice part notes"):
+            note_map = _mapping(raw_note, "note")
+            all_lyrics_parts.append(str(note_map.get("lyric", "") or ""))
+            for item in _array(note_map.get("phoneme_overrides"), "phoneme overrides"):
+                ov_map = _mapping(item, "phoneme override")
+                sym = str(ov_map.get("phoneme", "") or "").strip()
+                if "/" in sym:
+                    override_prefixes.add(sym.split("/", 1)[0].strip().lower())
+    all_lyrics = "".join(all_lyrics_parts)
+    has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
+    has_han = any("\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in all_lyrics)
+    has_latin = any(is_latin_lyric_letter(ch) for ch in all_lyrics)
+    phonemizer_lower = str(openutau_phonemizer or "").strip().lower()
+
+    if has_kana or "japanese" in phonemizer_lower or "ja" in override_prefixes:
+        return "ja"
+    if "cantonese" in phonemizer_lower or "yue" in override_prefixes:
+        return "mixed-yue" if has_latin else "yue"
+    if "chinese" in phonemizer_lower or "mandarin" in phonemizer_lower:
+        return "mixed" if (has_han and has_latin) else "zh"
+    if "english" in phonemizer_lower:
+        return "mixed" if has_han else "en"
+    if has_han and has_latin:
+        return "mixed"
+    if has_latin:
+        return "en"
+    return "zh"
+
+
 def _import_note(
     raw,
     part_position: int,
@@ -174,6 +323,7 @@ def _import_note(
     *,
     project: Project | None = None,
     language: str = "zh",
+    flexible_timing: bool = False,
 ) -> Note:
     raw = _mapping(raw, "note")
     overrides = sorted(
@@ -259,12 +409,29 @@ def _import_note(
                     if project is not None
                     else duration_ticks * 60000.0 / (120.0 * 480.0)
                 )
-                note.phonemes = build_timed_phonemes_from_symbols(
-                    symbols,
-                    note_ms,
-                    offsets_ms=offsets_ms,
-                    locked_flags=locked_flags,
-                )
+                if flexible_timing:
+                    try:
+                        built_flex = build_timed_phonemes_from_symbols(
+                            symbols,
+                            note_ms,
+                            offsets_ms=offsets_ms,
+                            locked_flags=locked_flags,
+                        )
+                        note.phonemes = built_flex if any(p.is_vowel for p in built_flex) else []
+                    except (PhonemeError, ValueError):
+                        note.phonemes = _build_beat_anchored_ustx_phonemes(
+                            symbols,
+                            note_ms,
+                            offsets_ms=offsets_ms,
+                            locked_flags=locked_flags,
+                        )
+                else:
+                    note.phonemes = _build_beat_anchored_ustx_phonemes(
+                        symbols,
+                        note_ms,
+                        offsets_ms=offsets_ms,
+                        locked_flags=locked_flags,
+                    )
     return note
 
 
@@ -466,26 +633,22 @@ def import_ustx(
                         if parsed_engine in {"auto", "soulx", "diffsinger"}:
                             track.vocal_engine = parsed_engine
         if not comment_had_lang and ordered_voice_parts:
-            all_lyrics = "".join(
-                str(_mapping(raw_note, "note").get("lyric", "") or "")
-                for part in ordered_voice_parts
-                for raw_note in _array(part.get("notes"), "voice part notes")
-            )
-            has_kana = any("\u3040" <= ch <= "\u30ff" for ch in all_lyrics)
-            has_han = any("\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in all_lyrics)
-            has_latin = any("a" <= ch.lower() <= "z" for ch in all_lyrics)
-            if has_kana:
-                track.language = "ja"
-            elif has_han and has_latin:
-                track.language = "mixed"
-            elif has_latin:
-                track.language = "en"
+            track.language = _infer_ustx_track_language(ordered_voice_parts, track.openutau_phonemizer)
         for part in ordered_voice_parts:
             position = _integer(part.get("position", 0), "voice part position")
             if position < 0:
                 raise _ustx_error("voice part position cannot be negative")
             for raw_note in sorted(_array(part.get("notes"), "voice part notes"), key=lambda item: _integer(_mapping(item, "note").get("position", 0), "note position")):
-                track.notes.append(_import_note(raw_note, position, track.notes[-1] if track.notes else None, project=project, language=track.language))
+                track.notes.append(
+                    _import_note(
+                        raw_note,
+                        position,
+                        track.notes[-1] if track.notes else None,
+                        project=project,
+                        language=track.language,
+                        flexible_timing=(comment_had_lang and track.vocal_engine == "diffsinger"),
+                    )
+                )
             curves = _import_curves(part.get("curves"), position)
             track.automation.dynamic.extend(curves["dynamic"])
             track.automation.pitch_cents.extend(curves["pitch_cents"])
@@ -494,7 +657,12 @@ def import_ustx(
             track.automation.energy.extend(curves["energy"])
             track.automation.falsetto.extend(curves["falsetto"])
             track.automation.gender.extend(curves["gender"])
+        pre_trim_durations = {note.id: note.duration_ticks for note in track.notes if note.phonemes}
         track.notes = trim_overlapping_monophonic_notes(track.notes)
+        for note in track.notes:
+            if note.phonemes and pre_trim_durations.get(note.id) != note.duration_ticks:
+                trimmed_ms = project.tick_duration_seconds(note.start_ticks, note.duration_ticks) * 1000.0
+                note.phonemes = _rebase_phonemes_to_beat_anchor(note.phonemes, trimmed_ms)
         track.automation.dynamic.sort(key=lambda point: point.ticks)
         track.automation.pitch_cents.sort(key=lambda point: point.ticks)
         track.automation.air.sort(key=lambda point: point.ticks)

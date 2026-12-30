@@ -26,10 +26,12 @@ from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.expression import _seconds_to_ticks_array, _ticks_to_seconds_array
 from bdf_studio.core.models import Note, Phoneme, Project, Track, effective_note_language
 from bdf_studio.core.phonemes import (
+    _ENGLISH_WORD_PATTERN,
     PhonemeError,
     _rule_based_english,
     cantonese_jyutping_syllables,
     ensure_note_phonemes,
+    fold_latin_lyric_text,
     phonemes_for_text,
     soulx_mandarin_tone3,
 )
@@ -294,14 +296,16 @@ def _english_words(text: str, phoneset: set[str]) -> list[str]:
         lexicon = cmudict.dict()
     except Exception:
         lexicon = {}
-    import re
-
-    remainder = re.sub(r"[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", str(text or "").replace("’", "'").replace("‘", "'"))
+    folded = fold_latin_lyric_text(text)
+    remainder = re.sub(rf"{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", folded)
     if remainder:
         raise PhonemeError(f"English lyrics contain unsupported character '{remainder[0]}'")
-    normalized = str(text or "").replace("’", "'").replace("‘", "'").lower()
+    normalized = folded.lower()
     words: list[str] = []
-    for word in re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)*", normalized):
+    for raw_word in re.findall(_ENGLISH_WORD_PATTERN, normalized):
+        word = raw_word.strip("'")
+        if not word:
+            continue
         if word in lexicon:
             phones = []
             for phone in lexicon[word][0]:
@@ -327,15 +331,13 @@ def _mixed_mandarin_english_tokens(text: str, phoneset: set[str]) -> list[str]:
     require the whole note stream to use one phone family. Cantonese is not guessed
     from Han text because its orthography is ambiguous with Mandarin.
     """
-    import re
-
-    normalized = str(text or "").replace("\u2019", "'").replace("\u2018", "'")
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
+    normalized = fold_latin_lyric_text(text)
+    pieces = re.findall(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}", normalized)
     if not pieces:
         if re.search(r"[\u3040-\u30ff]", normalized):
             raise PhonemeError("Japanese script is not supported in mixed Mandarin/English mode; choose a supported explicit language instead of silent substitution")
         raise PhonemeError(f"no Mandarin or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
+    remainder = re.sub(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Mandarin/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[str] = []
@@ -351,13 +353,11 @@ def _mixed_mandarin_english_tokens(text: str, phoneset: set[str]) -> list[str]:
 
 def _mixed_cantonese_english_tokens(text: str, phoneset: set[str]) -> list[str]:
     """Build explicit mixed yue_/en_ tokens without guessing Cantonese."""
-    import re
-
-    normalized = str(text or "").replace("\u2019", "'").replace("\u2018", "'")
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
+    normalized = fold_latin_lyric_text(text)
+    pieces = re.findall(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}", normalized)
     if not pieces:
         raise PhonemeError(f"no Cantonese or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
+    remainder = re.sub(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Cantonese/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[str] = []

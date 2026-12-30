@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import mido
@@ -18,6 +19,7 @@ from bdf_studio.core.models import (
     Track,
     TrackType,
 )
+from bdf_studio.core.phonemes import _ORDERED_REST_LYRICS, is_latin_lyric_letter
 
 MAX_MIDI_TRACKS = 256
 MAX_MIDI_EVENTS = 500_000
@@ -41,12 +43,27 @@ def _decode_midi_meta_text(raw: str) -> str:
     return raw_bytes.decode("latin-1", errors="replace")
 
 
+def _clean_midi_lyric_chunk(raw_text: str) -> str:
+    """Strip KAR paragraph/line-break control markers (\\, /, CR/LF) and C0/C1 controls."""
+    if not raw_text:
+        return ""
+    text = raw_text.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
+    segments = re.split(r"[\r\n]+", text)
+    cleaned_segments: list[str] = []
+    for seg in segments:
+        stripped = re.sub(r"^\s*[\\/]+", "", seg)
+        stripped = re.sub(r"[\x00-\x1f\x7f-\x9f]+", "", stripped)
+        if stripped:
+            cleaned_segments.append(stripped)
+    return "".join(cleaned_segments)
+
+
 def _language_for_lyrics(text: str) -> str:
     """Infer the supported vocal language for MIDI lyric text."""
     if any("\u3040" <= char <= "\u30ff" for char in text):
         return "ja"
     has_cjk = any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text)
-    has_latin = any(("A" <= char <= "Z") or ("a" <= char <= "z") for char in text)
+    has_latin = any(is_latin_lyric_letter(char) for char in text)
     if has_cjk and has_latin:
         return "mixed"
     if has_cjk:
@@ -130,7 +147,7 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
         for msg in midi_track:
             abs_ticks += msg.time
             if msg.type == "lyrics":
-                pending_lyric += _decode_midi_meta_text(str(msg.text or ""))
+                pending_lyric += _clean_midi_lyric_chunk(_decode_midi_meta_text(str(msg.text or "")))
                 continue
             channel = getattr(msg, "channel", 0)
             data = channel_data.setdefault(channel, {"notes": [], "program": None})
@@ -256,7 +273,9 @@ def import_midi(path: Path, title: str | None = None, general_midi: bool = False
                     note.lyric = "-"
                     note.language = None
                 lyric = note.lyric.strip()
-                if lyric and lyric != "-":
+                if lyric.lower() in _ORDERED_REST_LYRICS:
+                    has_sung_antecedent = False
+                elif lyric not in {"-", "+"}:
                     has_sung_antecedent = True
             imported_track = Track(
                 name=name,

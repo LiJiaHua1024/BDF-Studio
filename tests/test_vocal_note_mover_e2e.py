@@ -48,10 +48,14 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US")
+            page = context.new_page()
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""
+                try {
+                  window.localStorage.setItem('bdf_studio_ui_locale', 'en-US');
+                } catch (e) {}
                 window.__bdfStudioOscillators = 0;
                 const originalCreate = AudioContext.prototype.createOscillator;
                 AudioContext.prototype.createOscillator = function() {
@@ -59,7 +63,11 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
                   return originalCreate.call(this);
                 };
             """)
-            page.goto(base, wait_until="networkidle")
+            page.goto(base, wait_until="domcontentloaded")
+            page.wait_for_selector(f'[data-track-id="{track["id"]}"] .track-name', timeout=10000)
+            close_welcome = page.locator('button[aria-label="Close welcome guide"]')
+            if close_welcome.count() and close_welcome.first.is_visible():
+                close_welcome.first.click()
             page.locator(f'[data-track-id="{track["id"]}"] .track-name').click()
             page.wait_for_selector(".piano-roll-canvas", timeout=5000)
             mover = page.locator('button[title="Note Mover (V); select/move"]')
@@ -69,7 +77,7 @@ def test_vocal_note_mover_creation_workflow(tmp_path):
 
             box = page.locator(".piano-roll-canvas").bounding_box()
             assert box
-            key_width = 64
+            key_width = 74
             px_per_beat = 112
             cx = box["x"] + key_width + px_per_beat
             cy = box["y"] + 150

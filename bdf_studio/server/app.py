@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import hashlib
 import hmac
 import ipaddress
@@ -1028,6 +1029,50 @@ async def flash_unavailable_error_response(_request: Request, exc: FlashUnavaila
 @app.exception_handler(FlashRequestError)
 async def flash_request_error_response(_request: Request, exc: FlashRequestError):
     return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+_DISK_FULL_ERRNOS = frozenset({errno.ENOSPC, *( [errno.EDQUOT] if hasattr(errno, "EDQUOT") else [] )})
+_READONLY_OR_PERM_ERRNOS = frozenset(
+    {
+        errno.EACCES,
+        errno.EPERM,
+        *( [errno.EROFS] if hasattr(errno, "EROFS") else [] ),
+    }
+)
+_DISK_FULL_WINERRORS = frozenset({39, 112})
+_READONLY_OR_PERM_WINERRORS = frozenset({5, 19})
+
+
+def _storage_os_error_to_http_exception(exc: BaseException) -> HTTPException | None:
+    if not isinstance(exc, OSError):
+        return None
+    err = getattr(exc, "errno", None)
+    winerr = getattr(exc, "winerror", None)
+    if err in _DISK_FULL_ERRNOS or winerr in _DISK_FULL_WINERRORS:
+        return HTTPException(
+            status_code=507,
+            detail="Insufficient disk space: unable to complete storage write.",
+        )
+    if isinstance(exc, PermissionError) or err in _READONLY_OR_PERM_ERRNOS or winerr in _READONLY_OR_PERM_WINERRORS:
+        return HTTPException(
+            status_code=507,
+            detail="Target storage directory is read-only or write permission was denied.",
+        )
+    return None
+
+
+def _reraise_if_storage_os_error(exc: BaseException) -> None:
+    mapped = _storage_os_error_to_http_exception(exc)
+    if mapped is not None:
+        raise mapped from exc
+
+
+@app.exception_handler(OSError)
+async def storage_os_error_response(_request: Request, exc: OSError):
+    mapped = _storage_os_error_to_http_exception(exc)
+    if mapped is not None:
+        return JSONResponse(status_code=mapped.status_code, content={"detail": mapped.detail})
+    return JSONResponse(status_code=500, content={"detail": "Internal storage or operating system error."})
 
 
 _RUNTIME_BIND_TARGET: tuple[str, int] | None = None
@@ -2660,7 +2705,12 @@ async def desktop_import_project(payload: DesktopProjectImportRequest, request: 
             loaded = import_svp(source, title=source.stem)
         else:
             raise HTTPException(422, f"unsupported desktop project import kind: {payload.kind}")
-        store.save(loaded)
+        validate_project_editing_invariants(loaded)
+        try:
+            store.save(loaded)
+        except OSError as exc:
+            _reraise_if_storage_os_error(exc)
+            raise
         return loaded
 
     try:
@@ -7333,7 +7383,12 @@ async def import_audio_clip(project_id: str, file: Annotated[UploadFile, File(..
 async def _run_sync_project_import(loader) -> dict[str, Any]:
     def _work() -> Project:
         loaded = loader()
-        store.save(loaded)
+        validate_project_editing_invariants(loaded)
+        try:
+            store.save(loaded)
+        except OSError as exc:
+            _reraise_if_storage_os_error(exc)
+            raise
         return loaded
 
     project = await asyncio.to_thread(_work)

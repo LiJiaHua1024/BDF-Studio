@@ -242,7 +242,7 @@ export default function SpeechStoryboard(props: Props) {
         setError('')
       }
     } catch (exc) {
-      if (!mountedRef.current || activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch || putSeq !== putSeqRef.current) return
+      if (!mountedRef.current || activeProjectIdRef.current !== projectId || projectEpochRef.current !== epoch || putSeq !== putSeqRef.current || localRevisionRef.current !== revision || Boolean(pendingSaveRef.current)) return
       const msg = readableError(exc)
       setSaveState('error')
       setSaveError(msg)

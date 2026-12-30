@@ -294,6 +294,10 @@ def _rule_based_english(word: str) -> list[str]:
             if i + 1 < len(word) and word[i + 1] == ch and ch in "bcdfgklmnprstvz":
                 i += 1
                 continue
+            if ch == "y" and not (i + 1 < len(word) and word[i + 1] in "aeiou"):
+                out.append("aɪ" if len(word) == 1 else ("i" if i == len(word) - 1 else "ɪ"))
+                i += 1
+                continue
             simple = {
                 "a": "æ", "e": "ɛ", "i": "ɪ", "o": "ɑ", "u": "ʌ", "y": "j",
                 "b": "b", "c": "k", "d": "d", "f": "f", "g": "g", "h": "h", "j": "dʒ",
@@ -304,15 +308,75 @@ def _rule_based_english(word: str) -> list[str]:
                 raise PhonemeError(f"unsupported English character '{ch}' in '{word}'")
             out.append(simple)
             i += 1
+    if out and not any(s != "y" and (_is_vowel(s) or s in _ARPABET_VOWELS) for s in out):
+        out.append("ə")
     return out
 
 
+_LATIN_SPECIAL_FOLD: dict[str, str] = {
+    "ß": "ss",
+    "ẞ": "SS",
+    "æ": "a",
+    "Æ": "A",
+    "œ": "e",
+    "Œ": "E",
+    "ø": "o",
+    "Ø": "O",
+    "ð": "th",
+    "Ð": "Th",
+    "þ": "th",
+    "Þ": "Th",
+    "đ": "d",
+    "Đ": "D",
+    "ł": "l",
+    "Ł": "L",
+    "ı": "i",
+}
+_ENGLISH_WORD_PATTERN = r"'*[A-Za-z]+(?:'[A-Za-z]+)*'*"
+
+
+def _fold_single_latin_extended_char(ch: str) -> str | None:
+    if "A" <= ch <= "Z" or "a" <= ch <= "z":
+        return ch
+    mapped = _LATIN_SPECIAL_FOLD.get(ch)
+    if mapped is not None:
+        return mapped
+    if not ("\u00c0" <= ch <= "\u024f" or "\u1e00" <= ch <= "\u1eff") or not ch.isalpha():
+        return None
+    decomposed = unicodedata.normalize("NFD", ch)
+    base = "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
+    if base and all("A" <= c <= "Z" or "a" <= c <= "z" for c in base):
+        return base
+    return None
+
+
+def is_latin_lyric_letter(ch: str) -> bool:
+    """Return True for ASCII or vetted Western Latin letters (excluding symbols/control chars)."""
+    return _fold_single_latin_extended_char(ch) is not None
+
+
+def fold_latin_lyric_text(text: str) -> str:
+    """Deterministically normalize curly apostrophes and vetted Latin diacritics to ASCII.
+
+    Non-Latin scripts, digits, symbols, quotes, and control characters are preserved
+    verbatim so downstream character whitelist validation rejects them cleanly.
+    """
+    raw = unicodedata.normalize("NFC", str(text or ""))
+    raw = raw.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
+    out: list[str] = []
+    for ch in raw:
+        folded = _fold_single_latin_extended_char(ch)
+        out.append(folded if folded is not None else ch)
+    return "".join(out)
+
+
 def english_tokens(text: str) -> list[PhonemeToken]:
-    normalized = str(text or "").replace("’", "'").replace("‘", "'")
-    remainder = re.sub(r"[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
+    normalized = fold_latin_lyric_text(text)
+    remainder = re.sub(rf"{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"English lyrics contain unsupported character '{remainder[0]}'")
-    words = re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)*", normalized.lower())
+    raw_words = re.findall(_ENGLISH_WORD_PATTERN, normalized.lower())
+    words = [w.strip("'") for w in raw_words if w.strip("'")]
     if not words:
         raise PhonemeError(f"no English words found in '{text}'")
     result: list[str] = []
@@ -644,13 +708,13 @@ def mixed_mandarin_english_tokens(text: str) -> list[PhonemeToken]:
     deliberately limited to Mandarin+English rather than pretending it can detect
     Cantonese from text alone.
     """
-    normalized = text.replace("\u2019", "'").replace("\u2018", "'")
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
+    normalized = fold_latin_lyric_text(text)
+    pieces = re.findall(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}", normalized)
     if not pieces:
         if re.search(r"[\u3040-\u30ff]", normalized):
             raise PhonemeError("Japanese script is not supported in mixed Mandarin/English mode; choose a supported explicit language instead of silent substitution")
         raise PhonemeError(f"no Mandarin or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
+    remainder = re.sub(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Mandarin/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[PhonemeToken] = []
@@ -666,13 +730,13 @@ def mixed_mandarin_english_tokens(text: str) -> list[PhonemeToken]:
 
 def mixed_cantonese_english_tokens(text: str) -> list[PhonemeToken]:
     """Tokenize explicit Cantonese Han units mixed with English words."""
-    normalized = text.replace("\u2019", "'").replace("\u2018", "'")
-    pieces = re.findall(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*", normalized)
+    normalized = fold_latin_lyric_text(text)
+    pieces = re.findall(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}", normalized)
     if not pieces:
         if re.search(r"[\u3040-\u30ff]", normalized):
             raise PhonemeError("Japanese script is not supported in mixed Cantonese/English mode")
         raise PhonemeError(f"no Cantonese or English lyric units found in '{text}'")
-    remainder = re.sub(r"[\u3400-\u9fff\uf900-\ufaff]+|[A-Za-z]+(?:'[A-Za-z]+)*|[\s，。！？、,.!?]+", "", normalized)
+    remainder = re.sub(rf"[\u3400-\u9fff\uf900-\ufaff]+|{_ENGLISH_WORD_PATTERN}|[\s，。！？、,.!?]+", "", normalized)
     if remainder:
         raise PhonemeError(f"mixed Cantonese/English lyrics contain unsupported character '{remainder[0]}'")
     tokens: list[PhonemeToken] = []

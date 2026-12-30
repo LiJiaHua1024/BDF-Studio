@@ -19,9 +19,11 @@ from bdf_studio.core.models import (
     Vibrato,
 )
 from bdf_studio.core.phonemes import (
+    _ORDERED_REST_LYRICS,
     PhonemeError,
     _is_vowel,
     build_timed_phonemes_from_symbols,
+    is_latin_lyric_letter,
     validate_phoneme_timing,
 )
 from bdf_studio.exporters.svp import UNITS_PER_TICK_AT_PPQ480
@@ -136,41 +138,81 @@ _VALID_TRACK_LANGUAGES = {"zh", "en", "ja", "yue", "mixed", "mixed-yue"}
 _JA_ONLY_PHONEMES = {"cl", "N", "ky", "gy", "sy", "zy", "ty", "dy", "ny", "hy", "by", "py", "my", "ry"}
 
 
-def _parse_svp_language(main_ref: dict[str, Any]) -> str | None:
+def _parse_svp_explicit_language(main_ref: dict[str, Any]) -> str | None:
+    """Extract explicit track/BDF language overrides (excluding voicebank catalog defaults)."""
     db = main_ref.get("database") if isinstance(main_ref.get("database"), dict) else {}
     voice = main_ref.get("voice") if isinstance(main_ref.get("voice"), dict) else {}
     bdf_lang = str(db.get("bdfLanguage") or "").strip().lower()
     if bdf_lang in _VALID_TRACK_LANGUAGES:
         return bdf_lang
-    for candidate in (
-        db.get("languageOverride"),
-        db.get("language"),
-        voice.get("languageOverride"),
-        voice.get("language"),
-    ):
+    for candidate in (db.get("languageOverride"), voice.get("languageOverride")):
         mapped = _SVP_LANG_ALIAS.get(str(candidate or "").strip().lower())
         if mapped:
             return mapped
-    phoneset = str(db.get("phoneset") or db.get("phonesetOverride") or "").strip().lower()
+    phoneset_override = str(db.get("phonesetOverride") or voice.get("phonesetOverride") or "").strip().lower()
+    return _SVP_PHONESET_LANG.get(phoneset_override)
+
+
+def _parse_svp_database_language(main_ref: dict[str, Any]) -> str | None:
+    """Extract the voicebank's native catalog default language (fallback when lyrics do not decide)."""
+    db = main_ref.get("database") if isinstance(main_ref.get("database"), dict) else {}
+    voice = main_ref.get("voice") if isinstance(main_ref.get("voice"), dict) else {}
+    for candidate in (db.get("language"), voice.get("language")):
+        mapped = _SVP_LANG_ALIAS.get(str(candidate or "").strip().lower())
+        if mapped:
+            return mapped
+    phoneset = str(db.get("phoneset") or "").strip().lower()
     return _SVP_PHONESET_LANG.get(phoneset)
 
 
-def _detect_track_language(notes: list[Note]) -> str:
-    joined = "".join(n.lyric or "" for n in notes)
+def _parse_svp_note_language_override(attrs: dict[str, Any]) -> str | None:
+    mapped = _SVP_LANG_ALIAS.get(str(attrs.get("languageOverride") or "").strip().lower())
+    if mapped:
+        return mapped
+    phoneset_override = str(attrs.get("phonesetOverride") or "").strip().lower()
+    return _SVP_PHONESET_LANG.get(phoneset_override)
+
+
+def _detect_track_language(notes: list[Note], *, db_default: str | None = None) -> str:
+    sung_notes = [
+        n for n in notes
+        if (n.lyric or "").strip() and (n.lyric or "").strip().lower() not in _ORDERED_REST_LYRICS and (n.lyric or "").strip() not in {"-", "+"}
+    ]
+    joined = "".join(n.lyric or "" for n in sung_notes)
     has_kana = any("\u3040" <= ch <= "\u30ff" for ch in joined)
-    has_han = any("\u3400" <= ch <= "\u9fff" for ch in joined)
-    has_latin = any("a" <= ch.lower() <= "z" for ch in joined)
+    has_han = any("\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in joined)
+    has_latin = any(is_latin_lyric_letter(ch) for ch in joined)
     if has_kana:
         return "ja"
     if has_latin and not has_han:
         return "en"
     if has_han and has_latin:
-        return "mixed"
+        return "mixed-yue" if db_default == "yue" else "mixed"
     if has_han:
-        phoneme_tokens = {p.symbol for n in notes for p in n.phonemes if p.symbol}
+        phoneme_tokens = {p.symbol for n in sung_notes for p in n.phonemes if p.symbol}
         if phoneme_tokens & _JA_ONLY_PHONEMES:
             return "ja"
-    return "zh"
+        if db_default == "yue":
+            return "yue"
+        return "zh"
+    return db_default or "zh"
+
+
+def _resolve_svp_track_language(main_ref: dict[str, Any], notes: list[Note]) -> str:
+    explicit = _parse_svp_explicit_language(main_ref)
+    if explicit:
+        return explicit
+    db_default = _parse_svp_database_language(main_ref)
+    sung_notes = [
+        n for n in notes
+        if (n.lyric or "").strip() and (n.lyric or "").strip().lower() not in _ORDERED_REST_LYRICS and (n.lyric or "").strip() not in {"-", "+"}
+    ]
+    if not sung_notes:
+        return db_default or "zh"
+    note_overrides = {n.language for n in sung_notes if n.language in _VALID_TRACK_LANGUAGES}
+    if len(note_overrides) == 1:
+        return next(iter(note_overrides))
+    return _detect_track_language(notes, db_default=db_default)
 
 
 MAX_SVP_FILE_BYTES = 64 * 1024 * 1024
@@ -297,6 +339,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
                     duration_ticks=dur_ticks,
                     pitch=pitch,
                     lyric=lyric,
+                    language=_parse_svp_note_language_override(attrs),
                     vibrato=vibrato,
                 )
                 ph_str = str(rn.get("phonemes") or "").strip()
@@ -376,7 +419,7 @@ def import_svp(path: Path, title: str | None = None) -> Project:
             color=_hex_color(rt.get("dispColor")),
             voice_id="zero-shot-reference",
             openutau_singer=db_name,
-            language=_parse_svp_language(main_ref) or (_detect_track_language(notes) if notes else "zh"),
+            language=_resolve_svp_track_language(main_ref, notes),
             mute=_bool(mixer.get("mute", False), "mixer.mute"),
             solo=_bool(mixer.get("solo", False), "mixer.solo"),
             volume=vol,

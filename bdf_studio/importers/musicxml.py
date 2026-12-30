@@ -22,6 +22,7 @@ from bdf_studio.core.models import (
     Track,
     TrackType,
 )
+from bdf_studio.core.phonemes import _ORDERED_REST_LYRICS, is_latin_lyric_letter
 
 _STEP_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 MAX_MXL_MEMBERS = 256
@@ -230,11 +231,17 @@ def _pitch_value(note: ET.Element) -> int:
     return midi
 
 
+def _normalize_musicxml_lyric_text(raw: str) -> str:
+    cleaned = re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", str(raw or ""))
+    cleaned = cleaned.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _lyric_texts(note: ET.Element) -> dict[str, str]:
     texts: dict[str, str] = {}
     for index, lyric in enumerate(_children(note, "lyric"), 1):
         verse = lyric.attrib.get("number") or lyric.attrib.get("name") or str(index)
-        text = _text(lyric, "text")
+        text = _normalize_musicxml_lyric_text(_text(lyric, "text"))
         if text:
             texts[str(verse)] = text
     return texts
@@ -356,7 +363,7 @@ def _infer_vocal_language(events: list[_RawMusicNote]) -> str:
     if any("\u3040" <= char <= "\u30ff" for char in text):
         return "ja"
     has_cjk = any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text)
-    has_latin = any(("A" <= char <= "Z") or ("a" <= char <= "z") for char in text)
+    has_latin = any(is_latin_lyric_letter(char) for char in text)
     if has_cjk and has_latin:
         return "mixed"
     if has_cjk:
@@ -402,7 +409,9 @@ def _monophonic_vocal_notes(events: list[_RawMusicNote]) -> list[Note]:
             # continuations rather than impossible simultaneous vocal syllables.
             note.lyric = "-"
         lyric = note.lyric.strip()
-        if lyric and lyric != "-":
+        if lyric.lower() in _ORDERED_REST_LYRICS:
+            has_sung_antecedent = False
+        elif lyric not in {"-", "+"}:
             has_sung_antecedent = True
     return notes
 

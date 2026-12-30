@@ -343,10 +343,10 @@ def test_child_g2p_02_03_05_06_phonemes_classification_timing_english_and_japane
     for phrase in ("don't", "I'm", "it's", "don’t"):
         assert any(tok.is_vowel for tok in english_tokens(phrase))
     monkeypatch.setattr("bdf_studio.core.phonemes._cmudict", lambda: None)
-    for phrase in ("don't", "I'm", "it's", "cat"):
+    for phrase in ("don't", "I'm", "it's", "cat", "café", "Hügel"):
         toks = english_tokens(phrase)
         assert any(tok.is_vowel for tok in toks)
-    for bad in ("hello 123", "hello 你好", "café", "'"):
+    for bad in ("hello 123", "hello 你好", "hello Привет", "'"):
         with pytest.raises(PhonemeError):
             english_tokens(bad)
 
