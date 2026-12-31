@@ -87,7 +87,7 @@ export default function LatencyCalibrationWizard(props: Props) {
 
   const describeError = (captureError: any): string => {
     const name = String(captureError?.name || '')
-    if (name === 'NotAllowedError') return t('Microphone permission was denied. Allow microphone access for this site, then retry the calibration.')
+    if (name === 'NotAllowedError') return t('Microphone permission was denied. Allow microphone access in system settings, then retry the calibration.')
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return t('No microphone input device was found for acoustic latency calibration.')
     if (name === 'NotReadableError' || name === 'AbortError') return t('The selected microphone could not be read. Check whether another application is using it, then retry.')
     if (name === 'OverconstrainedError') return t('The selected input device or channel is unavailable for raw calibration capture.')
@@ -136,12 +136,12 @@ export default function LatencyCalibrationWizard(props: Props) {
     setMeasurement(null)
     setApplied(false)
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError(t('This browser does not expose microphone input for acoustic latency calibration'))
+      setError(t('This environment does not expose microphone input for acoustic latency calibration'))
       return
     }
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
     if (!AudioContextClass) {
-      setError(t('This browser does not expose WebAudio for acoustic latency calibration'))
+      setError(t('This environment does not expose WebAudio for acoustic latency calibration'))
       return
     }
 
@@ -207,7 +207,7 @@ export default function LatencyCalibrationWizard(props: Props) {
     try {
       ctx = new AudioContextClass() as AudioContext
       void ctx.resume().catch(() => {})
-      if (!ctx.audioWorklet?.addModule) throw new Error(t('This browser does not expose AudioWorklet capture for acoustic latency calibration'))
+      if (!ctx.audioWorklet?.addModule) throw new Error(t('This environment does not expose AudioWorklet capture for acoustic latency calibration'))
       const frames = calibrationCaptureFrames(ctx.sampleRate)
       await ctx.audioWorklet.addModule('/latency-capture-worklet.js')
       if (!active() || !ctx) return

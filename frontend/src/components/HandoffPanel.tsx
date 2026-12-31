@@ -385,7 +385,7 @@ function HandoffPanel(props: Props) {
   const recentEvents = (status?.events || []).slice().reverse().slice(0, 4)
   const recentHotfolder = (status?.recent_hotfolder || []).slice().reverse().slice(0, 4)
   const handoffEnabled = Boolean(settings?.enabled)
-  const panelOpen = expanded || handoffEnabled
+  const panelOpen = expanded
   const handoffReady = Boolean(handoffEnabled && status?.directory_valid)
   const desktopNative = isDesktopWebView()
   const isWindowsHost = typeof navigator !== 'undefined' && /win/i.test(navigator.platform || navigator.userAgent || '')

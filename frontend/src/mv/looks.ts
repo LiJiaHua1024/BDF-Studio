@@ -138,10 +138,35 @@ export interface Entry {
   card: boolean
 }
 
+function tokenizeTitleWords(title: string) {
+  const tokens: { text: string; start: number; end: number; pitch: number; space: boolean }[] = []
+  let buffer = ''
+  let pendingSpace = false
+  const flush = () => {
+    if (!buffer) return
+    tokens.push({ text: buffer, start: -10, end: -9, pitch: 60, space: pendingSpace && tokens.length > 0 })
+    buffer = ''
+    pendingSpace = false
+  }
+  for (const ch of Array.from(title)) {
+    if (/\s/.test(ch)) {
+      flush()
+      if (tokens.length > 0) pendingSpace = true
+    } else if (isWide(ch)) {
+      flush()
+      tokens.push({ text: ch, start: -10, end: -9, pitch: 60, space: pendingSpace && tokens.length > 0 })
+      pendingSpace = false
+    } else {
+      buffer += ch
+    }
+  }
+  flush()
+  return tokens
+}
+
 function titleLine(title: string, index: number): MvLine {
   // Timed in the past so its characters count as sung.
-  const word = (text: string, space: boolean) => ({ text, start: -10, end: -9, pitch: 60, space })
-  const words = isWide(title[0] ?? '') ? Array.from(title.replace(/\s+/g, '')).map(ch => word(ch, false)) : title.split(/\s+/).map((part, i) => word(part, i > 0))
+  const words = tokenizeTitleWords(title)
   return { start: -10, end: -9, text: title, words, track: '__title', role: 'lead', index }
 }
 

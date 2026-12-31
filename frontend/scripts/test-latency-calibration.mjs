@@ -193,7 +193,7 @@ test('the supported compensation boundary accepts 500 ms but rejects 501 ms with
 test('wizard transport worklet and bilingual safety wiring are structurally present', () => {
   const wizard = read('../src/components/LatencyCalibrationWizard.tsx')
   for (const pattern of [
-    /Microphone permission was denied\. Allow microphone access for this site, then retry the calibration\./,
+    /Microphone permission was denied\. Allow microphone access in system settings, then retry the calibration\./,
     /The selected input device or channel is unavailable for raw calibration capture\./,
     /echoCancellation: false/,
     /noiseSuppression: false/,

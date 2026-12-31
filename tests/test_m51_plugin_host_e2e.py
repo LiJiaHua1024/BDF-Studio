@@ -111,7 +111,7 @@ def test_m51_missing_optional_host_browser_guidance(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
-                page = browser.new_page(viewport={"width": 1240, "height": 840})
+                page = browser.new_page(viewport={"width": 1240, "height": 840}, locale="en-US")
                 page.goto(f"{base}/?m51-missing={time.time()}", wait_until="networkidle")
                 page.wait_for_selector(".track-card, .mixer-toggle", timeout=5000)
                 open_master_fx(page)
@@ -153,7 +153,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
-                page = browser.new_page(viewport={"width": 1100, "height": 780})
+                page = browser.new_page(viewport={"width": 1100, "height": 780}, locale="en-US")
                 console_errors = []
                 failed_responses = []
                 page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
@@ -178,7 +178,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
                 page.wait_for_selector(".fx-library-modal", state="detached", timeout=12000)
                 page.wait_for_selector(".external-plugin-band", timeout=6000)
                 assert "BDF Studio Test Gain" in page.locator(".mixer-fx-drawer").inner_text()
-                assert "Realtime preview honestly bypasses" in page.locator(".external-plugin-realtime-note").inner_text()
+                assert "Offline render only" in page.locator(".external-plugin-realtime-note").inner_text()
                 saved = wait_project_state(
                     base,
                     project_id,
@@ -207,7 +207,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
                     lambda payload: payload if payload.get("master_effects") and abs(payload["master_effects"][0]["external_plugin"]["parameters"].get("gain", 0) - 1.25) < 1e-6 else None,
                     timeout=9,
                 )
-                assert "1.25" in page.locator(".external-plugin-param[data-plugin-parameter='gain']").inner_text()
+                assert page.locator(".external-plugin-param[data-plugin-parameter='gain'] input[aria-label='Gain value']").input_value() == "1.25"
 
                 undo.click()
                 wait_project_state(
@@ -237,7 +237,7 @@ def test_m51_fixture_plugin_scan_mount_parameters_undo_and_persistence(tmp_path)
 
                 page.locator(".lang-toggle").click()
                 page.wait_for_function("document.documentElement.lang === 'zh-CN'", timeout=5000)
-                assert "实时预览会明确旁通此原生插件" in page.locator(".external-plugin-realtime-note").inner_text()
+                assert "仅离线渲染：冻结与导出时生效。" in page.locator(".external-plugin-realtime-note").inner_text()
                 page.locator(".insert-library").click()
                 page.wait_for_selector(".fx-library-modal", timeout=5000)
                 page.locator(".fx-library-tabs button", has_text="原生插件").click()

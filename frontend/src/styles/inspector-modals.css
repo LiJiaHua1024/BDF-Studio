@@ -109,8 +109,6 @@
 .video-export-editor label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #aeb8cc; font-size: 10px; }
 .video-export-editor .video-export-button { text-align: center; border-color: #7558c9; background: linear-gradient(180deg, #35215e, #211638); }
 .video-composer { margin-top: 8px; padding-top: 7px; border-top: 1px solid #29334a; color: #dce7f8; font-size: 11px; }
-.video-composer-toolbar button { background: #0b101a; color: #e8f2ff; border: 1px solid #354158; border-radius: 5px; min-height: 24px; font-size: 10px; }
-.video-composer-toolbar button { width: 25px; cursor: pointer; }
 .video-composer-prompt { box-sizing: border-box; width: 100%; height: 54px; resize: vertical; margin-top: 7px; background: #080d16; color: #eef7ff; border: 1px solid #344058; border-radius: 6px; padding: 7px; font: inherit; font-size: 11px; }
 .video-composer .video-composer-generate { border-color: #7558c9; background: linear-gradient(180deg, #35215e, #211638); color: #f1eaff; }
 .unison-preset-save-grid input { min-width: 0; height: 27px; box-sizing: border-box; border: 1px solid #333c56; border-radius: 5px; background: #101522; color: #e7edff; padding: 0 6px; font-size: 10px; }
@@ -405,9 +403,7 @@
 
 .unison-panel,
 .add-layer-panel,
-.inspire-me-panel,
-.sound-generator-panel,
-.speech-generator-panel {
+.inspire-me-panel {
   border: 1px solid var(--bdf-border-subtle);
   border-radius: var(--bdf-radius-md);
   background: rgba(20, 22, 27, 0.65);
@@ -741,21 +737,6 @@
 
 .video-composer {
   border-top-color: var(--bdf-border-subtle);
-}
-
-.video-composer-toolbar .bdf-select {
-  height: 24px;
-  min-width: 112px;
-  max-width: 178px;
-}
-
-.video-composer-toolbar button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bdf-bg-surface);
-  border: 1px solid var(--bdf-border-default);
-  color: var(--bdf-text-primary);
 }
 
 .video-composer-history-wrap {
@@ -1860,6 +1841,8 @@
   padding: 4px 0;
 }
 .speech-script-import textarea {
+  width: 100%;
+  box-sizing: border-box;
   margin-top: 6px;
 }
 .sound-examples {
@@ -2148,6 +2131,10 @@
   padding: 4px 6px;
   font-size: 11px;
 }
+.flash-import-row input {
+  flex: 1 1 180px;
+  min-width: 150px;
+}
 
 .flash-inline-input input,
 .flash-retake-group input {
@@ -2366,7 +2353,7 @@
 @keyframes mv-spin { to { transform: rotate(360deg); } }
 .mv-archetypes {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 .mv-archetypes button,
@@ -2393,6 +2380,7 @@
 .mv-action {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   flex: 0 0 auto;
 }
@@ -2403,15 +2391,28 @@
   flex-wrap: wrap;
 }
 .mv-row .bdf-segmented { flex: 1 1 auto; }
+.mv-cover-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.mv-actions-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
 .mv-cover {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
-  flex: 1 1 140px;
+  flex: 1 1 auto;
   color: var(--bdf-text-muted);
 }
-.mv-cover > :not(svg):not(button) { min-width: 0; flex: 1 1 auto; }
+.mv-cover > :not(button) { min-width: 0; flex: 1 1 auto; }
+.mv-cover .bdf-file-trigger-btn { width: 100%; justify-content: center; }
 .mv-settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

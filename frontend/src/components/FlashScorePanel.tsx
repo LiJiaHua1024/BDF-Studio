@@ -757,7 +757,7 @@ export default function FlashScorePanel(props: Props) {
     : t('Local ACE Music Flash service is not running.')
   const techDetailText = status?.available
     ? `${status.base_url || ''} (v${status.version || '?'}, ${status.flash_precision || status.lm_backend || (status.audio_backend && status.audio_device ? `${status.audio_backend}/${status.audio_device}` : status.audio_backend || 'local')})`
-    : t('Default local service endpoint: 127.0.0.1:23765–23784. Start acemusic service locally (staged mode recommended on 16 GB GPUs).')
+    : t('Default local service endpoint: 127.0.0.1:23765–23784. Start ACE Music service locally (staged mode recommended on 16 GB GPUs).')
   const requestClose = useCallback(() => {
     if (abcDirtyRef.current || lyricsDirtyRef.current) {
       void dawConfirm(t('Discard unsaved Flash score or lyrics edits?'), { danger: true }).then(confirmed => {
@@ -780,7 +780,7 @@ export default function FlashScorePanel(props: Props) {
         <div className="flash-status-head">
           <div className="flash-status-title">
             <Zap size={12} aria-hidden="true" />
-            <strong>{t('Local acemusic service')}</strong>
+            <strong>{t('Local ACE Music service')}</strong>
             <span className={`sys-diag-status-chip ${statusChipClass}`}>
               {!status?.available
                 ? t('Offline')
@@ -903,7 +903,14 @@ export default function FlashScorePanel(props: Props) {
                             notes: abcMeta.note_count,
                             chords: abcMeta.chord_count,
                             bpm: abcMeta.bpm,
-                            key: abcMeta.keyscale,
+                            key: (() => {
+                              const rawKey = String(abcMeta.keyscale || '').trim()
+                              const match = rawKey.match(/^([A-G](?:#|b)?)\s+(major|minor)$/i)
+                              if (!match) return rawKey
+                              return match[2].toLowerCase() === 'minor'
+                                ? t('{note} minor', { note: match[1] })
+                                : t('{note} major', { note: match[1] })
+                            })(),
                           })}
                         </span>
                       ) : (

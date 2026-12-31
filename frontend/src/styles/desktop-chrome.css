@@ -131,6 +131,37 @@
   .desktop-window-title {
     max-width: 150px;
   }
+  .transport-bar.is-frameless-desktop .desktop-window-title {
+    display: none;
+  }
+  .transport-bar.is-frameless-desktop .desktop-window-brand {
+    padding-right: 1px;
+  }
+  .transport-bar.is-frameless-desktop .title-input {
+    min-width: 64px;
+    max-width: 112px;
+  }
+  .transport-bar.is-frameless-desktop .lang-label,
+  .transport-bar.is-frameless-desktop .import-menu-button .btn-label,
+  .transport-bar.is-frameless-desktop .export-drawer-button .btn-label,
+  .transport-bar.is-frameless-desktop .studio-drawer-toggle .btn-label {
+    display: none;
+  }
+  .transport-bar.is-frameless-desktop .lang-toggle,
+  .transport-bar.is-frameless-desktop .import-menu-button,
+  .transport-bar.is-frameless-desktop .export-drawer-button,
+  .transport-bar.is-frameless-desktop .studio-drawer-toggle {
+    width: 26px;
+    min-width: 26px;
+    padding: 0;
+  }
+  .transport-bar.is-frameless-desktop .transport-loudness-pill {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .transport-bar.is-frameless-desktop .transport-loudness-value {
+    min-width: 0;
+  }
 }
 
 @media (max-width: 1240px) {
@@ -148,9 +179,6 @@
     width: 26px;
     min-width: 26px;
     padding: 0;
-  }
-  .transport-bar.is-frameless-desktop .desktop-window-title {
-    max-width: 106px;
   }
   .transport-bar.is-frameless-desktop .desktop-window-drag-fill {
     min-width: 8px;
@@ -172,4 +200,21 @@
   .transport-bar.is-frameless-desktop .desktop-window-control {
     width: 25px;
   }
+}
+
+/* CSS zoom effective-viewport breakpoints (mirror @media rules when root zoom > 1) */
+html[data-zoom-w~="1180"] .transport-bar.is-frameless-desktop .desktop-window-title,
+html[data-zoom-w~="980"] .transport-bar.is-frameless-desktop .desktop-window-title {
+  display: none;
+}
+html[data-zoom-w~="980"] .transport-bar.is-frameless-desktop .title-input,
+html[data-zoom-w~="980"] .transport-bar .transport-loudness-pill {
+  display: none;
+}
+html[data-zoom-w~="980"] .transport-bar.is-frameless-desktop .desktop-window-controls {
+  gap: 0;
+  margin-left: 2px;
+}
+html[data-zoom-w~="980"] .transport-bar.is-frameless-desktop .desktop-window-control {
+  width: 26px;
 }

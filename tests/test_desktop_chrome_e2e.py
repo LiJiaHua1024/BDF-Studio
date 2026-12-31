@@ -222,7 +222,20 @@ def test_frameless_desktop_chrome_controls_and_compact_layout(tmp_path):
                 })()""")
                 assert wide_geometry["visible"] is True, wide_geometry
                 assert wide_geometry["pillRight"] < wide_geometry["centerLeft"], wide_geometry
-                wide_loudness.set_viewport_size({"width": 1859, "height": 900})
+                wide_loudness.set_viewport_size({"width": 1280, "height": 900})
+                wide_loudness.wait_for_timeout(150)
+                compact_geometry = wide_loudness.evaluate("""(() => {
+                  const pill = document.querySelector('.transport-loudness-pill')
+                  const center = document.querySelector('.transport-center')
+                  return {
+                    visible: Boolean(pill && getComputedStyle(pill).display !== 'none' && pill.getBoundingClientRect().width > 0),
+                    pillRight: pill ? pill.getBoundingClientRect().right : 0,
+                    centerLeft: center ? center.getBoundingClientRect().left : 0,
+                  }
+                })()""")
+                assert compact_geometry["visible"] is True, compact_geometry
+                assert compact_geometry["pillRight"] < compact_geometry["centerLeft"], compact_geometry
+                wide_loudness.set_viewport_size({"width": 1200, "height": 900})
                 wide_loudness.wait_for_timeout(150)
                 assert not wide_loudness.locator(".transport-loudness-pill").is_visible()
                 wide_loudness.close()
@@ -383,7 +396,7 @@ def test_desktop_transport_project_import_uses_native_open_dialog(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
-                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
                 page.add_init_script(native_mock)
                 import_requests = []
 
@@ -446,7 +459,7 @@ def test_desktop_export_button_uses_native_save_dialog_and_reveal(tmp_path):
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
-                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
                 page.add_init_script(native_mock)
                 export_requests = []
 
@@ -515,7 +528,7 @@ def test_desktop_template_package_import_export_use_native_dialogs_and_token(tmp
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
             try:
-                page = browser.new_page(viewport={"width": 1400, "height": 900})
+                page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
                 page.add_init_script(native_mock)
                 export_requests = []
                 import_requests = []

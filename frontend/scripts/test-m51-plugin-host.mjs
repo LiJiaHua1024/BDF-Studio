@@ -59,7 +59,7 @@ test('native insert editor uses real metadata controls and explicitly bypasses r
   for (const pattern of [
     'function ExternalPluginEffectControls',
     'data-plugin-parameter',
-    'Realtime preview honestly bypasses this native insert because WebAudio cannot execute VST3/AU code. Freeze and offline export render the real plugin; Bounce keeps it editable downstream.',
+    'Offline render only: applied during Freeze and export.',
     'parameter.default_value',
     'parameter.minimum',
     'parameter.maximum',
@@ -85,7 +85,7 @@ test('plugin browser controls are styled without horizontal overflow and bilingu
   for (const pattern of ['.plugin-browser', '.plugin-scan-controls', '.plugin-card', '.external-plugin-realtime-note', '.external-plugin-param', 'overflow-wrap: anywhere']) {
     assert.ok(styles.includes(pattern), `styles.css missing ${pattern}`)
   }
-  for (const key of ['Native Plugins', 'Scan default folders', 'Realtime preview honestly bypasses this native insert because WebAudio cannot execute VST3/AU code. Freeze and offline export render the real plugin; Bounce keeps it editable downstream.', 'Instrument plugins require MIDI routing and cannot be inserted yet.']) {
+  for (const key of ['Native Plugins', 'Scan default folders', 'Offline render only: applied during Freeze and export.', 'Instrument plugins require MIDI routing and cannot be inserted yet.']) {
     assert.ok(zh.includes(`'${key}':`), `zh-CN missing ${key}`)
   }
   assert.ok(packageJson.includes('test-m51-plugin-host.mjs'), 'package.json must run the M5.1 structural test')

@@ -139,3 +139,28 @@ export function normalizeMvScene(raw: unknown): MvScene {
   if (!Array.isArray(merged.colors)) merged.colors = []
   return merged
 }
+
+/** Mirror bdf_studio/core/mv_scene.py::_legacy_scene so preview matches export before server round-trip. */
+export function migrateLegacyKaraokeStyle(raw: unknown): MvScene {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_MV_SCENE }
+  const data = raw as Record<string, unknown>
+  const template = String(data.scene_template || '')
+  const map: Record<string, MvArchetype> = {
+    'minimal-focus': 'cinema',
+    'minimal-lyric-card': 'cinema',
+    'broadcast-clean': 'cinema',
+    'vinyl-spectrum': 'vinyl',
+    'vertical-karaoke': 'portrait',
+    'live-stage-pulse': 'kinetic',
+  }
+  const archetype: MvArchetype = map[template] ?? 'cover_lyrics'
+  const aspect: MvAspect = String(data.aspect_ratio) === '9:16' || archetype === 'portrait' ? '9:16' : '16:9'
+  const showTitle = typeof data.show_title === 'boolean' ? data.show_title : true
+  return { ...DEFAULT_MV_SCENE, archetype, aspect, show_title: showTitle }
+}
+
+export function resolveProjectMvScene(metadata: Record<string, unknown> | undefined | null): MvScene {
+  if (metadata?.mv && typeof metadata.mv === 'object') return normalizeMvScene(metadata.mv)
+  if (metadata?.karaoke_style && typeof metadata.karaoke_style === 'object') return migrateLegacyKaraokeStyle(metadata.karaoke_style)
+  return { ...DEFAULT_MV_SCENE }
+}

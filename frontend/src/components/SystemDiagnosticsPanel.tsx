@@ -950,7 +950,6 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
               </div>
               <div className="sys-diag-tags">
                 <span className={`sys-diag-tag ${data.ffmpeg.has_rubberband ? 'is-ok' : 'is-err'}`}>librubberband</span>
-                <span className={`sys-diag-tag ${data.ffmpeg.has_subtitles ? 'is-ok' : 'is-err'}`}>libass</span>
               </div>
             </div>
 

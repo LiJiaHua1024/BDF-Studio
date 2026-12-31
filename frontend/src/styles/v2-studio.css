@@ -1445,8 +1445,9 @@
 }
 
 .mixer-panel.v2-mixer-panel .mixer-pan-bar {
-  width: 48px;
-  flex: none;
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .mixer-panel.v2-mixer-panel .mixer-pan-bar .bdf-slider-track-wrap {
@@ -3424,6 +3425,8 @@
 .v2-audio-inline-val .audio-knob-unit {
   font-size: 8.5px;
   color: #7c8392;
+  white-space: nowrap;
+  flex: none;
 }
 
 .v2-audio-inline-val button.v2-audio-micro-apply {
@@ -3723,12 +3726,9 @@
 .studio-drawer-overlay .unison-preset-row,
 .studio-drawer-overlay .lyric-correction-row,
 .studio-drawer-overlay .video-export-editor,
-.studio-drawer-overlay .karaoke-style-editor,
 .studio-drawer-overlay .unison-panel,
 .studio-drawer-overlay .add-layer-panel,
-.studio-drawer-overlay .inspire-me-panel,
-.studio-drawer-overlay .sound-generator-panel,
-.studio-drawer-overlay .speech-generator-panel {
+.studio-drawer-overlay .inspire-me-panel {
   background: #1a1c21;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
@@ -3736,7 +3736,6 @@
 
 .studio-drawer-overlay .instrument-chip,
 .studio-drawer-overlay .bgm-track-chip,
-.studio-drawer-overlay .karaoke-template-row button,
 .studio-drawer-overlay .export-button,
 .studio-drawer-overlay .voice-actions button,
 .studio-drawer-overlay .media-actions button {
@@ -3747,7 +3746,6 @@
 
 .studio-drawer-overlay .instrument-chip:hover,
 .studio-drawer-overlay .bgm-track-chip:hover,
-.studio-drawer-overlay .karaoke-template-row button:hover,
 .studio-drawer-overlay .export-button:hover {
   background: #252831;
   border-color: rgba(255, 255, 255, 0.16);
@@ -3755,33 +3753,10 @@
 }
 
 .studio-drawer-overlay .instrument-chip.active,
-.studio-drawer-overlay .bgm-track-chip.active,
-.studio-drawer-overlay .karaoke-template-row button.active {
+.studio-drawer-overlay .bgm-track-chip.active {
   background: rgba(0, 200, 255, 0.22);
   border-color: rgba(0, 200, 255, 0.55);
   color: #ffffff;
-}
-
-.studio-drawer-overlay .karaoke-style-editor input[type="color"] {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 24px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
-  background: #0f1014;
-  overflow: hidden;
-  cursor: pointer;
-}
-
-.studio-drawer-overlay .karaoke-style-editor input[type="color"]::-webkit-color-swatch-wrapper {
-  padding: 2px;
-}
-
-.studio-drawer-overlay .karaoke-style-editor input[type="color"]::-webkit-color-swatch {
-  border: 0;
-  border-radius: 4px;
 }
 
 .track-list.v2-track-rail .voice-library-popover {
@@ -6024,7 +5999,6 @@
 
 /* Modal-scoped & Export-tab DawCheckbox -> unified dark minimalist DAW Toggle switch */
 .bdf-modal .bdf-checkbox,
-.karaoke-style-editor .bdf-checkbox,
 .ufdata-export-options .bdf-checkbox,
 .video-export-copy.bdf-checkbox,
 .sys-install-mirror-toggle.bdf-checkbox {
@@ -6039,7 +6013,6 @@
 }
 
 .bdf-modal .bdf-checkbox:hover:not(.disabled),
-.karaoke-style-editor .bdf-checkbox:hover:not(.disabled),
 .ufdata-export-options .bdf-checkbox:hover:not(.disabled),
 .video-export-copy.bdf-checkbox:hover:not(.disabled),
 .sys-install-mirror-toggle.bdf-checkbox:hover:not(.disabled) {
@@ -6047,7 +6020,6 @@
 }
 
 .bdf-modal .bdf-checkbox-control,
-.karaoke-style-editor .bdf-checkbox-control,
 .ufdata-export-options .bdf-checkbox-control,
 .video-export-copy.bdf-checkbox .bdf-checkbox-control,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-control {
@@ -6058,7 +6030,6 @@
 
 .bdf-modal .bdf-checkbox > input.bdf-checkbox-native,
 .bdf-modal .add-layer-context-toggle > input,
-.karaoke-style-editor .bdf-checkbox > input.bdf-checkbox-native,
 .ufdata-export-options .bdf-checkbox > input.bdf-checkbox-native,
 .video-export-copy.bdf-checkbox > input.bdf-checkbox-native,
 .sys-install-mirror-toggle.bdf-checkbox > input.bdf-checkbox-native {
@@ -6075,7 +6046,6 @@
 }
 
 .bdf-modal .bdf-checkbox-box,
-.karaoke-style-editor .bdf-checkbox-box,
 .ufdata-export-options .bdf-checkbox-box,
 .video-export-copy.bdf-checkbox .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-box {
@@ -6090,7 +6060,6 @@
 }
 
 .bdf-modal .bdf-checkbox-box svg,
-.karaoke-style-editor .bdf-checkbox-box svg,
 .ufdata-export-options .bdf-checkbox-box svg,
 .video-export-copy.bdf-checkbox .bdf-checkbox-box svg,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-box svg {
@@ -6098,7 +6067,6 @@
 }
 
 .bdf-modal .bdf-checkbox-box::before,
-.karaoke-style-editor .bdf-checkbox-box::before,
 .ufdata-export-options .bdf-checkbox-box::before,
 .video-export-copy.bdf-checkbox .bdf-checkbox-box::before,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-box::before {
@@ -6114,7 +6082,6 @@
 }
 
 .bdf-modal .bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
-.karaoke-style-editor .bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
 .ufdata-export-options .bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
 .video-export-copy.bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox:hover:not(.disabled) .bdf-checkbox-box {
@@ -6122,7 +6089,6 @@
 }
 
 .bdf-modal .bdf-checkbox.checked .bdf-checkbox-box,
-.karaoke-style-editor .bdf-checkbox.checked .bdf-checkbox-box,
 .ufdata-export-options .bdf-checkbox.checked .bdf-checkbox-box,
 .video-export-copy.bdf-checkbox.checked .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox.checked .bdf-checkbox-box {
@@ -6132,7 +6098,6 @@
 }
 
 .bdf-modal .bdf-checkbox.checked .bdf-checkbox-box::before,
-.karaoke-style-editor .bdf-checkbox.checked .bdf-checkbox-box::before,
 .ufdata-export-options .bdf-checkbox.checked .bdf-checkbox-box::before,
 .video-export-copy.bdf-checkbox.checked .bdf-checkbox-box::before,
 .sys-install-mirror-toggle.bdf-checkbox.checked .bdf-checkbox-box::before {
@@ -6142,7 +6107,6 @@
 }
 
 .bdf-modal .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
-.karaoke-style-editor .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
 .ufdata-export-options .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
 .video-export-copy.bdf-checkbox .bdf-checkbox-native:focus-visible + .bdf-checkbox-box,
 .sys-install-mirror-toggle.bdf-checkbox .bdf-checkbox-native:focus-visible + .bdf-checkbox-box {
@@ -8096,12 +8060,12 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 }
 
 /* --- 9. Compact Loudness Pill Visible at 1280px (Curated #2) --- */
-.transport-bar .loudness-pill {
+.transport-bar .transport-loudness-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 6px;
   border: 1px solid var(--bdf-border-subtle);
   background: var(--bdf-surface-1);
@@ -8109,7 +8073,13 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  flex: none;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 1200px) {
+  .transport-bar .transport-loudness-pill {
+    display: none;
+  }
 }
 
 .loudness-pill-label {
@@ -8365,6 +8335,21 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   color: var(--bdf-text-muted);
 }
 
+.v2-audio-zoom-bar .v2-audio-pan-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.v2-audio-zoom-bar .v2-audio-zoom-wrap {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .v2-audio-zoom-bar .bdf-slider {
   width: 96px;
 }
@@ -8372,6 +8357,7 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 .v2-audio-zoom-bar .v2-audio-pan-slider {
   flex: 1 1 auto;
   width: auto;
+  min-width: 80px;
 }
 
 /* ==========================================================================
@@ -8842,6 +8828,7 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   display: flex;
   align-items: center;
   gap: 3px;
+  min-height: 20px;
 }
 
 .channel-io-row .monitor {
@@ -9578,6 +9565,7 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 }
 
 .ai-accordion-card {
+  flex-shrink: 0;
   border: 1px solid var(--bdf-border-subtle);
   border-radius: 7px;
   background: var(--bdf-surface-2);
@@ -9624,17 +9612,18 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   background: var(--bdf-surface-1);
 }
 
-.ai-accordion-body > .speech-generator-panel,
-.ai-accordion-body > .side-section,
-.ai-accordion-body > .video-composer-panel,
-.ai-accordion-body .speech-panel,
+.ai-accordion-body.sound-generator-panel,
+.ai-accordion-body.speech-generator-panel,
 .ai-accordion-body .speech-storyboard {
   border: 0;
+  background: var(--bdf-surface-1);
+  box-shadow: none;
+  border-radius: 0;
+}
+.ai-accordion-body .speech-storyboard {
   background: transparent;
   padding: 0;
   margin: 0;
-  box-shadow: none;
-  border-radius: 0;
 }
 
 .ai-inline-btn-pair {
@@ -9675,6 +9664,7 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 /* Speech Storyboard & Wide Editor */
 .speech-storyboard-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
@@ -9685,8 +9675,16 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   min-width: 0;
 }
 
+.speech-storyboard-toolbar .speech-script-import.open {
+  flex: 0 0 100%;
+  width: 100%;
+  order: 2;
+}
+
 .speech-wide-open-btn {
   flex: none;
+  order: 1;
+  margin-left: auto;
   height: 28px;
   padding: 0 10px;
   border-radius: 6px;
@@ -10156,122 +10154,6 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   border: 1px solid var(--bdf-border-subtle);
 }
 
-/* 2x4 equal-column lyric-video template grid (Curated #38) */
-.karaoke-template-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.karaoke-template-grid button {
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--bdf-border-subtle);
-  background: var(--bdf-surface-2);
-  color: var(--bdf-text-secondary);
-  font-size: 11.5px;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.karaoke-template-grid button:hover {
-  background: var(--bdf-surface-3);
-  color: var(--bdf-text-primary);
-}
-
-.karaoke-template-grid button.active {
-  background: rgba(58, 134, 255, 0.18);
-  border-color: var(--bdf-accent-border);
-  color: #eef6ff;
-  font-weight: 600;
-}
-
-.karaoke-customize-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--bdf-border-subtle);
-  background: var(--bdf-surface-2);
-  color: var(--bdf-text-primary);
-  font-size: 11px;
-}
-
-.karaoke-customize-btn:hover {
-  background: var(--bdf-surface-3);
-  border-color: var(--bdf-accent-border);
-}
-
-.karaoke-spinner {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  border-top-color: var(--bdf-accent);
-  animation: bdf-spin 0.8s linear infinite;
-}
-
-@keyframes bdf-spin {
-  to { transform: rotate(360deg); }
-}
-
-.karaoke-retry-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--bdf-border-subtle);
-  background: var(--bdf-surface-3);
-  color: var(--bdf-text-primary);
-  font-size: 11px;
-}
-
-.karaoke-modal-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 18px;
-}
-
-.karaoke-modal-group {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.karaoke-modal-group-title {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--bdf-text-secondary);
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--bdf-border-subtle);
-}
-
-.karaoke-modal-group > label {
-  display: grid;
-  grid-template-columns: 108px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--bdf-text-secondary);
-}
-
-.karaoke-modal-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 22px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--bdf-border-subtle);
-}
-
 /* System Diagnostics Tab Refinements (PD-25, PD-26, Curated #28, #41) */
 .sys-diag-group-heading {
   font-size: 11px;
@@ -10423,13 +10305,19 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 
 .modal-primary-action-row .bdf-btn.primary,
 .flash-score-modal .flash-primary-actions .bdf-btn.primary,
-.latency-calibration-modal .latency-calibration-footer-actions .bdf-btn.primary {
+.latency-calibration-modal .latency-calibration-footer-actions .bdf-btn {
   height: 32px;
+  min-width: 84px;
+  padding: 0 14px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.modal-primary-action-row .bdf-btn.primary,
+.flash-score-modal .flash-primary-actions .bdf-btn.primary,
+.latency-calibration-modal .latency-calibration-footer-actions .bdf-btn.primary {
   min-width: 112px;
   padding: 0 16px;
-  font-size: 12px;
   font-weight: 600;
-  border-radius: 6px;
 }
 
 .latency-calibration-devices {
@@ -10454,16 +10342,6 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 .latency-device-pill strong {
   color: var(--bdf-text-primary);
   font-weight: 500;
-}
-
-/* Curated #44: Plain text note, NO fake input box border */
-.latency-calibration-modal .latency-calibration-route {
-  border: 0;
-  background: transparent;
-  padding: 2px 0 0;
-  margin: 4px 0 0;
-  font-size: 11.5px;
-  color: var(--bdf-text-muted);
 }
 
 /* Flash modal softened status card & uniform ABC action buttons */
@@ -11002,8 +10880,8 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 }
 
 .mixer-panel.v2-mixer-console .mixer-strip.mixer-bus-strip {
-  width: 96px;
-  min-width: 92px;
+  width: 118px;
+  min-width: 114px;
 }
 
 .mixer-panel.v2-mixer-console .mixer-strip.v2-master-strip {
@@ -11013,6 +10891,10 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 
 .mixer-panel.v2-mixer-console .channel-controls-grid {
   grid-template-columns: 20px 20px minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.mixer-panel.v2-mixer-console .mixer-bus-strip .channel-controls-grid {
+  grid-template-columns: 20px minmax(28px, 1fr) minmax(28px, 1fr) 20px;
 }
 
 .mixer-panel.v2-mixer-console .channel-controls-grid .toggle,
@@ -11392,49 +11274,21 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   overflow: visible;
 }
 
-/* 9. Export Karaoke 2x4 full-width grid + circular spinner */
-.right-panel.studio-drawer .karaoke-style-editor {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-  padding: 11px;
-  border-radius: 8px;
-  background: var(--bdf-surface-2);
-  border: 1px solid var(--bdf-border-subtle);
+.v2-clip-title-inline-input {
+  height: 22px;
+  min-width: 96px;
+  max-width: 180px;
+  padding: 0 6px;
+  border: 1px solid var(--bdf-accent-border);
+  border-radius: 5px;
+  background: var(--bdf-bg-void);
+  color: var(--bdf-text-primary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.right-panel.studio-drawer .karaoke-style-editor .panel-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.right-panel.studio-drawer .karaoke-style-editor .karaoke-template-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  width: 100%;
-}
-
-.right-panel.studio-drawer .karaoke-cover-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  height: 100%;
-  padding: 12px;
-  font-size: 11.5px;
-  color: var(--bdf-text-secondary);
-}
-
-.right-panel.studio-drawer .karaoke-spinner {
-  display: inline-block;
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
+.v2-clip-title-btn.is-renameable {
+  cursor: text;
 }
 
 /* Windows Forced Colors high-contrast button & control borders (cascade-final) */

@@ -1348,14 +1348,8 @@
   text-align: left;
 }
 
-@media (max-width: 1340px) {
+@media (max-width: 1200px) {
   .transport-loudness-pill {
-    display: none;
-  }
-}
-
-@media (max-width: 1859px) {
-  .transport-bar.is-frameless-desktop .transport-loudness-pill {
     display: none;
   }
 }
@@ -1395,19 +1389,11 @@
 }
 
 .latency-calibration-step p,
-.latency-calibration-measuring p,
-.latency-calibration-route {
+.latency-calibration-measuring p {
   margin: 0;
   color: var(--bdf-text-muted);
   font-size: 10.5px;
   line-height: 1.45;
-}
-
-.latency-calibration-route {
-  padding: 7px 8px;
-  border: 1px solid var(--bdf-border-subtle);
-  border-radius: var(--bdf-radius-md);
-  background: var(--bdf-bg-surface);
 }
 
 .latency-calibration-progress {

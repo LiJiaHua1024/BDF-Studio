@@ -53,6 +53,7 @@ function StoryboardNumericInput(props: {
   onInvalid?(message: string): void
   onCommit(value: number): void
 }) {
+  const { t } = useI18n()
   const [draft, setDraft] = useState<string | null>(null)
   const [focused, setFocused] = useState(false)
   const [invalid, setInvalid] = useState(false)
@@ -91,7 +92,7 @@ function StoryboardNumericInput(props: {
         const parsed = Number(raw.trim())
         if (!Number.isFinite(parsed)) {
           setInvalid(true)
-          props.onInvalid?.(`Invalid number for ${props.ariaLabel}: "${raw.trim()}"`)
+          props.onInvalid?.(t('Invalid number for {field}: "{value}"', { field: props.ariaLabel, value: raw.trim() }))
           return
         }
         setInvalid(false)
@@ -118,7 +119,7 @@ function StoryboardNumericInput(props: {
               props.onCommit(normalize(parsed))
             } else {
               setInvalid(true)
-              props.onInvalid?.(`Invalid number for ${props.ariaLabel}: "${trimmed}"`)
+              props.onInvalid?.(t('Invalid number for {field}: "{value}"', { field: props.ariaLabel, value: trimmed }))
             }
           }
         }

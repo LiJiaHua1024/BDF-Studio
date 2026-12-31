@@ -58,7 +58,7 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
         project = httpx.post(f"{base}/api/projects", json={"title": "General MIDI QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US", permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -378,7 +378,10 @@ def test_general_midi_clip_editor_browser_slice(tmp_path):
             page.screenshot(path=str(ARTIFACTS / "03_controller_anchor_paste_reloaded.png"), full_page=True)
 
             # Rename/disable controls are real project edits rather than dead UI.
-            page.locator('input[aria-label="MIDI clip name"]').fill("QA Riff")
+            page.locator('.v2-clip-title-btn strong').dblclick()
+            name_input = page.locator('input[aria-label="MIDI clip name"]')
+            name_input.fill("QA Riff")
+            name_input.press("Enter")
             open_midi_clip_actions(page).get_by_text("Disable", exact=True).click()
             state, midi_track = wait_for_midi_track(
                 page, base, project["id"],
@@ -454,7 +457,7 @@ def test_general_midi_simultaneous_controller_lanes_browser(tmp_path):
         project = httpx.post(f"{base}/api/projects", json={"title": "MIDI multi lane QA"}, headers=loopback_auth_headers()).json()
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            context = browser.new_context(viewport={"width": 1400, "height": 900}, permissions=["clipboard-read", "clipboard-write"])
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US", permissions=["clipboard-read", "clipboard-write"])
             page = context.new_page()
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

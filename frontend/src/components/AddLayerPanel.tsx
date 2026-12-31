@@ -274,7 +274,7 @@ export default function AddLayerPanel(props: Props) {
             ariaLabel={t('Candidates')}
             value={String(candidateCount)}
             onChange={value => setCandidateCount(Number(value))}
-            options={[1, 2, 3, 4].map(count => ({ value: String(count), label: t('{count} candidates', { count }) }))}
+            options={[1, 2, 3, 4].map(count => ({ value: String(count), label: count === 1 ? t('1 candidate') : t('{count} candidates', { count }) }))}
           />
 
           <span>{t('Context')}</span>

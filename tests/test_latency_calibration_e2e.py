@@ -132,7 +132,7 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
                 f"--use-file-for-fake-audio-capture={silent_capture}", "--mute-audio",
             ])
 
-            context = browser.new_context(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US")
             context.add_init_script(LOOPBACK_INIT)
             context.add_init_script(f"""
               window.localStorage.setItem('bdf_studio_record_latency_comp_ms', '37')
@@ -200,7 +200,7 @@ def test_acoustic_latency_calibration_wizard_loopback_silence_and_chinese_browse
             assert page.locator("input[aria-label='Recording latency compensation milliseconds']").input_value() == applied
             assert "Last acoustic measurement" in page.locator(".latency-acoustic-detail").inner_text()
 
-            silent_context = browser.new_context(viewport={"width": 1400, "height": 900})
+            silent_context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US")
             silent_context.add_init_script(f"""
               window.localStorage.setItem('bdf_studio_record_latency_comp_ms', '37')
               window.localStorage.setItem('bdf_studio_current_project_id', {json.dumps(project_id)})

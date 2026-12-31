@@ -253,6 +253,16 @@ function clampClipFades(clip: { duration_ticks?: number | null; fade_in_ticks?: 
 }
 const ACESTEP_STEM_TRACKS = ['woodwinds', 'brass', 'fx', 'synth', 'strings', 'percussion', 'keyboard', 'guitar', 'bass', 'drums', 'backing_vocals', 'vocals']
 
+function defaultExtractStemForTrack(trackType?: string): string {
+  return trackType === 'vocal' ? 'vocals' : 'keyboard'
+}
+
+function normalizeWarpMode(mode?: string): 'crisp' | 'mixed' | 'smooth' {
+  if (mode === 'smooth') return 'smooth'
+  if (mode === 'mixed' || mode === 'complex') return 'mixed'
+  return 'crisp'
+}
+
 const ARRANGEMENT_CLIPBOARD_STORAGE_KEY = 'bdf-studio-arrangement-clipboard-v1'
 
 type ArrangementClipboardSnapshot = {
@@ -798,7 +808,7 @@ export default function ArrangementView(props: Props) {
     if (clipEditorTarget) {
       const targetTrack = props.project.tracks.find(item => item.id === clipEditorTarget.trackId)
       if (targetTrack && targetTrack.type !== 'vocal') {
-        setClipExtractTrack('other')
+        setClipExtractTrack(defaultExtractStemForTrack(targetTrack.type))
       } else {
         setClipExtractTrack('vocals')
       }
@@ -2035,7 +2045,27 @@ export default function ArrangementView(props: Props) {
           ctx.font = '10px Inter'
           const repaintLabelStart = Math.max(LABEL_WIDTH + 5, sx + 5)
           const repaintLabelMaxW = ex - repaintLabelStart - 4
-          if (repaintLabelMaxW > 6) ctx.fillText(t('repaint region'), repaintLabelStart, bodyTopY + 13, repaintLabelMaxW)
+          if (repaintLabelMaxW > 6) {
+            ctx.save()
+            const labelText = t('repaint region')
+            const textW = Math.min(repaintLabelMaxW, ctx.measureText(labelText).width)
+            const badgeW = textW + 10
+            const loopBlocksRuler = Boolean(props.loopEnabled && props.loopRange && props.loopRange.end > props.loopRange.start && (ex - sx) < 120)
+            const badgeX = Math.max(LABEL_WIDTH + 22, Math.min(ex - badgeW - 4, sx + 5))
+            const badgeY = loopBlocksRuler ? Math.max(bodyTopY + 4, height - 20) : arrangementScrollTop + 4
+            const finalX = loopBlocksRuler ? Math.max(LABEL_WIDTH + 5, sx + 5) : badgeX
+            ctx.fillStyle = 'rgba(34, 26, 10, 0.94)'
+            ctx.beginPath()
+            ctx.roundRect(finalX, badgeY, badgeW, 16, 4)
+            ctx.fill()
+            ctx.strokeStyle = 'rgba(244, 185, 66, 0.72)'
+            ctx.lineWidth = 1
+            ctx.stroke()
+            ctx.fillStyle = '#ffd27a'
+            ctx.textBaseline = 'middle'
+            ctx.fillText(labelText, finalX + 5, badgeY + 8, Math.max(4, badgeW - 10))
+            ctx.restore()
+          }
         }
       }
       ctx.restore()
@@ -7126,7 +7156,7 @@ export default function ArrangementView(props: Props) {
                               if (!isImeComposing(event) && event.key === 'Enter' && !clipLocked) pitchShiftFromInput(target)
                             }}
                           />
-                          <span className="audio-knob-unit">st</span>
+                          <span className="audio-knob-unit">{t('st')}</span>
                           <button type="button" className="v2-audio-micro-apply" disabled={clipLocked} onClick={() => pitchShiftFromInput(target)}>{clipProcessing === 'pitch_shift' ? '…' : t('Apply')}</button>
                         </div>
                         <span className="v2-knob-sublabel">{t('Pitch')}</span>
@@ -7170,7 +7200,7 @@ export default function ArrangementView(props: Props) {
                               if (!isImeComposing(event) && event.key === 'Enter' && !clipLocked) formantShiftFromInput(target)
                             }}
                           />
-                          <span className="audio-knob-unit">st</span>
+                          <span className="audio-knob-unit">{t('st')}</span>
                           <button type="button" className="v2-audio-micro-apply" disabled={clipLocked} onClick={() => formantShiftFromInput(target)}>{clipProcessing === 'formant_shift' ? '…' : t('Apply')}</button>
                         </div>
                         <span className="v2-knob-sublabel">{t('Formant')}</span>
@@ -7211,7 +7241,7 @@ export default function ArrangementView(props: Props) {
                       disabled={clipLocked}
                       selectClassName="clip-warp-mode-select"
                       ariaLabel={t('Warp mode')}
-                      value={clip.warp_mode || 'crisp'}
+                      value={normalizeWarpMode(clip.warp_mode)}
                       options={[
                         { value: 'crisp', label: t('Crisp') },
                         { value: 'mixed', label: t('Mixed') },
@@ -7325,6 +7355,7 @@ export default function ArrangementView(props: Props) {
                   <div className="v2-audio-pan-wrap">
                     <span className="v2-audio-bar-label">{t('Scroll')}</span>
                     <DawSlider
+                      className="v2-audio-pan-slider"
                       ariaLabel={t('Scroll audio waveform')}
                       min={0}
                       max={Math.max(0.001, editorTotalSeconds - editorBounds.span)}

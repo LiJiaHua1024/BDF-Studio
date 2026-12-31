@@ -510,11 +510,57 @@ function RenderPanel(props: Props) {
     const targetProject = props.project
     const targetProjectId = targetProject.id
     const targetTrackId = props.track.id
+    const existingEffects = props.track.effects || []
+    const polishTypes = ['vocal_eq', 'vocal_deesser', 'vocal_compressor', 'studio_reverb'] as const
+    const polishDefaults: Record<(typeof polishTypes)[number], Record<string, unknown>> = {
+      vocal_eq: { preset: 'lead' },
+      vocal_deesser: { threshold_db: -30.0, frequency_hz: 6500.0, listen: false },
+      vocal_compressor: { threshold_db: -20.0, ratio: 2.8, attack_ms: 12, release_ms: 180, makeup_db: 2.0, knee_db: 12 },
+      studio_reverb: { preset: 'room', wet_percent: 14.0 },
+    }
+    const existingPolishCount = existingEffects.filter(effect => (polishTypes as readonly string[]).includes(effect.type)).length
     const seq = ++actionSeqRef.current
     setBusy('polish')
     setPolishNotice('')
     setError('')
     try {
+      if (existingPolishCount > 0) {
+        props.updateProject(project => {
+          if (project.id !== targetProjectId) return
+          const target = project.tracks.find(item => item.id === targetTrackId)
+          if (!target) return
+          const seen = new Set<string>()
+          const nextEffects: typeof target.effects = []
+          for (const effect of target.effects || []) {
+            if ((polishTypes as readonly string[]).includes(effect.type)) {
+              const pType = effect.type as (typeof polishTypes)[number]
+              if (seen.has(pType)) continue
+              seen.add(pType)
+              nextEffects.push({
+                ...effect,
+                active: true,
+                bypassed: false,
+                [pType]: { ...(effect[pType] || {}), ...polishDefaults[pType] },
+              })
+            } else {
+              nextEffects.push(effect)
+            }
+          }
+          for (const pType of polishTypes) {
+            if (seen.has(pType)) continue
+            nextEffects.push({
+              id: `fx_${crypto.randomUUID().slice(0, 12)}`,
+              type: pType,
+              active: true,
+              bypassed: false,
+              [pType]: { ...polishDefaults[pType] },
+            } as (typeof target.effects)[number])
+          }
+          target.effects = nextEffects
+        }, false)
+        setPolishNotice(t('Applied BDF Studio Vocal Polish FX chain'))
+        return
+      }
       await flushOrSaveProject(targetProject, t('Please save the project before applying effects.'))
       if (!mountedRef.current || activeProjectIdRef.current !== targetProjectId || actionSeqRef.current !== seq) return
       const result = await api.applyFxChain(targetProjectId, 'bdf_vocal_polish', targetTrackId)
@@ -3623,9 +3669,14 @@ function RenderPanel(props: Props) {
             selectClassName="sample-target-select"
             ariaLabel={t('Sample target track')}
             title={t('Insertion target track')}
+            disabled={!sampleTargetOptions.length}
             value={activeSampleTarget?.id || ''}
             onChange={value => setSampleTargetTrackId(value)}
-            options={sampleTargetOptions.map(track => ({ value: track.id, label: track.name }))}
+            options={
+              sampleTargetOptions.length
+                ? sampleTargetOptions.map(track => ({ value: track.id, label: track.name }))
+                : [{ value: '', label: t('No compatible target track') }]
+            }
           />
         </div>
         {sampleMessage && <div className="hint sample-message">{sampleMessage}</div>}

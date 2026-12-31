@@ -11,6 +11,7 @@ import MusicEnhancerPanel from './components/MusicEnhancerPanel'
 import AutomationLane from './components/AutomationLane'
 import PianoRoll from './components/PianoRoll'
 import GeneralMidiEditor from './components/GeneralMidiEditor'
+import ClipTitleInlineEditor from './components/ClipTitleInlineEditor'
 import RenderPanel from './components/RenderPanel'
 import StudioDock, { type StudioDrawerTab } from './components/StudioDock'
 import TrackList from './components/TrackList'
@@ -7365,19 +7366,26 @@ export default function App() {
               <>
                 <span className="v2-clip-accent-pill" aria-hidden="true" />
                 {effectiveClipWinner ? (
-                  <button
-                    type="button"
-                    className="clip-editor-owner-hint v2-clip-title-btn"
-                    disabled={clipEditorOwnerCandidates.length < 2}
-                    title={clipEditorOwnerCandidates.length > 1 ? t('Overlapping clips at the marker line: click to cycle the active editor clip') : t('Active Clip Editor owner')}
-                    onClick={cycleClipEditorWinner}
-                  >
-                    <strong>{effectiveClipWinner.clip.name || effectiveClipWinner.clip.label || effectiveClipWinner.track.name}</strong>
-                    <span className="v2-clip-meta-sub">{effectiveClipWinner.track.name}</span>
-                    {clipEditorOwnerCandidates.length > 1 && (
-                      <span className="v2-clip-cycle-pill">{clipEditorWinnerIndex + 1}/{clipEditorOwnerCandidates.length}</span>
-                    )}
-                  </button>
+                  <ClipTitleInlineEditor
+                    title={effectiveClipWinner.clip.name || effectiveClipWinner.clip.label || effectiveClipWinner.track.name}
+                    subtitle={effectiveClipWinner.track.name}
+                    ariaLabel={effectiveClipWinner.kind === 'midi' ? t('MIDI clip name') : t('Clip name')}
+                    candidateCount={clipEditorOwnerCandidates.length}
+                    candidateIndex={clipEditorWinnerIndex}
+                    disabled={Boolean(effectiveClipWinner.track.frozen)}
+                    canRename={effectiveClipWinner.kind === 'midi'}
+                    onCycle={cycleClipEditorWinner}
+                    onRename={nextName => {
+                      const targetTrackId = effectiveClipWinner.track.id
+                      const targetClipId = effectiveClipWinner.clipId
+                      updateProject(next => {
+                        const track = next.tracks.find(item => item.id === targetTrackId)
+                        if (!track || (track.type !== 'midi' && track.type !== 'ai_instrument')) return
+                        const clip = (track.midi_clips || []).find(item => item.id === targetClipId)
+                        if (clip) clip.name = nextName
+                      }, false)
+                    }}
+                  />
                 ) : (
                   <span className="v2-clip-title-static">{clipEditorTrack?.name || t('Clip Editor')}</span>
                 )}

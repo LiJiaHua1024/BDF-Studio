@@ -323,8 +323,6 @@ export default function GeneralMidiEditor(props: Props) {
   const editorHoverRef = useRef(false)
   const rightPressRef = useRef<{ x: number; y: number } | null>(null)
   const [clipboardError, setClipboardError] = useState('')
-  const [clipNameDraft, setClipNameDraft] = useState<string | null>(null)
-  const clipNameEscapedRef = useRef(false)
   const isTrackFrozen = Boolean(props.track?.frozen)
   const frozenMessage = () => props.track
     ? t('Track "{name}" is frozen. Unfreeze it before editing notes, clips, or effects.', { name: props.track.name })
@@ -2588,7 +2586,6 @@ export default function GeneralMidiEditor(props: Props) {
           />
         )}
         {!clip && <button className="primary" disabled={isTrackFrozen} onClick={() => { if (isTrackFrozen) { setClipboardError(frozenMessage()); return } props.onCreateClip(props.track.id, props.playheadTicks) }}>{t('Create clip at playhead')}</button>}
-        {clip && <input aria-label={t('MIDI clip name')} className="v2-gm-clip-name" disabled={isTrackFrozen} value={clipNameDraft ?? clip.name} onFocus={() => { clipNameEscapedRef.current = false; setClipNameDraft(clip.name) }} onChange={event => { if (isTrackFrozen) return; setClipNameDraft(event.target.value) }} onBlur={() => { const next = clipNameDraft; setClipNameDraft(null); if (clipNameEscapedRef.current) { clipNameEscapedRef.current = false; return } if (!isTrackFrozen && next !== null && next !== clip.name) mutateClip(mutable => { mutable.name = next }, false) }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') { event.currentTarget.blur() } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); clipNameEscapedRef.current = true; setClipNameDraft(null); event.currentTarget.blur() } }} />}
         {clipboardError && <span className="midi-clipboard-error" role="alert">{clipboardError}</span>}
         {aiOverlap && <span className="v2-gm-overlap-badge">{t('Polyphonic lanes active')}</span>}
         <div className="v2-toolbar-right">

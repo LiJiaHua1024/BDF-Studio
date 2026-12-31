@@ -58,7 +58,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.goto(base, wait_until="networkidle")
@@ -143,7 +143,7 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             page.mouse.dblclick(box["x"] + 36, box["y"] + 24 + 62 + 31)
             page.wait_for_selector(".general-midi-editor", timeout=5000)
             assert page.locator(".automation-panel").count() == 0
-            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
+            assert page.locator('.v2-clip-title-btn strong').inner_text() == "Keys clip"
 
             # The documented marker-line rule chooses the MIDI clip under the
             # marker when the user seeks, without switching merely because playback
@@ -152,16 +152,16 @@ def test_clip_editor_hide_persist_and_doubleclick_reopen(tmp_path):
             assert box
             page.mouse.click(box["x"] + 448, box["y"] + 10)
             page.wait_for_timeout(350)
-            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip B"
+            assert page.locator('.v2-clip-title-btn strong').inner_text() == "Keys clip B"
 
             # An explicit double-click away from the marker wins until the user
             # seeks again; after that seek the marker-line rule takes over.
             page.mouse.dblclick(box["x"] + 36, box["y"] + 24 + 62 + 31)
             page.wait_for_timeout(350)
-            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip"
+            assert page.locator('.v2-clip-title-btn strong').inner_text() == "Keys clip"
             page.mouse.click(box["x"] + 536, box["y"] + 10)
             page.wait_for_timeout(350)
-            assert page.locator('input[aria-label="MIDI clip name"]').input_value() == "Keys clip B"
+            assert page.locator('.v2-clip-title-btn strong').inner_text() == "Keys clip B"
 
             # Audio tracks do not have a score editor. The bottom pane collapses
             # contextually instead of showing an empty vocal piano roll. When the

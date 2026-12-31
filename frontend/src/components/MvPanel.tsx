@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ImageIcon, RefreshCw, Shuffle, Sliders, X } from 'lucide-react'
+import { RefreshCw, Shuffle, Sliders, X } from 'lucide-react'
 import { api, authedFetch, uploadFile } from '../api'
 import { useI18n } from '../i18n'
 import { ticksToSeconds } from '../tempo'
 import type { Project } from '../types'
 import { MvRenderer } from '../mv/renderer'
-import { DEFAULT_MV_SCENE, MV_ARCHETYPES, normalizeMvScene, type MvAssetUrls, type MvScene, type MvTimeline } from '../mv/types'
+import { DEFAULT_MV_SCENE, MV_ARCHETYPES, normalizeMvScene, resolveProjectMvScene, type MvAssetUrls, type MvScene, type MvTimeline } from '../mv/types'
 import { DawCheckbox, DawColorSwatch, DawFileTrigger, DawModal, DawSelect, DawSlider, SegmentedControl } from './daw'
 
 interface Props {
@@ -45,7 +45,16 @@ function fileName(path: string | null) {
 
 function MvPanel(props: Props) {
   const { t } = useI18n()
-  const scene = useMemo(() => normalizeMvScene(props.project.metadata?.mv), [props.project.metadata?.mv])
+  const [serverScene, setServerScene] = useState<Record<string, unknown> | null>(null)
+  useEffect(() => {
+    setServerScene(null)
+  }, [props.project.id])
+  const serverSceneRef = useRef<Record<string, unknown> | null>(null)
+  serverSceneRef.current = serverScene
+  const scene = useMemo(
+    () => (serverScene && !props.project.metadata?.mv) ? normalizeMvScene(serverScene) : resolveProjectMvScene(props.project.metadata),
+    [serverScene, props.project.metadata],
+  )
   const [data, setData] = useState<{ timeline: MvTimeline; assets: MvAssetUrls } | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -59,7 +68,8 @@ function MvPanel(props: Props) {
 
   const patch = useCallback((change: Partial<MvScene>) => {
     props.updateProject(project => {
-      const current = normalizeMvScene(project.metadata?.mv)
+      const migrated = serverSceneRef.current
+      const current = (migrated && !project.metadata?.mv) ? normalizeMvScene(migrated) : resolveProjectMvScene(project.metadata)
       project.metadata = { ...(project.metadata || {}), mv: { ...current, ...change } }
       if (project.metadata.karaoke_style) delete project.metadata.karaoke_style
     }, false)
@@ -72,6 +82,7 @@ function MvPanel(props: Props) {
     const timer = window.setTimeout(() => {
       setLoading(true)
       const apply = (result: Awaited<ReturnType<typeof api.mvTimeline>>) => {
+        if (result.scene && typeof result.scene === 'object') setServerScene(result.scene)
         setData({ timeline: result.timeline, assets: result.assets })
         setError('')
       }
@@ -217,9 +228,8 @@ function MvPanel(props: Props) {
         <SegmentedControl ariaLabel={t('Aspect')} value={scene.aspect} options={aspectOptions} onChange={value => patch({ aspect: value })} />
         <SegmentedControl ariaLabel={t('Motion intensity')} value={scene.intensity} options={motionOptions} onChange={value => patch({ intensity: value })} />
       </div>
-      <div className="mv-row">
+      <div className="mv-cover-row">
         <div className="mv-cover">
-          <ImageIcon size={13} aria-hidden="true" />
           <DawFileTrigger
             accept="image/png,image/jpeg,image/webp"
             label={uploading === 'cover' ? t('Uploading…') : scene.cover ? fileName(scene.cover) : t('Choose cover image')}
@@ -232,6 +242,8 @@ function MvPanel(props: Props) {
             </button>
           )}
         </div>
+      </div>
+      <div className="mv-actions-row">
         <button type="button" className="mv-action" onClick={() => patch({ seed: nextSeed(scene.seed) })} title={t('Same style, new layout and color variation')}>
           <Shuffle size={12} aria-hidden="true" />
           <span>{t('New variation')}</span>
@@ -314,20 +326,22 @@ function MvPanel(props: Props) {
           <label>{t('Artist')}
             <input value={scene.artist ?? ''} maxLength={120} onChange={event => patch({ artist: event.target.value || null })} />
           </label>
-          <label>{t('Background image or video')}
-            <span className="mv-media-row">
-              <DawFileTrigger
-                accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
-                label={uploading === 'background' ? t('Uploading…') : scene.background_media ? fileName(scene.background_media) : t('Choose file')}
-                onFile={file => void upload('background', file)}
-              />
-              {scene.background_media && (
-                <button type="button" className="mini-btn" aria-label={t('Remove background media')} onClick={() => patch({ background_media: null, background: scene.background === 'media' ? 'auto' : scene.background })}>
-                  <X size={12} aria-hidden="true" />
-                </button>
-              )}
-            </span>
-          </label>
+          {scene.archetype !== 'vinyl' && scene.archetype !== 'score' && (
+            <label>{t('Background image or video')}
+              <span className="mv-media-row">
+                <DawFileTrigger
+                  accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
+                  label={uploading === 'background' ? t('Uploading…') : scene.background_media ? fileName(scene.background_media) : t('Choose file')}
+                  onFile={file => void upload('background', file)}
+                />
+                {scene.background_media && (
+                  <button type="button" className="mini-btn" aria-label={t('Remove background media')} onClick={() => patch({ background_media: null, background: scene.background === 'media' ? 'auto' : scene.background })}>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                )}
+              </span>
+            </label>
+          )}
           <label>{t('Resolution')}
             <DawSelect compact ariaLabel={t('Resolution')} value={scene.resolution} onChange={value => patch({ resolution: value as MvScene['resolution'] })} options={[
               { value: '720p', label: '720p' },

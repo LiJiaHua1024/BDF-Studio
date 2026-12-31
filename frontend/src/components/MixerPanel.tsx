@@ -788,7 +788,10 @@ function FxLibraryModal(props: {
     if (normalized && !`${chain.name} ${chain.vendor} ${chain.description || ''}`.toLowerCase().includes(normalized)) return false
     return true
   })
-  const visiblePlugins = (pluginScan?.plugins || []).filter(plugin => !normalized || `${plugin.name} ${plugin.vendor || ''} ${plugin.category || ''} ${plugin.path}`.toLowerCase().includes(normalized))
+  const visiblePlugins = (pluginScan?.plugins || []).filter(plugin => {
+    if (vendor !== 'all' && (plugin.vendor || t('Unknown vendor')) !== vendor) return false
+    return !normalized || `${plugin.name} ${plugin.vendor || ''} ${plugin.category || ''} ${plugin.path}`.toLowerCase().includes(normalized)
+  })
   const showEffects = tab !== 'chains' && tab !== 'plugins'
   const showChains = tab === 'all' || tab === 'chains'
   return (
@@ -824,9 +827,29 @@ function FxLibraryModal(props: {
         </div>
         <div className="fx-library-body">
           <nav className="fx-library-vendors" aria-label={t('FX vendors')}>
-            <button className={vendor === 'all' && tab !== 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); if (tab === 'chains') setTab('all') }}><span>{t('All')}</span><em>{effects.length + chains.length}</em></button>
-            <button className={vendor === 'BDF Studio' ? 'active' : ''} onClick={() => setVendor('BDF Studio')}><span>BDF Studio</span><em>{effects.filter(effect => effect.vendor === 'BDF Studio').length + chains.filter(chain => chain.vendor === 'BDF Studio').length}</em></button>
-            <button className={tab === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>{t('FX Chain')}</span><em>{chains.length}</em></button>
+            {tab === 'plugins' ? (() => {
+              const plugins = pluginScan?.plugins || []
+              const vendorCounts = new Map<string, number>()
+              for (const plugin of plugins) {
+                const name = plugin.vendor || t('Unknown vendor')
+                vendorCounts.set(name, (vendorCounts.get(name) || 0) + 1)
+              }
+              return (
+                <>
+                  <button className={vendor === 'all' ? 'active' : ''} onClick={() => setVendor('all')}><span>{t('All')}</span><em>{plugins.length}</em></button>
+                  {Array.from(vendorCounts.entries()).map(([name, count]) => (
+                    <button key={name} className={vendor === name ? 'active' : ''} onClick={() => setVendor(name)}><span>{name}</span><em>{count}</em></button>
+                  ))}
+                  <button onClick={() => { setVendor('all'); setTab('chains') }}><span>{t('FX Chain')}</span><em>{chains.length}</em></button>
+                </>
+              )
+            })() : (
+              <>
+                <button className={vendor === 'all' && tab !== 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); if (tab === 'chains') setTab('all') }}><span>{t('All')}</span><em>{effects.length + chains.length}</em></button>
+                <button className={vendor === 'BDF Studio' ? 'active' : ''} onClick={() => setVendor('BDF Studio')}><span>BDF Studio</span><em>{effects.filter(effect => effect.vendor === 'BDF Studio').length + chains.filter(chain => chain.vendor === 'BDF Studio').length}</em></button>
+                <button className={tab === 'chains' ? 'active' : ''} onClick={() => { setVendor('all'); setTab('chains') }}><span>{t('FX Chain')}</span><em>{chains.length}</em></button>
+              </>
+            )}
           </nav>
           <div className="fx-library-results">
             {props.error && <div className="fx-library-error">{props.error}</div>}
@@ -945,7 +968,7 @@ function FxLibraryModal(props: {
                     )}
                   </article>
                 ))}
-                <p className="plugin-metadata-note">{t('Parameter names and ranges are reported or inferred by the plugin host; invalid or missing plugins remain visible honestly instead of being silently removed.')}</p>
+                <p className="plugin-metadata-note">{t('Parameter names and ranges come from the plugin host. Missing plugins remain listed until removed.')}</p>
               </section>
             )}
             {props.library && ((showEffects && !showChains && visibleEffects.length === 0) || (tab === 'chains' && visibleChains.length === 0) || (tab === 'all' && visibleEffects.length + visibleChains.length === 0)) && (
@@ -957,6 +980,13 @@ function FxLibraryModal(props: {
       </section>
     </div>
   )
+}
+
+function formatPluginParamValue(value: number, step?: number | null): string {
+  if (!Number.isFinite(value)) return '0'
+  if (Math.abs(value - Math.round(value)) < 1e-4) return String(Math.round(value))
+  const decimals = (typeof step === 'number' && Number.isFinite(step) && step > 0 && step < 0.01) ? 2 : (Math.abs(value) >= 10 ? 1 : 2)
+  return Number(value.toFixed(decimals)).toString()
 }
 
 function ExternalPluginEffectControls(props: {
@@ -980,9 +1010,11 @@ function ExternalPluginEffectControls(props: {
     <div className="fx-band external-plugin-band" data-external-plugin={settings.path}>
       <span className="fx-band-name">{settings.vendor ? `${settings.vendor} (${settings.format.toUpperCase()})` : settings.format.toUpperCase()}</span>
       <div className="external-plugin-realtime-note" role="note">
-        {t('Realtime preview honestly bypasses this native insert because WebAudio cannot execute VST3/AU code. Freeze and offline export render the real plugin; Bounce keeps it editable downstream.')}
+        {t('Offline render only: applied during Freeze and export.')}
       </div>
       {!rows.length && <div className="external-plugin-empty-params">{t('This plugin did not expose public parameters through the host. It can still render with its saved defaults.')}</div>}
+      {rows.length > 0 && (
+        <div className="external-plugin-params">
       {rows.map(parameter => {
         const value = valueFor(parameter)
         const label = parameter.label || parameter.name
@@ -1030,7 +1062,7 @@ function ExternalPluginEffectControls(props: {
                 ariaLabel={label}
                 value={String(numeric)}
                 onChange={next => props.onPatchParameter(parameter.name, Number(next))}
-                options={discreteNumericOptions.map(option => ({ value: String(Number(option)), label: `${option}${parameter.units || ''}` }))}
+                options={discreteNumericOptions.map(option => ({ value: String(Number(option)), label: `${formatPluginParamValue(Number(option), parameter.step_size)}${parameter.units || ''}` }))}
               />
             </label>
           )
@@ -1042,6 +1074,15 @@ function ExternalPluginEffectControls(props: {
         return (
           <label className="external-plugin-param number" data-plugin-parameter={parameter.name} key={parameter.name}>
             <span>{label}</span>
+            <DraftNumberInput
+              ariaLabel={`${label} value`}
+              min={minimum}
+              max={upper}
+              value={numeric}
+              format={val => formatPluginParamValue(val, parameter.step_size)}
+              onCommit={next => props.onPatchParameter(parameter.name, next)}
+            />
+            {parameter.units ? <em>{parameter.units}</em> : <em />}
             <DawSlider
               ariaLabel={label}
               min={minimum}
@@ -1051,20 +1092,14 @@ function ExternalPluginEffectControls(props: {
               value={numeric}
               onChange={next => props.onPatchParameter(parameter.name, Math.max(minimum, Math.min(upper, Number(next))))}
             />
-            <DraftNumberInput
-              ariaLabel={`${label} value`}
-              min={minimum}
-              max={upper}
-              value={numeric}
-              onCommit={next => props.onPatchParameter(parameter.name, next)}
-            />
-            <em>{numeric.toFixed(2)}{parameter.units || ''}</em>
           </label>
         )
       })}
+        </div>
+      )}
       <DawDisclosure className="external-plugin-details" summary={t('Plugin details')}>
         <code>{settings.path}</code>
-        <span>{t('Parameter values are static project snapshots in M5.1; automation, native editor windows, and plugin preset blobs are not claimed.')}</span>
+        <span>{t('Parameters are saved with this project.')}</span>
       </DawDisclosure>
     </div>
   )
@@ -1573,7 +1608,10 @@ function EffectsEditor(props: { project: Project; title: string; ownerKind: 'tra
           }
         }}
       >
-        {props.effects.filter(effect => !(eqEffect && effect.id === eqEffect.id)).map((effect, index) => (
+        {props.effects
+          .map((effect, realIndex) => ({ effect, realIndex }))
+          .filter(({ effect }) => !(eqEffect && effect.id === eqEffect.id))
+          .map(({ effect, realIndex: index }) => (
           <Fragment key={effect.id}>
             <div className={dropIndex === index ? 'fx-drop-line active' : 'fx-drop-line'} aria-hidden="true" />
             <div
@@ -2055,7 +2093,7 @@ function RoutingEditor(props: {
         )}
         {buses.length === 0 && <div className="routing-empty">{t('Create a bus before adding sends.')}</div>}
         {cycleNotice && <div className="routing-cycle-warning" role="alert">{t('This send level was not applied because it would activate a bus routing cycle. Change the target or downstream routing first.')}</div>}
-        <div className="routing-note">{t('Sends are additive post-insert/post-fader/post-pan stereo taps. Zero percent disables a send. Pre-fader taps and per-send pan are not faked in this version.')}</div>
+        <div className="routing-note">{t('Sends are additive post-fader and post-pan stereo taps. Set level to 0% to disable.')}</div>
       </section>
     </div>
   )

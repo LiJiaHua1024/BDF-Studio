@@ -17,7 +17,7 @@ test('W22-D3-01: ArrangementView anchors loop body, repaintRange, and snapGuideT
   )
   assert.match(
     arr,
-    /ctx\.strokeRect\(sx, bodyTopY, ex - sx, Math\.max\(0, height - bodyTopY\)\)[\s\S]*const repaintLabelStart = Math\.max\(LABEL_WIDTH \+ 5, sx \+ 5\)[\s\S]*ctx\.fillText\(t\('repaint region'\), repaintLabelStart, bodyTopY \+ 13, repaintLabelMaxW\)/,
+    /ctx\.strokeRect\(sx, bodyTopY, ex - sx, Math\.max\(0, height - bodyTopY\)\)[\s\S]*const repaintLabelStart = Math\.max\(LABEL_WIDTH \+ 5, sx \+ 5\)[\s\S]*const badgeY = loopBlocksRuler \? Math\.max\(bodyTopY \+ 4, height - 20\) : arrangementScrollTop \+ 4[\s\S]*ctx\.fillText\(labelText, finalX \+ 5, badgeY \+ 8/,
   )
   assert.match(arr, /ctx\.moveTo\(guideX, bodyTopY\)\s*ctx\.lineTo\(guideX, height\)/)
 })

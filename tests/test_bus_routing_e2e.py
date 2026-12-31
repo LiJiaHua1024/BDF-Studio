@@ -109,7 +109,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            context = browser.new_context(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US")
             page = context.new_page()
             attach_error_probes(page, "main")
             page.goto(base + "/?qa=m31-bus-routing", wait_until="networkidle")
@@ -390,7 +390,7 @@ def test_bus_routing_mixer_playback_popup_and_chinese_browser(tmp_path):
             routing_text = zh.locator(".routing-drawer").inner_text()
             assert "发送" in routing_text
             assert "推子后" in routing_text
-            assert "发送是叠加式" in routing_text
+            assert "叠加式立体声分支" in routing_text
             assert "Pre-fader" not in routing_text
             bus_dock_metrics = zh.locator(".mixer-bus-dock").evaluate(
                 "el => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, inputWidth: Math.round(el.querySelector('.mixer-bus-name-input')?.getBoundingClientRect().width || 0), stripWidth: Math.round(el.querySelector('.mixer-bus-strip')?.getBoundingClientRect().width || 0) })"

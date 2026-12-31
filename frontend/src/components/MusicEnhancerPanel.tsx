@@ -75,15 +75,33 @@ export default function MusicEnhancerPanel(props: Props) {
   const genSeqRef = useRef(0)
   const commitSeqRef = useRef(0)
   const cancelSeqRef = useRef(0)
+  const disposePlayer = () => {
+    abRequestSeqRef.current += 1
+    abPlayerRef.current?.dispose()
+    abPlayerRef.current = null
+    abJobRef.current = ''
+    abRequestRef.current = ''
+    if (audioContextRef.current) {
+      const ctx = audioContextRef.current
+      audioContextRef.current = null
+      if (ctx.state !== 'closed') {
+        ctx.close().catch(() => {})
+      }
+    }
+    setAbState(null)
+  }
+
   useEffect(() => {
     genSeqRef.current += 1
     commitSeqRef.current += 1
     cancelSeqRef.current += 1
+    disposePlayer()
     setGenerating(false)
     setCommittingKey('')
     setCancelingJobId('')
     setPendingReplaceJobId('')
     setFormError('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.project.id])
 
   const selectionStart = Number(props.selection.start)
@@ -144,22 +162,6 @@ export default function MusicEnhancerPanel(props: Props) {
     }, 120)
     return () => window.clearInterval(timer)
   }, [abState?.playing])
-
-  const disposePlayer = () => {
-    abRequestSeqRef.current += 1
-    abPlayerRef.current?.dispose()
-    abPlayerRef.current = null
-    abJobRef.current = ''
-    abRequestRef.current = ''
-    if (audioContextRef.current) {
-      const ctx = audioContextRef.current
-      audioContextRef.current = null
-      if (ctx.state !== 'closed') {
-        ctx.close().catch(() => {})
-      }
-    }
-    setAbState(null)
-  }
 
   // Closing the panel must never leave a hidden comparison source running.
   useEffect(() => {
@@ -310,7 +312,7 @@ export default function MusicEnhancerPanel(props: Props) {
       setAbState({ jobId: job.id, player, loading: false, error: '', playing: true, side: 'B', position: 0 })
     } catch (error) {
       if (abRequestSeqRef.current === seq && abRequestRef.current === job.id) {
-        setAbState(null)
+        disposePlayer()
         setFormError(responseErrorMessage(error))
       }
     }

@@ -22,7 +22,7 @@ async function loadBitmap(url: string, fetcher: (url: string) => Promise<Respons
   return createImageBitmap(await res.blob())
 }
 
-async function loadVideo(url: string, fetcher: (url: string) => Promise<Response>): Promise<HTMLVideoElement> {
+async function loadVideo(url: string, fetcher: (url: string) => Promise<Response>): Promise<{ video: HTMLVideoElement; objectUrl: string }> {
   const v = document.createElement('video')
   v.muted = true
   v.playsInline = true
@@ -30,12 +30,19 @@ async function loadVideo(url: string, fetcher: (url: string) => Promise<Response
   v.loop = true
   const res = await fetcher(url)
   if (!res.ok) throw new Error(`background video failed to load: ${res.status}`)
-  v.src = URL.createObjectURL(await res.blob())
-  await new Promise<void>((resolve, reject) => {
-    v.onloadeddata = () => resolve()
-    v.onerror = () => reject(new Error(`background video failed to load: ${url}`))
-  })
-  return v
+  const objectUrl = URL.createObjectURL(await res.blob())
+  v.src = objectUrl
+  try {
+    await new Promise<void>((resolve, reject) => {
+      v.onloadeddata = () => resolve()
+      v.onerror = () => reject(new Error(`background video failed to load: ${url}`))
+    })
+  } catch (err) {
+    v.removeAttribute('src')
+    URL.revokeObjectURL(objectUrl)
+    throw err
+  }
+  return { video: v, objectUrl }
 }
 
 function averageLuminance(art: LookArt): number {
@@ -70,6 +77,7 @@ export class MvRenderer {
   private art: LookArt | null = null
   private cover: LookArt | null = null
   private video: HTMLVideoElement | null = null
+  private videoObjectUrl: string | null = null
   private artLum = 0.2
   private loadToken = 0
 
@@ -106,28 +114,51 @@ export class MvRenderer {
     }
     let mediaImage: ImageBitmap | null = null
     let video: HTMLVideoElement | null = null
+    let videoObjectUrl: string | null = null
     if (assets.background) {
       try {
-        if (assets.backgroundKind === 'video') video = await loadVideo(assets.background, fetcher)
-        else mediaImage = await loadBitmap(assets.background, fetcher)
+        if (assets.backgroundKind === 'video') {
+          const loaded = await loadVideo(assets.background, fetcher)
+          video = loaded.video
+          videoObjectUrl = loaded.objectUrl
+        } else {
+          mediaImage = await loadBitmap(assets.background, fetcher)
+        }
       } catch {
         mediaImage = null
         video = null
+        videoObjectUrl = null
       }
     }
     const r = resolveScene(scene, tl, { hasCover: !!cover })
     const weights = [400, 500, 600, 700, 800, 900]
     const sample = `${tl.lines[0]?.text || '歌词'}${r.title}${r.artist}`
     await Promise.all(weights.map(w => document.fonts.load(fontString(w, 48, r.stack), sample)).map(p => p.catch(() => null)))
-    if (token !== this.loadToken) return
+    if (token !== this.loadToken) {
+      if (video) {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      }
+      if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl)
+      return
+    }
     const coverArt: LookArt = cover
       ? { src: cover, w: cover.width, h: cover.height }
       : { src: generatedCover(1024, r.artPalette, scene.seed, r.title || ' ', r.artist, r.stack), w: 1024, h: 1024 }
     this.cover = coverArt
     this.art = video ? { src: video, w: video.videoWidth, h: video.videoHeight } : mediaImage ? { src: mediaImage, w: mediaImage.width, h: mediaImage.height } : coverArt
     this.artLum = video ? 0.2 : averageLuminance(this.art)
-    this.video?.pause()
+    if (this.video) {
+      this.video.pause()
+      this.video.removeAttribute('src')
+      this.video.load()
+    }
+    if (this.videoObjectUrl) {
+      URL.revokeObjectURL(this.videoObjectUrl)
+    }
     this.video = video
+    this.videoObjectUrl = videoObjectUrl
     this.ts = new LyricTypesetter(this.ctx)
     this.clock = clock
     this.r = r
@@ -177,8 +208,17 @@ export class MvRenderer {
   }
 
   dispose() {
+    this.loadToken += 1
     this.gl.dispose()
-    this.video?.pause()
-    this.video = null
+    if (this.video) {
+      this.video.pause()
+      this.video.removeAttribute('src')
+      this.video.load()
+      this.video = null
+    }
+    if (this.videoObjectUrl) {
+      URL.revokeObjectURL(this.videoObjectUrl)
+      this.videoObjectUrl = null
+    }
   }
 }
