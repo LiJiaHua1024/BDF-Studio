@@ -64,6 +64,12 @@ def validate_installer_url(raw: str, *, allowed_hosts: frozenset[str], label: st
     hostname = (parsed.hostname or "").strip().lower()
     if not hostname or hostname not in (allowed_hosts | _extra_allowed_install_hosts()):
         raise ValueError(f"untrusted {label} URL host '{hostname or '<empty>'}' is not in the allowlist")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"untrusted {label} URL: invalid port") from exc
+    if port is not None and port != 443:
+        raise ValueError(f"untrusted {label} URL: only the default HTTPS port 443 is allowed")
     return text
 
 _STEP_RE = re.compile(r"^\[BDF_STUDIO_STEP\s+(\d+)/(\d+)\]\s*(.+)$")
@@ -406,6 +412,19 @@ class BootstrapInstallManager:
     def _terminate_process(proc: subprocess.Popen[str]) -> None:
         terminate_process_tree(proc)
 
+    @staticmethod
+    def _close_process_pipes(proc: subprocess.Popen[str] | None) -> None:
+        if proc is None:
+            return
+        for stream_name in ("stdin", "stdout", "stderr"):
+            stream = getattr(proc, stream_name, None)
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except Exception:
+                pass
+
     def cancel(self) -> dict[str, Any]:
         with self._lock:
             if self._status != "running":
@@ -428,10 +447,20 @@ class BootstrapInstallManager:
                     thread.join(timeout=4.0)
         with self._lock:
             still_alive = thread is not None and thread is not threading.current_thread() and thread.is_alive()
-            if self._status == "running" and not still_alive:
+            if self._status == "running":
+                late_proc = self._process
+                if late_proc is not None and late_proc is not proc:
+                    self._terminate_process(late_proc)
+                # Close inherited pipe handles even if a lingering descendant kept the reader
+                # thread blocked; the manager must not stay permanently locked in "running".
+                self._close_process_pipes(late_proc if late_proc is not None else proc)
                 self._status = "cancelled"
                 self._finished_at = time.time()
                 self._stage = "Installation cancelled"
                 self._process = None
+                if still_alive:
+                    # Detach the stale reader thread so a subsequent start() is allowed; the
+                    # old _run_process exits on its own and is fenced by the run_id check.
+                    self._thread = None
         self._publish(force=True)
         return self.status_dict()

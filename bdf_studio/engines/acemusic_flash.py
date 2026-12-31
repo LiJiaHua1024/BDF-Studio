@@ -38,6 +38,7 @@ DEFAULT_FLASH_HOST = "127.0.0.1"
 DEFAULT_FLASH_PORT_START = 23765
 DEFAULT_FLASH_PORT_END = 23784
 FLASH_ENV_URL = "BDF_STUDIO_ACEMUSIC_URL"
+FLASH_ALLOW_REMOTE_ENV = "BDF_STUDIO_ALLOW_REMOTE_FLASH"
 FLASH_RELEASES_URL = "https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/latest"
 FLASH_LICENSE_NOTICE = (
     "ACE Music v1 Flash code is Apache-2.0; model weights use the ACE Music v1 Flash Community License "
@@ -101,6 +102,10 @@ def _http_client(base_url: str | None = None, **kwargs: Any) -> httpx.Client:
     return httpx.Client(**kwargs)
 
 
+def _remote_flash_allowed() -> bool:
+    return str(env_get(FLASH_ALLOW_REMOTE_ENV, "") or "").strip() == "1"
+
+
 def _normalize_base_url(raw: str, *, allow_non_loopback: bool = False) -> str:
     parsed = urlparse(raw.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -108,7 +113,7 @@ def _normalize_base_url(raw: str, *, allow_non_loopback: bool = False) -> str:
     host = (parsed.hostname or "").lower()
     if not allow_non_loopback and host not in {"127.0.0.1", "localhost", "::1"}:
         raise FlashRequestError(
-            f"ACE Music Flash client allows local loopback hosts by default unless {FLASH_ENV_URL} is set"
+            f"ACE Music Flash client allows local loopback hosts by default; set {FLASH_ALLOW_REMOTE_ENV}=1 to allow a remote URL"
         )
     return f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
 
@@ -140,7 +145,9 @@ class AceMusicFlashClient:
     """Thin stateful HTTP client for the local `acemusic` desktop/CLI service."""
 
     def __init__(self, base_url: str | None = None, *, timeout: float = 15.0):
-        self._explicit_base_url = _normalize_base_url(base_url, allow_non_loopback=True) if base_url else None
+        self._explicit_base_url = (
+            _normalize_base_url(base_url, allow_non_loopback=_remote_flash_allowed()) if base_url else None
+        )
         self._timeout = _validate_positive_timeout(timeout, "timeout")
         self._cached_base_url: str | None = self._explicit_base_url
         self._cached_at: float = 0.0
@@ -159,7 +166,7 @@ class AceMusicFlashClient:
 
         env_url = (env_get(FLASH_ENV_URL, "") or "").strip()
         if env_url:
-            normalized = _normalize_base_url(env_url, allow_non_loopback=True)
+            normalized = _normalize_base_url(env_url, allow_non_loopback=_remote_flash_allowed())
             with _http_client(normalized) as client:
                 if _is_acemusic_identity(client, normalized) is not None:
                     self._cached_base_url = normalized
@@ -654,7 +661,7 @@ class AceMusicFlashClient:
                         raise FlashUnavailableError(str(event.get("message") or "ACE Music Flash generation failed"))
 
                 final_status = str(page.get("status") or "")
-                if final_status in {"complete", "stopped"}:
+                if final_status == "complete":
                     finished_cleanly = True
                     saved = self.download_audio(sid, output_path, fmt=fmt)
                     return {
@@ -664,6 +671,9 @@ class AceMusicFlashClient:
                         "abc_final": abc_final or (abc_latest if abc_event_is_final else ""),
                         "samples": last_audio_end,
                     }
+                if final_status == "stopped":
+                    finished_cleanly = True
+                    raise JobCancelled("ACE Music Flash session was stopped before completion")
                 if final_status == "failed":
                     finished_cleanly = True
                     raise FlashUnavailableError("ACE Music Flash session failed")

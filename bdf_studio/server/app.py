@@ -141,6 +141,7 @@ from bdf_studio.core.instruments import AI_INSTRUMENTS, create_ai_instrument_tra
 from bdf_studio.core.media_library import (
     delete_smart_collection,
     load_smart_collections,
+    media_display_name,
     media_library_lock,
     projects_using_media,
     upsert_smart_collection,
@@ -6458,7 +6459,13 @@ async def create_voice(file: Annotated[UploadFile, File(...)]):
 
         voice = await asyncio.to_thread(_create_from_file)
     except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+        sanitized = redact_log_text(_redact_string_paths(str(exc)))
+        raise HTTPException(422, sanitized) from exc
+    except RuntimeError as exc:
+        raise HTTPException(422, "reference voice is not readable audio") from exc
+    except OSError as exc:
+        _reraise_if_storage_os_error(exc)
+        raise HTTPException(422, "reference voice is not readable audio") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
     event_bus.publish("voice_library", {"action": "created", "voice": voice.model_dump(mode="json")})
@@ -6741,8 +6748,7 @@ def save_media_metadata(metadata: dict[str, Any]) -> None:
 
 
 def media_entry(path: Path) -> dict[str, Any]:
-    parts = path.name.split("_", 2)
-    display_name = parts[2] if len(parts) == 3 else path.name
+    display_name = media_display_name(path.name)
     entry: dict[str, Any] = {
         "id": path.name,
         "name": display_name,

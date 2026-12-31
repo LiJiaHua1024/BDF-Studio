@@ -16,10 +16,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.diffsinger_library import DiffSingerLibrary
 from bdf_studio.core.platform_utils import atomic_replace, sanitize_filename_component
+from bdf_studio.core.runtime_diagnostics import _redact_string_paths
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_catalog_error(exc: BaseException) -> str:
+    """Return a path- and traceback-redacted error summary safe for API/UI status."""
+    summary = redact_log_text(_redact_string_paths(str(exc))).strip()
+    if not summary:
+        return "Catalog install failed"
+    return summary[:500]
 
 _CHUNK_BYTES = 1024 * 256
 _DOWNLOAD_TIMEOUT_S = 120.0
@@ -569,8 +579,9 @@ class CatalogInstaller:
                     "imported": imported,
                 }
         except Exception as exc:
-            logger.warning("Catalog install failed for %s: %s", item.id, exc)
-            self._set_status(item.id, state="error", message=str(exc), error=str(exc))
+            logger.exception("Catalog install failed for %s", item.id)
+            safe_error = _sanitize_catalog_error(exc)
+            self._set_status(item.id, state="error", message=safe_error, error=safe_error)
             raise
         finally:
             with self._lock:

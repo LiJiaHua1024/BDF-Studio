@@ -21,6 +21,8 @@ from bdf_studio.engines.processes import (
     run_cancellable,
 )
 
+TRUE_PEAK_QUANTIZATION_MARGIN_DB = 0.05
+
 
 def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
     """Apply broadband gain only when PCM speech exceeds the true-peak ceiling."""
@@ -32,7 +34,10 @@ def apply_true_peak_ceiling(path: Path, ceiling_dbtp: float = -1.0) -> None:
         raise RuntimeError("Piper speech true-peak measurement is non-finite")
     if measured <= ceiling_dbtp:
         return
-    gain = 10.0 ** ((ceiling_dbtp - measured) / 20.0)
+    # Leave headroom for PCM_24 quantization and re-measured inter-sample peaks so
+    # the file read back from disk still satisfies the requested ceiling strictly.
+    target_dbtp = ceiling_dbtp - TRUE_PEAK_QUANTIZATION_MARGIN_DB
+    gain = 10.0 ** ((target_dbtp - measured) / 20.0)
     temp_path = path.with_name(f".{path.stem}.{uuid.uuid4().hex}.tmp{path.suffix or '.wav'}")
     try:
         sf.write(str(temp_path), audio * gain, sample_rate, subtype="PCM_24")

@@ -968,9 +968,10 @@ def test_mcp_transport_security_allows_configured_host_with_and_without_port() -
     assert sec.enable_dns_rebinding_protection is True
     assert "192.168.1.50" in sec.allowed_hosts
     assert "192.168.1.50:9001" in sec.allowed_hosts
-    assert "192.168.1.50:*" in sec.allowed_hosts
+    assert "192.168.1.50:*" not in sec.allowed_hosts
     assert "http://192.168.1.50" in sec.allowed_origins
     assert "http://192.168.1.50:9001" in sec.allowed_origins
+    assert "http://192.168.1.50:*" not in sec.allowed_origins
 
     mw = TransportSecurityMiddleware(sec)
     assert mw._validate_host("192.168.1.50") is True
@@ -982,7 +983,8 @@ def test_mcp_transport_security_allows_configured_host_with_and_without_port() -
 
     ipv6_sec = mcp_mod.build_transport_security_settings(host="::1", port=8788)
     assert "[::1]" in ipv6_sec.allowed_hosts
-    assert "[::1]:*" in ipv6_sec.allowed_hosts
+    assert "[::1]:8788" in ipv6_sec.allowed_hosts
+    assert "[::1]:*" not in ipv6_sec.allowed_hosts
 
 
 def test_mcp_help_does_not_create_data_dirs_in_readonly_env(tmp_path: Path) -> None:

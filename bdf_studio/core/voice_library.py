@@ -268,13 +268,15 @@ def _estimate_vocal_pitch_range(mono: np.ndarray, sample_rate: int) -> dict[str,
     }
 
 
-def analyze_voice_quality(path: Path, duration: float, sample_rate: int) -> dict:
+def analyze_voice_quality(path: Path, duration: float, sample_rate: int, *, strict_decode: bool = False) -> dict:
     """Measure conservative reference-audio quality signals without judging model output."""
     check_audio_file_budget(path)
     try:
         data, sr = sf.read(str(path), always_2d=True, dtype="float32")
         mono = data.mean(axis=1, dtype=np.float64)
-    except Exception:
+    except Exception as exc:
+        if strict_decode:
+            raise ValueError("reference voice is not readable audio") from exc
         return {
             "peak_level": 0.0,
             "clipping_ratio": 0.0,
@@ -485,7 +487,7 @@ class VoiceLibrary:
                 raise ValueError("reference voice is not readable audio") from exc
             if duration <= 0.05:
                 raise ValueError("reference voice is too short")
-            quality = analyze_voice_quality(temporary, duration, sample_rate)
+            quality = analyze_voice_quality(temporary, duration, sample_rate, strict_decode=True)
             atomic_replace(temporary, destination)
             voice = VoiceProfile(
                 id=voice_id,

@@ -1,4 +1,4 @@
-"""Run one deterministic modulo shard of Playwright E2E test modules."""
+"""Run one deterministic modulo shard of Playwright E2E and browser/MV test modules."""
 
 from __future__ import annotations
 
@@ -7,14 +7,41 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Non-`*_e2e.py` modules that contain browser/MV tests skipped by the non-E2E test
+# job when frontend/dist or Chrome is unavailable. Include them in the Chrome +
+# frontend/dist e2e-full shards so they actually execute in CI.
+EXTRA_E2E_TEST_MODULES = (
+    "test_round10_flash_qa_fixes.py",
+    "test_round11_flash_qa_fixes.py",
+    "test_round12_flash_qa_fixes.py",
+    "test_round13_flash_qa_fixes.py",
+    "test_round14_flash_qa_fixes.py",
+    "test_round15_flash_qa_fixes.py",
+    "test_round16_flash_qa_fixes.py",
+    "test_round17_flash_qa_fixes.py",
+    "test_bootstrap_install_api.py",
+    "test_validate_agents.py",
+    "test_mv_export.py",
+)
+
+
+def collect_shard_candidates(tests_dir: Path) -> list[Path]:
+    """Return sorted E2E modules plus non-E2E modules with browser/MV coverage."""
+    files = set(tests_dir.glob("*_e2e.py"))
+    for name in EXTRA_E2E_TEST_MODULES:
+        candidate = tests_dir / name
+        if candidate.is_file():
+            files.add(candidate)
+    return sorted(files)
+
 
 def select_shard_files(tests_dir: Path, shard: int, total: int) -> list[Path]:
-    """Return sorted `*_e2e.py` files assigned to `(shard, total)`."""
+    """Return sorted E2E/browser modules assigned to `(shard, total)`."""
     if total < 1:
         raise ValueError(f"--total must be >= 1, got {total}")
     if shard < 0 or shard >= total:
         raise ValueError(f"--shard must be in [0, {total}), got {shard}")
-    files = sorted(tests_dir.glob("*_e2e.py"))
+    files = collect_shard_candidates(tests_dir)
     return [path for index, path in enumerate(files) if index % total == shard]
 
 
@@ -29,9 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    all_files = sorted(args.tests_dir.glob("*_e2e.py"))
+    all_files = collect_shard_candidates(args.tests_dir)
     if not all_files:
-        print(f"No *_e2e.py test modules found under {args.tests_dir}", file=sys.stderr)
+        print(f"No E2E or browser/MV test modules found under {args.tests_dir}", file=sys.stderr)
         return 2
     selected = select_shard_files(args.tests_dir, args.shard, args.total)
     print(f"E2E shard {args.shard}/{args.total}: {len(selected)} of {len(all_files)} module(s)")

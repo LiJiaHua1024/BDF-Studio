@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import importlib.util
 import json
 import os
 import re
@@ -291,8 +292,44 @@ def _pip_mirror_args(mirror: str) -> list[str]:
     return ["-i", mirror] if mirror else []
 
 
+def _python_has_pip() -> bool:
+    try:
+        return importlib.util.find_spec("pip") is not None
+    except (ImportError, AttributeError, ValueError):
+        return False
+
+
+def _find_uv() -> str | None:
+    return shutil.which("uv")
+
+
+def build_pip_command(action: str, *args: str) -> list[str]:
+    """Build an install/uninstall command for the current interpreter, falling back to `uv pip`."""
+    if action not in {"install", "uninstall"}:
+        raise ValueError(f"unsupported pip action: {action}")
+    if _python_has_pip():
+        cmd = [sys.executable, "-m", "pip", action]
+        if action == "uninstall":
+            cmd.append("-y")
+        cmd.extend(args)
+        return cmd
+    uv = _find_uv()
+    if uv:
+        return [uv, "pip", action, "--python", sys.executable, *args]
+    raise RuntimeError(
+        "Neither pip nor uv is available to install Python packages into this interpreter. "
+        "Install pip (python -m ensurepip --upgrade) or uv (https://docs.astral.sh/uv/), then retry."
+    )
+
+
+def pip_uninstall_packages(packages: list[str]) -> None:
+    if not packages:
+        return
+    run(build_pip_command("uninstall", *packages))
+
+
 def pip_install_packages(packages: list[str], mirror: str = "") -> None:
-    cmd = [sys.executable, "-m", "pip", "install", *packages, *_pip_mirror_args(mirror)]
+    cmd = build_pip_command("install", *packages, *_pip_mirror_args(mirror))
     msvc_env = _windows_msvc_env()
     try:
         run(cmd, env=msvc_env)
@@ -427,7 +464,7 @@ def _ensure_nvidia_onnxruntime_gpu(pypi_mirror: str = "") -> bool:
         print("Detected CPU-only onnxruntime on an NVIDIA GPU host; installing onnxruntime-gpu...")
     uninstall_pkgs = [pkg for pkg, present in (("onnxruntime", has_cpu_dist), ("onnxruntime-gpu", has_gpu_dist)) if present]
     if uninstall_pkgs:
-        run([sys.executable, "-m", "pip", "uninstall", "-y", *uninstall_pkgs])
+        pip_uninstall_packages(uninstall_pkgs)
     requirement = _onnxruntime_gpu_requirement(str(torch_cuda) if torch_cuda else None)
     pip_install_packages([requirement], pypi_mirror)
     after = _probe_onnxruntime_status_subprocess()
@@ -451,11 +488,11 @@ def _ensure_windows_cuda_torch(torch_index_url: str) -> bool:
     cpu_torch_installed = bool(probe.get("installed"))
     if cpu_torch_installed:
         print("Detected CPU-only PyTorch on a Windows NVIDIA machine; replacing with CUDA wheels...")
-        run([sys.executable, "-m", "pip", "uninstall", "-y", "torch", "torchaudio"])
+        pip_uninstall_packages(["torch", "torchaudio"])
     torch_pin = WINDOWS_TORCH_PIN
     torchaudio_pin = WINDOWS_TORCHAUDIO_PIN
     print(f"Installing Windows CUDA PyTorch wheels from {torch_index_url}...")
-    run([sys.executable, "-m", "pip", "install", torch_pin, torchaudio_pin, "--index-url", torch_index_url])
+    run(build_pip_command("install", torch_pin, torchaudio_pin, "--index-url", torch_index_url))
     return True
 
 
@@ -973,7 +1010,7 @@ def main() -> int:
             ROOT / "scripts/patches/soulx_sdpa_and_infer_speedup.patch",
         ],
     )
-    apply_git_patch(soulx, ROOT / "scripts/patches/soulx_english_asr_fallback.patch")
+    apply_git_patch_stack(soulx, [ROOT / "scripts/patches/soulx_english_asr_fallback.patch"])
 
     acestep: Path | None = None
     if profile == "full":
@@ -986,9 +1023,7 @@ def main() -> int:
         next_step("Installing Python engine dependencies")
         if not args.skip_cuda_torch:
             _ensure_windows_cuda_torch(args.torch_index_url)
-        install_cmd = [sys.executable, "-m", "pip", "install", "-e", ".[gpu]"]
-        if args.pypi_mirror:
-            install_cmd += ["-i", args.pypi_mirror]
+        install_cmd = build_pip_command("install", "-e", ".[gpu]", *_pip_mirror_args(args.pypi_mirror))
         run(install_cmd, cwd=ROOT)
         pip_install(soulx / "requirements.txt", args.pypi_mirror)
         if profile == "full" and acestep is not None:

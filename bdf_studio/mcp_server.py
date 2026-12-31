@@ -3544,11 +3544,11 @@ def build_transport_security_settings(host: str = "127.0.0.1", port: int = 8788)
     allowed_hosts: list[str] = []
     allowed_origins: list[str] = []
     for item in authorities:
-        for host_entry in (item, f"{item}:{int(port)}", f"{item}:*"):
+        for host_entry in (item, f"{item}:{int(port)}"):
             if host_entry not in allowed_hosts:
                 allowed_hosts.append(host_entry)
         for scheme in ("http", "https"):
-            for origin_entry in (f"{scheme}://{item}", f"{scheme}://{item}:{int(port)}", f"{scheme}://{item}:*"):
+            for origin_entry in (f"{scheme}://{item}", f"{scheme}://{item}:{int(port)}"):
                 if origin_entry not in allowed_origins:
                     allowed_origins.append(origin_entry)
 

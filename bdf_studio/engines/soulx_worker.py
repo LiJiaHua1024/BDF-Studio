@@ -4,6 +4,7 @@ from __future__ import annotations
 import atexit
 import gc
 import json
+import logging
 import math
 import os
 import queue
@@ -23,6 +24,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.platform_utils import (
     configure_torch_compile_cache,
     env_get,
@@ -36,6 +38,8 @@ from .downloader import ensure_huggingface_hub_compat
 from .processes import CancellationToken, JobCancelled, popen_kwargs, terminate_process_tree
 
 sanitize_windows_verbatim_runtime_paths()
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_SOULX_IDLE_TIMEOUT_S = 300.0
 DEFAULT_SOULX_REQUEST_TIMEOUT_S = 900.0
@@ -960,7 +964,20 @@ class SoulXWorkerManager:
         thread = self._stderr_thread
         if thread is not None and proc.poll() is not None:
             thread.join(timeout=0.1)
-        return "\n".join(self._stderr_tail)[-2000:]
+        raw = "\n".join(self._stderr_tail)
+        if raw:
+            logger.error("SoulX worker stderr:\n%s", raw)
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+        summary = ""
+        for line in reversed(lines):
+            if line.startswith(("File ", "Traceback (most recent call last)", "^", "~")):
+                continue
+            summary = line
+            break
+        if not summary:
+            return "no stderr output"
+        sanitized = redact_log_text(summary)
+        return sanitized[:360] if len(sanitized) > 360 else sanitized
 
     @staticmethod
     def _close_process_pipes(proc: subprocess.Popen) -> None:
