@@ -2121,7 +2121,6 @@ function BusNameEditor(props: { bus: BusTrack; onPatchBus?(busId: string, patch:
       className="mixer-bus-name mixer-bus-name-input"
       aria-label={t('{name} bus name', { name: props.bus.name })}
       title={t('Rename bus')}
-      style={{ borderColor: props.bus.color }}
       value={editing ? draft : props.bus.name}
       onFocus={() => {
         setEditing(true)

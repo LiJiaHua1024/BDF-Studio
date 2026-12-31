@@ -455,5 +455,9 @@ export const TRACKS_MIXER_ZH_CN: Record<string, string> = {
   'Poly': '复音',
   'Buses and Master': '编组与主控',
   'Queued ({seconds}s waiting)': '排队中（已等待 {seconds} 秒）',
+  'Insert Compressor': '插入压缩器',
+  'Resize track header width': '调整轨道头宽度',
+  'Drag to resize track header': '拖动调整轨道头宽度',
+  'Select a single track to edit this property': '请先选中单个轨道再编辑此属性',
 }
 

@@ -218,7 +218,7 @@ export function VideoComposerSection(props: VideoComposerSectionProps) {
   return (
     <div className="video-composer-body">
       <div className="video-composer-headbar">
-        <strong className="video-composer-session-title">{activeSession?.title || t('Scoring session')}</strong>
+        <strong className="video-composer-session-title">{activeSession?.title ? t(activeSession.title) : t('Scoring session')}</strong>
         <div className="video-composer-head-actions">
           <button type="button" className="video-composer-new" disabled={busy} title={t('Start a new scoring session')} onClick={() => void createSession()}>
             <Plus size={12} aria-hidden="true" />
