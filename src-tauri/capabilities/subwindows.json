@@ -22,7 +22,6 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-close",
-    "core:window:allow-destroy",
     "core:webview:allow-set-webview-zoom",
     "allow-subwindow-commands",
     "opener:allow-open-path",

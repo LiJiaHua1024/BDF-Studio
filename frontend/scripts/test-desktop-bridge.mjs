@@ -32,6 +32,8 @@ const {
   minimizeCurrentDesktopWindow,
   toggleMaximizeCurrentDesktopWindow,
   closeCurrentDesktopWindow,
+  registerBeforeDesktopClose,
+  runBeforeDesktopCloseHooks,
   openDesktopFileDialog,
   openDesktopFolderDialog,
   saveDesktopFileDialog,
@@ -217,4 +219,79 @@ test('shared zoom helpers and desktop open file classifier stay consistent acros
   assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.mxl'), 'musicxml')
   assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.wav'), 'audio')
   assert.equal(classifyDesktopOpenFileKind('C:\\a\\demo.txt'), null)
+})
+
+test('beforeDesktopClose hooks do not fire on dirty close interception or cancel, and always fire before confirmed exit', async () => {
+  const events = []
+  const unregister = registerBeforeDesktopClose(() => {
+    events.push('hook')
+  })
+  try {
+    // 1. Dirty window click frameless X -> Rust intercepts and returns { ok: true, closed: false } -> hook MUST NOT run.
+    events.length = 0
+    global.window = {
+      location: { search: '?desktop=1&shell=tauri&chrome=frameless' },
+      __TAURI__: {
+        core: {
+          invoke: async (cmd, args) => {
+            events.push(`ipc:${cmd}:${args?.action ?? ''}`)
+            if (cmd === 'desktop_close') return { ok: true, frameless: true, closed: false }
+            if (cmd === 'desktop_resolve_close') return { ok: true, cancelled: args?.action === 'cancel' }
+            return null
+          },
+        },
+      },
+      close: () => { events.push('window.close') },
+    }
+    const dirtyCloseRes = await closeCurrentDesktopWindow()
+    assert.equal(dirtyCloseRes?.closed, false)
+    assert.deepEqual(events, ['ipc:desktop_close:'])
+
+    // 2. User clicks Cancel in close confirmation modal -> hook MUST NOT run.
+    events.length = 0
+    const cancelRes = await resolveDesktopClose('cancel')
+    assert.equal(cancelRes?.ok, true)
+    assert.deepEqual(events, ['ipc:desktop_resolve_close:cancel'])
+
+    // 3. User clicks Save and exit ('close') -> hook MUST run before desktop_resolve_close IPC.
+    events.length = 0
+    const saveExitRes = await resolveDesktopClose('close')
+    assert.equal(saveExitRes?.ok, true)
+    assert.deepEqual(events, ['hook', 'ipc:desktop_resolve_close:close'])
+
+    // 4. User clicks Exit without saving ('exit') -> hook MUST run before desktop_resolve_close IPC.
+    events.length = 0
+    const discardExitRes = await resolveDesktopClose('exit')
+    assert.equal(discardExitRes?.ok, true)
+    assert.deepEqual(events, ['hook', 'ipc:desktop_resolve_close:exit'])
+
+    // 5. Clean window click frameless X -> Rust returns { ok: true, closed: true } -> hook runs immediately.
+    events.length = 0
+    global.window.__TAURI__.core.invoke = async (cmd) => {
+      events.push(`ipc:${cmd}`)
+      if (cmd === 'desktop_close') return { ok: true, frameless: true, closed: true }
+      return null
+    }
+    const cleanCloseRes = await closeCurrentDesktopWindow()
+    assert.equal(cleanCloseRes?.closed, true)
+    assert.deepEqual(events, ['ipc:desktop_close', 'hook'])
+
+    // 6. Browser / non-Tauri fallback (!result?.ok) -> hook runs before window.close().
+    events.length = 0
+    global.window = {
+      location: { search: '' },
+      close: () => { events.push('window.close') },
+    }
+    const fallbackRes = await closeCurrentDesktopWindow()
+    assert.equal(fallbackRes, null)
+    assert.deepEqual(events, ['hook', 'window.close'])
+
+    // 7. Direct invocation smoke check.
+    events.length = 0
+    runBeforeDesktopCloseHooks()
+    assert.deepEqual(events, ['hook'])
+  } finally {
+    unregister()
+    delete global.window
+  }
 })

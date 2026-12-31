@@ -22,6 +22,12 @@ try {
 
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
+if (-not [string]::IsNullOrWhiteSpace($HfEndpoint)) {
+    $HfEndpoint = $HfEndpoint.Trim()
+    $env:HF_ENDPOINT = $HfEndpoint
+} else {
+    $HfEndpoint = ""
+}
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root

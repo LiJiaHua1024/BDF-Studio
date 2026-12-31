@@ -1590,6 +1590,54 @@ fn active_dirty_subwindows(app: &AppHandle, shared: &SharedState) -> Vec<String>
     dirty
 }
 
+fn dirty_subwindows_changed_hook_js(dirty_subwindows: &[String]) -> String {
+    let payload = serde_json::to_string(dirty_subwindows).unwrap_or_else(|_| "[]".to_string());
+    format!(
+        "if (typeof window.__bdfStudioDirtySubwindowsChanged === 'function') {{ window.__bdfStudioDirtySubwindowsChanged({payload}); }}"
+    )
+}
+
+fn notify_main_dirty_subwindows(app: &AppHandle, shared: &SharedState) {
+    let Some(main_win) = app.get_webview_window("main") else {
+        return;
+    };
+    let dirty = active_dirty_subwindows(app, shared);
+    let js = dirty_subwindows_changed_hook_js(&dirty);
+    let _ = main_win.eval(&js);
+}
+
+fn reset_close_states_on_sidecar_crash(shared: &SharedState, subwindow_labels: &[String]) {
+    reset_window_close_state(shared, "main");
+    for label in subwindow_labels {
+        if label.starts_with("sub_") {
+            reset_window_close_state(shared, label);
+        }
+    }
+    if let Ok(mut map) = shared.window_close.lock() {
+        map.retain(|k, _| !k.starts_with("sub_"));
+    }
+}
+
+fn normalize_project_param(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+}
+
+fn extract_project_from_url(url: &tauri::Url) -> Option<String> {
+    url.query_pairs()
+        .find(|(k, _)| k == "project")
+        .and_then(|(_, v)| normalize_project_param(Some(v.as_ref())))
+}
+
+fn should_navigate_existing_subwindow(
+    port_changed: bool,
+    project_changed: bool,
+    subwindow_dirty: bool,
+) -> bool {
+    port_changed || (project_changed && !subwindow_dirty)
+}
+
 fn resolve_data_dir_early() -> PathBuf {
     let raw_data_dir = match std::env::var_os("BDF_STUDIO_DATA_DIR").filter(|v| !v.is_empty()) {
         Some(custom) => PathBuf::from(custom),
@@ -1968,11 +2016,15 @@ fn trigger_window_close_flow(app: AppHandle, label: String, shared: Arc<SharedSt
             let lbl = label.clone();
             let shared_clone = Arc::clone(&shared);
             let _ = app.run_on_main_thread(move || {
+                let was_dirty = lbl.starts_with("sub_") && is_window_dirty(&shared_clone, &lbl);
                 set_window_close_allowed(&shared_clone, &lbl, true);
+                reset_window_close_state(&shared_clone, &lbl);
+                if was_dirty {
+                    notify_main_dirty_subwindows(&app_handle, &shared_clone);
+                }
                 if let Some(win) = app_handle.get_webview_window(&lbl) {
                     let _ = win.destroy();
                 }
-                reset_window_close_state(&shared_clone, &lbl);
             });
         }
         return;
@@ -2014,11 +2066,15 @@ fn trigger_window_close_flow(app: AppHandle, label: String, shared: Arc<SharedSt
                 let lbl = label.clone();
                 let shared_clone = Arc::clone(&shared);
                 let _ = app.run_on_main_thread(move || {
+                    let was_dirty = lbl.starts_with("sub_") && is_window_dirty(&shared_clone, &lbl);
                     set_window_close_allowed(&shared_clone, &lbl, true);
+                    reset_window_close_state(&shared_clone, &lbl);
+                    if was_dirty {
+                        notify_main_dirty_subwindows(&app_handle, &shared_clone);
+                    }
                     if let Some(win) = app_handle.get_webview_window(&lbl) {
                         let _ = win.destroy();
                     }
-                    reset_window_close_state(&shared_clone, &lbl);
                 });
             }
         }
@@ -2623,11 +2679,15 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                         let _ = main_win.navigate(recovery_url);
                     }
                 }
-                for (win_label, win) in app.webview_windows() {
-                    if win_label.starts_with("sub_") {
-                        reset_window_close_state(&shared, &win_label);
-                        let _ = win.destroy();
-                    }
+                let sub_windows: Vec<(String, tauri::WebviewWindow)> = app
+                    .webview_windows()
+                    .into_iter()
+                    .filter(|(win_label, _)| win_label.starts_with("sub_"))
+                    .collect();
+                let sub_labels: Vec<String> = sub_windows.iter().map(|(label, _)| label.clone()).collect();
+                reset_close_states_on_sidecar_crash(&shared, &sub_labels);
+                for (_, win) in sub_windows {
+                    let _ = win.destroy();
                 }
                 return;
             }
@@ -2729,7 +2789,13 @@ fn desktop_set_dirty(
     state: State<'_, Arc<SharedState>>,
     dirty: bool,
 ) {
-    set_window_dirty(state.inner(), window.label(), dirty);
+    let label = window.label();
+    let is_sub = label.starts_with("sub_");
+    let was_dirty = is_sub && is_window_dirty(state.inner(), label);
+    set_window_dirty(state.inner(), label, dirty);
+    if is_sub && was_dirty != dirty {
+        notify_main_dirty_subwindows(window.app_handle(), state.inner());
+    }
 }
 
 #[tauri::command]
@@ -2851,9 +2917,13 @@ fn desktop_close(
             force_exit_app(&app_clone, &shared_clone);
         });
     } else {
+        let was_dirty = label.starts_with("sub_") && is_window_dirty(state.inner(), &label);
         set_window_close_allowed(state.inner(), &label, true);
-        let _ = window.destroy();
         reset_window_close_state(state.inner(), &label);
+        if was_dirty {
+            notify_main_dirty_subwindows(&app, state.inner());
+        }
+        let _ = window.destroy();
     }
     WindowControlResult {
         ok: true,
@@ -2901,19 +2971,19 @@ async fn desktop_open_subwindow(
         }
     }
     if let Some(existing) = app.get_webview_window(&label) {
-        let requested_project = project_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty());
+        let requested_project = normalize_project_param(project_id.as_deref());
         let existing_url = existing.url().ok();
         let port_changed = existing_url.as_ref().and_then(|u| u.port()) != Some(port);
-        let existing_project = existing_url.as_ref().and_then(|u| {
-            u.query_pairs()
-                .find(|(k, _)| k == "project")
-                .map(|(_, v)| v.into_owned())
-        });
-        let project_changed = existing_project.as_deref() != requested_project;
-        if port_changed || project_changed {
+        let existing_project = existing_url.as_ref().and_then(extract_project_from_url);
+        let project_changed = existing_project.as_deref() != requested_project.as_deref();
+        let subwindow_dirty = is_window_dirty(state.inner(), &label);
+        if should_navigate_existing_subwindow(port_changed, project_changed, subwindow_dirty) {
+            if port_changed {
+                reset_window_close_state(state.inner(), &label);
+                if subwindow_dirty {
+                    notify_main_dirty_subwindows(&app, state.inner());
+                }
+            }
             let _ = existing.navigate(url);
         }
         let _ = existing.set_zoom(saved_zoom);
@@ -3143,10 +3213,14 @@ async fn desktop_resolve_close(
                 let shared_clone = Arc::clone(state.inner());
                 let lbl = label.clone();
                 let _ = app.run_on_main_thread(move || {
+                    let was_dirty = lbl.starts_with("sub_") && is_window_dirty(&shared_clone, &lbl);
+                    reset_window_close_state(&shared_clone, &lbl);
+                    if was_dirty {
+                        notify_main_dirty_subwindows(&app_clone, &shared_clone);
+                    }
                     if let Some(win) = app_clone.get_webview_window(&lbl) {
                         let _ = win.destroy();
                     }
-                    reset_window_close_state(&shared_clone, &lbl);
                 });
             }
             Ok(serde_json::json!({ "ok": true }))
@@ -3397,6 +3471,20 @@ pub fn run() {
                         trigger_window_close_flow(window.app_handle().clone(), label, Arc::clone(state.inner()));
                     } else {
                         reset_window_close_state(state.inner(), &label);
+                        if dirty {
+                            notify_main_dirty_subwindows(window.app_handle(), state.inner());
+                        }
+                    }
+                }
+            }
+            WindowEvent::Destroyed => {
+                let label = window.label().to_string();
+                if label.starts_with("sub_") {
+                    let state = window.state::<Arc<SharedState>>();
+                    let was_dirty = is_window_dirty(state.inner(), &label);
+                    reset_window_close_state(state.inner(), &label);
+                    if was_dirty {
+                        notify_main_dirty_subwindows(window.app_handle(), state.inner());
                     }
                 }
             }
@@ -3610,7 +3698,6 @@ mod tests {
             "open_startup_log_dir",
             "desktop_start_dragging",
             "desktop_close",
-            "desktop_resolve_close",
         ];
         let subwindow_allowed_cmds = [
             "get_desktop_token",
@@ -3623,7 +3710,6 @@ mod tests {
             "desktop_toggle_maximize",
             "desktop_close",
             "desktop_set_title",
-            "desktop_close_subwindow",
             "desktop_reveal_path",
             "desktop_resolve_close",
         ];
@@ -3634,6 +3720,7 @@ mod tests {
             "retry_backend_start",
             "open_startup_log_dir",
             "desktop_open_subwindow",
+            "desktop_close_subwindow",
             "desktop_open_file_dialog",
             "desktop_open_folder_dialog",
             "desktop_save_file_dialog",
@@ -3690,6 +3777,26 @@ mod tests {
                 "{core_cmd} should be allowed for localhost main origin"
             );
         }
+
+        // Verify the 5th close-bypass channel (plugin:window|destroy) is completely closed for all frontend origins.
+        assert!(
+            authority
+                .resolve_access("plugin:window|destroy", "main", "main", &remote_main)
+                .is_none(),
+            "plugin:window|destroy must be denied for localhost main origin"
+        );
+        assert!(
+            authority
+                .resolve_access("plugin:window|destroy", "main", "main", &local_origin)
+                .is_none(),
+            "plugin:window|destroy must be denied for local splash origin"
+        );
+        assert!(
+            authority
+                .resolve_access("plugin:window|destroy", "sub_setup", "sub_setup", &remote_sub)
+                .is_none(),
+            "plugin:window|destroy must be denied for localhost subwindow origin"
+        );
     }
 
     #[test]
@@ -4694,5 +4801,69 @@ mod tests {
         super::set_window_dirty(&shared, "sub_mixer", false);
         assert_eq!(super::begin_window_close_request(&shared, "sub_mixer", false), Some(false));
         assert_eq!(super::begin_window_close_request(&shared, "sub_mixer", false), Some(true));
+    }
+
+    #[test]
+    fn should_navigate_existing_subwindow_blocks_dirty_cross_project_overwrite() {
+        // Clean subwindow: navigate only when project or port changed.
+        assert!(!super::should_navigate_existing_subwindow(false, false, false));
+        assert!(super::should_navigate_existing_subwindow(false, true, false));
+        assert!(super::should_navigate_existing_subwindow(true, false, false));
+        assert!(super::should_navigate_existing_subwindow(true, true, false));
+
+        // Dirty subwindow: MUST NOT navigate on mere project_changed (prevents overwriting unsaved edits),
+        // but MUST navigate when the backend sidecar port itself changed.
+        assert!(!super::should_navigate_existing_subwindow(false, false, true));
+        assert!(!super::should_navigate_existing_subwindow(false, true, true));
+        assert!(super::should_navigate_existing_subwindow(true, false, true));
+        assert!(super::should_navigate_existing_subwindow(true, true, true));
+
+        let scheme = "http";
+        let host = "127.0.0.1:8787";
+        let url_with_proj = tauri::Url::parse(&format!("{scheme}://{host}/?desktop=1&window=mixer&project=proj_a")).unwrap();
+        let url_empty_proj = tauri::Url::parse(&format!("{scheme}://{host}/?desktop=1&window=mixer&project=%20%20")).unwrap();
+        let url_no_proj = tauri::Url::parse(&format!("{scheme}://{host}/?desktop=1&window=mixer")).unwrap();
+        assert_eq!(super::extract_project_from_url(&url_with_proj).as_deref(), Some("proj_a"));
+        assert_eq!(super::extract_project_from_url(&url_empty_proj), None);
+        assert_eq!(super::extract_project_from_url(&url_no_proj), None);
+        assert_eq!(super::normalize_project_param(Some("  proj_b  ")).as_deref(), Some("proj_b"));
+        assert_eq!(super::normalize_project_param(Some("   ")), None);
+
+        let hook_js = super::dirty_subwindows_changed_hook_js(&["sub_mixer".to_string()]);
+        assert!(hook_js.contains("__bdfStudioDirtySubwindowsChanged"));
+        assert!(hook_js.contains("\"sub_mixer\""));
+    }
+
+    #[test]
+    fn sidecar_crash_recovery_resets_main_and_subwindow_dirty_states_simultaneously() {
+        let shared = super::SharedState::default();
+        super::set_window_dirty(&shared, "main", true);
+        super::set_window_close_allowed(&shared, "main", true);
+        super::set_window_prompt_acked(&shared, "main", true);
+        *shared.last_close_request.lock().unwrap() = Some(std::time::Instant::now());
+
+        super::set_window_dirty(&shared, "sub_mixer", true);
+        super::set_window_prompt_acked(&shared, "sub_mixer", true);
+        super::set_window_dirty(&shared, "sub_video", true);
+        super::set_window_dirty(&shared, "sub_orphan", true);
+
+        assert!(super::is_window_dirty(&shared, "main"));
+        assert!(super::is_window_dirty(&shared, "sub_mixer"));
+        assert!(super::is_window_dirty(&shared, "sub_video"));
+        assert!(super::is_window_dirty(&shared, "sub_orphan"));
+
+        super::reset_close_states_on_sidecar_crash(
+            &shared,
+            &["sub_mixer".to_string(), "sub_video".to_string()],
+        );
+
+        assert!(!super::is_window_dirty(&shared, "main"));
+        assert!(!super::is_window_close_allowed(&shared, "main"));
+        assert!(!super::is_window_prompt_acked(&shared, "main"));
+        assert!(shared.last_close_request.lock().unwrap().is_none());
+        assert!(!super::is_window_dirty(&shared, "sub_mixer"));
+        assert!(!super::is_window_dirty(&shared, "sub_video"));
+        assert!(!super::is_window_dirty(&shared, "sub_orphan"));
+        assert!(shared.window_close.lock().unwrap().is_empty());
     }
 }

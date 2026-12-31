@@ -319,9 +319,15 @@ export function runBeforeDesktopCloseHooks(): void {
 }
 
 export async function closeCurrentDesktopWindow(): Promise<DesktopWindowControlResult | null> {
-  runBeforeDesktopCloseHooks()
   const result = await invokeCurrentWindowControl('close_current_window')
-  if (!result?.ok && typeof window !== 'undefined') {
+  if (result?.ok) {
+    if (result.closed) {
+      runBeforeDesktopCloseHooks()
+    }
+    return result
+  }
+  if (typeof window !== 'undefined') {
+    runBeforeDesktopCloseHooks()
     try { window.close() } catch {}
   }
   return result
@@ -467,6 +473,9 @@ export async function revealDesktopPath(path: string): Promise<{ ok: boolean; pa
 }
 
 export async function resolveDesktopClose(action: 'close' | 'exit' | 'cancel'): Promise<{ ok: boolean; error?: string; dirty_subwindows?: string[] } | null> {
+  if (action === 'close' || action === 'exit') {
+    runBeforeDesktopCloseHooks()
+  }
   const tauriRes = await invokeTauriCommand<{ ok: boolean; error?: string; dirty_subwindows?: string[] }>('desktop_resolve_close', { action })
   if (tauriRes) return tauriRes
   if (!isDesktopWebView()) return null

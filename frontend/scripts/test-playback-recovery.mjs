@@ -108,12 +108,26 @@ test('App and desktopBridge enforce graceful audio teardown on close and timeout
   assert.match(app, /isPlaybackStartStale\(playback\.current\.starting, playback\.current\.startingSince/)
   assert.match(app, /withPlaybackTimeout\(\s*schedulePlayback\(project, startTicks\)/)
 
-  // Window close & unload release WebAudio context cleanly before WebView2 exits.
+  // Window close & unload release WebAudio context cleanly before WebView2 exits,
+  // while never killing active playback prematurely when a dirty close is intercepted or cancelled.
   assert.match(app, /registerBeforeDesktopClose\(releaseAudioForUnload\)/)
   assert.match(app, /window\.addEventListener\('pagehide', releaseAudioForUnload\)/)
   assert.match(app, /window\.addEventListener\('beforeunload', releaseAudioForUnload\)/)
   assert.match(bridge, /export function registerBeforeDesktopClose/)
-  assert.match(bridge, /runBeforeDesktopCloseHooks\(\)\s*\n\s*const result = await invokeCurrentWindowControl\('close_current_window'\)/)
+  assert.doesNotMatch(
+    bridge,
+    /runBeforeDesktopCloseHooks\(\)\s*\n\s*const result = await invokeCurrentWindowControl\('close_current_window'\)/,
+  )
+  const closeFnMatch = bridge.match(/export async function closeCurrentDesktopWindow[\s\S]*?^}/m)
+  assert.ok(closeFnMatch, 'closeCurrentDesktopWindow must exist in desktopBridge.ts')
+  assert.match(closeFnMatch[0], /if\s*\(\s*result\?\.ok\s*\)\s*\{\s*if\s*\(\s*result\.closed\s*\)\s*\{\s*runBeforeDesktopCloseHooks\(\)\s*\}/)
+  assert.match(closeFnMatch[0], /runBeforeDesktopCloseHooks\(\)\s*\n\s*try\s*\{\s*window\.close\(\)\s*\}\s*catch/)
+  const resolveFnMatch = bridge.match(/export async function resolveDesktopClose[\s\S]*?^}/m)
+  assert.ok(resolveFnMatch, 'resolveDesktopClose must exist in desktopBridge.ts')
+  assert.match(
+    resolveFnMatch[0],
+    /if\s*\(\s*action === 'close' \|\| action === 'exit'\s*\)\s*\{\s*runBeforeDesktopCloseHooks\(\)\s*\}\s*\n\s*const tauriRes = await invokeTauriCommand/,
+  )
 })
 
 test('frontend/scripts/*.mjs never use raw import.meta.url.pathname without fileURLToPath', () => {

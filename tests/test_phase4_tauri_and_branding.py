@@ -77,33 +77,48 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
     for req_perm in (
         "core:window:allow-start-dragging",
         "core:window:allow-internal-toggle-maximize",
-        "core:window:allow-destroy",
         "core:webview:allow-set-webview-zoom",
         "allow-desktop-commands",
     ):
         assert req_perm in permissions
+    assert "core:window:allow-destroy" not in permissions
+    assert "core:window:allow-destroy" not in set(splash_caps["permissions"])
 
     sub_caps = json.loads((TAURI_DIR / "capabilities" / "subwindows.json").read_text(encoding="utf-8"))
     assert sub_caps["windows"] == ["sub_mixer", "sub_video", "sub_setup", "sub_jobs"]
     assert sub_caps["local"] is False
-    assert "allow-subwindow-commands" in sub_caps["permissions"]
-    assert "allow-desktop-commands" not in sub_caps["permissions"]
-    assert "dialog:default" not in sub_caps["permissions"]
+    expected_loopback_urls = {
+        "http://127.0.0.1:*",
+        "http://127.0.0.1:*/*",
+        "http://localhost:*",
+        "http://localhost:*/*",
+    }
+    sub_remote_urls = sub_caps["remote"]["urls"]
+    assert len(sub_remote_urls) > 0
+    assert set(sub_remote_urls) == expected_loopback_urls
+    sub_permissions = set(sub_caps["permissions"])
+    assert "core:window:allow-destroy" not in sub_permissions
+    assert "allow-subwindow-commands" in sub_permissions
+    assert "allow-desktop-commands" not in sub_permissions
+    assert "dialog:default" not in sub_permissions
 
     build_rs = (TAURI_DIR / "build.rs").read_text(encoding="utf-8")
     assert "app_manifest" in build_rs
 
     perm_doc = tomllib.loads((TAURI_DIR / "permissions" / "desktop-commands.toml").read_text(encoding="utf-8"))
-    allowed_desktop_cmds: set[str] = set()
-    for entry in perm_doc.get("permission", []):
-        if entry.get("identifier") == "allow-desktop-commands":
-            allowed_desktop_cmds.update(entry.get("commands", {}).get("allow", []))
+    perm_by_id = {
+        entry["identifier"]: set(entry.get("commands", {}).get("allow", []))
+        for entry in perm_doc.get("permission", [])
+    }
+    allowed_desktop_cmds = perm_by_id["allow-desktop-commands"]
+    assert "desktop_close_subwindow" not in perm_by_id["allow-subwindow-commands"]
+    assert "desktop_resolve_close" not in perm_by_id["allow-splash-commands"]
 
     lib_rs = (TAURI_DIR / "src" / "lib.rs").read_text(encoding="utf-8")
     handler_match = re.search(r"tauri::generate_handler!\[(.*?)\]", lib_rs, re.DOTALL)
     assert handler_match is not None, "Missing tauri::generate_handler! in src-tauri/src/lib.rs"
     handler_cmds = [line.strip().rstrip(",") for line in handler_match.group(1).splitlines() if line.strip()]
-    assert handler_cmds, "No commands found inside generate_handler!"
+    assert len(handler_cmds) == 22, f"Expected exactly 22 Tauri IPC commands, got {len(handler_cmds)}"
     for cmd_name in handler_cmds:
         assert cmd_name in allowed_desktop_cmds, f"Command {cmd_name} missing from permissions/desktop-commands.toml"
     for cmd_name in (

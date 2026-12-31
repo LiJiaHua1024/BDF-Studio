@@ -8,7 +8,6 @@ commands.allow = [
   "open_startup_log_dir",
   "desktop_start_dragging",
   "desktop_close",
-  "desktop_resolve_close",
 ]
 
 [[permission]]
@@ -25,7 +24,6 @@ commands.allow = [
   "desktop_toggle_maximize",
   "desktop_close",
   "desktop_set_title",
-  "desktop_close_subwindow",
   "desktop_reveal_path",
   "desktop_resolve_close",
 ]

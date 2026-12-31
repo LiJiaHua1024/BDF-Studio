@@ -2137,7 +2137,7 @@ export default function App() {
       return
     }
     const current = projectRef.current
-    if (!current) {
+    if (!current || !desktopHasUnsavedChanges()) {
       await setDesktopDirtyState(false)
       await finishDesktopClose('close')
       return
@@ -2169,8 +2169,23 @@ export default function App() {
       setClosePrompt({ open: true, busy: false, error: '', dirtySubWindows })
       return true
     }
+    target.__bdfStudioDirtySubwindowsChanged = (dirtySubWindowLabels?: string[] | { dirtySubWindows?: string[] }) => {
+      const rawList = Array.isArray(dirtySubWindowLabels) ? dirtySubWindowLabels : dirtySubWindowLabels?.dirtySubWindows
+      const dirtySubWindows = normalizeDirtySubwindowKinds(rawList)
+      setClosePrompt(existing => {
+        if (!existing.open) return existing
+        if (existing.dirtySubWindows.join(',') === dirtySubWindows.join(',')) return existing
+        return {
+          ...existing,
+          dirtySubWindows,
+          error: dirtySubWindows.length === 0 ? '' : existing.error,
+        }
+      })
+      return true
+    }
     return () => {
       if (target.__bdfStudioCloseRequested) delete target.__bdfStudioCloseRequested
+      if (target.__bdfStudioDirtySubwindowsChanged) delete target.__bdfStudioDirtySubwindowsChanged
     }
   }, [desktopHasUnsavedChanges, finishDesktopClose])
 
