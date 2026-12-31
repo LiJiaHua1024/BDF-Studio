@@ -111,7 +111,7 @@ BDF Studio treats the following engineering rules as non-negotiable invariants e
 
 ### Primary Environment Variables (`BDF_STUDIO_*`)
 
-All variables resolve `BDF_STUDIO_<KEY>` first and fall back to historical `BDF_STUDIO_<KEY>` aliases via `bdf_studio.core.platform_utils.env_get`:
+All environment variables use the `BDF_STUDIO_<KEY>` prefix resolved via `bdf_studio.core.platform_utils.env_get`:
 
 - `BDF_STUDIO_HOST`, `BDF_STUDIO_PORT`, `BDF_STUDIO_DATA_DIR`, `BDF_STUDIO_FRONTEND_DIST`, `BDF_STUDIO_WEB`
 - `BDF_STUDIO_DESKTOP_SHELL`, `BDF_STUDIO_NATIVE_FRAME`, `BDF_STUDIO_RESTORE_SUBWINDOWS`
@@ -127,9 +127,9 @@ All variables resolve `BDF_STUDIO_<KEY>` first and fall back to historical `BDF_
 ## 6. Project, Interchange & Repository Layout
 
 - **Supported Import / Export Formats**:
-  - Projects: BDF Studio / legacy BDF Studio JSON (`.bdfproj`, `.bdfproj`) and portable template packages (`.bdf-template.zip`).
-  - Scores & Multi-Track Projects: UtaFormatix `.ufdata`, OpenUtau `.ustx`, Synthesizer V `.svp`, VOCALOID `.vpr`, Standard MIDI `.mid` + `.lrc`, MusicXML `.musicxml`/`.xml`/`.mxl`.
-  - Audio & Video: WAV, FLAC, MP3, OGG, APE (via FFmpeg), karaoke `.mp4` MV export (`libass` `\kf`), scoring video `.mp4`.
+  - Projects: BDF Studio JSON (`.bdfproj`) and portable template packages (`.bdf-template.zip`).
+  - Scores & Multi-Track Projects: UtaFormatix `.ufdata`, OpenUtau `.ustx`, Synthesizer V `.svp`, VOCALOID `.vpr` (export-only), Standard MIDI `.mid` + `.lrc` (export-only), MusicXML `.musicxml`/`.xml`/`.mxl` (import-only).
+  - Audio & Video: WAV, FLAC, MP3, OGG, APE (via FFmpeg), WebGL2/Canvas 2D/WebCodecs lyric-video `.mp4` MV export (`frontend/dist/mv-render.html` + FFmpeg H.264/AAC muxing), scoring video `.mp4`.
 
 ```text
 bdf_studio/
@@ -137,7 +137,7 @@ bdf_studio/
   engines/       DiffSinger, SoulX, ACE-Step, Flash client, Demucs, FluidSynth, plugins
   exporters/     Master/stem WAV, ABC, MIDI/LRC, USTX, SVP, UFDATA, VPR, Video MP4
   importers/     Audio+ASR, MIDI, MusicXML, USTX, SVP, UFDATA
-  resources/     Bundled Apache-2.0 voice prompts, phoneset snapshot, BDF icons
+  resources/     Bundled CC BY 4.0 voice prompts, phoneset snapshot, BDF icons
   server/        FastAPI app, SSE event bus, render service, bootstrap install manager
 frontend/
   src/           React DAW UI, Canvas editors, audio engine, desktop bridge, i18n

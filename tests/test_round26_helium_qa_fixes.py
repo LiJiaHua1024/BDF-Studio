@@ -130,7 +130,9 @@ def test_w26_d5_06_project_save_and_sound_reference_cleanup_on_failure(tmp_path,
 
 def test_w26_d6_01_02_tauri_close_ack_and_subwindow_project_sync():
     lib_rs = (REPO_ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-    assert "if double_click && !shared.close_prompt_acked.load(Ordering::SeqCst)" in lib_rs
+    assert "fn begin_window_close_request(" in lib_rs
+    assert "is_window_prompt_acked" in lib_rs
+    assert "let Some(double_click) = begin_window_close_request(&shared, &label, effective_dirty) else {" in lib_rs
     assert "let project_changed = existing_project.as_deref() != requested_project;" in lib_rs
     assert "if port_changed || project_changed {" in lib_rs
 

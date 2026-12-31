@@ -1,5 +1,8 @@
 # BDF Studio Runtime Inference Acceleration & QA Batch 3 Validation Report
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 - **Date**: 2026-12-15
 - **Branch / Target**: `feat/runtime-perf-and-qa-batch3` (based on `main` `0bcf97a`; release tag remains pinned at `v0.5.0` until GPU A/B verification completes)
 - **Scope**:

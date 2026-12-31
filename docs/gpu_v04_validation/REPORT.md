@@ -1,5 +1,8 @@
 # BDF Studio v0.4 物理 GPU 验证报告
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 生成时间：2026-12-14 07:55 UTC  
 仓库/分支：`BDF Studio` / `devin/1797218215-v04-gpu-validation`（基线 `edbfb246e4495ca120ab241b8b205d4961847da5`）  
 结论：**PASS**。Track B（SoulX-Singer 热 Worker/规范化/新手体验）与 Track A（ACE Music v1 Flash 本地服务）均在物理 NVIDIA T4 上跑通；真机验证阶段未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`，`/api/health.fixture_mode=false`，未用 mock 冒充真机结果。

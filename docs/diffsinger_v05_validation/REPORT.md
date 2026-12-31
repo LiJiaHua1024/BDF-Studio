@@ -1,5 +1,8 @@
 # BDF Studio v0.5.0 DiffSinger ONNX & Flash v2 验证报告
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 - **验证日期**：2026-12-14
 - **分支 / 基线**：`feat/v05-diffsinger-and-flash-v2`（基于 `main` / `v0.4.0` commit `4683c56`）
 - **核心结论**：**PASS**。已完成 OpenUtau DiffSinger ONNX 引擎适配、纯 Python 日语前端、真实 AI Pitch / 神经声学表现力控制、多说话人 `spk_embed` VoiceMix、钢琴卷帘逐音素边界可视化拖拽与 `.ustx`/`.svp` 全双向互导；使用合规开源 **CHiAKi v1.8.1（38 语种 OpenUtau DiffSinger ONNX 声库）** 与 **`chiaki_vocoder_2026.12.1.oudep`（nsf_hifigan）** 在本地临时目录完成 CPU (`onnxruntime 1.32.0`) 真实出声合成，并通过多模态音频输入亲自盲听确认中/英/日三语清晰悦耳、真神经表现力音色差异显著。仓库内零模型权重与测试音频残留。

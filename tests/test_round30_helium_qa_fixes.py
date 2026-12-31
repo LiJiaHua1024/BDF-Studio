@@ -133,9 +133,18 @@ def test_w30_d5_06_diffsinger_import_path_rejects_top_level_symlink(tmp_path: Pa
 
 
 def test_w30_d6_01_diffsinger_mixed_rejects_dangling_apostrophe():
+    import re
+
+    from bdf_studio.core.phonemes import _ENGLISH_WORD_PATTERN
+
     src = inspect.getsource(diffsinger_phonemes)
-    assert "[A-Za-z]+(?:'[A-Za-z]+)*" in src
+    assert "_ENGLISH_WORD_PATTERN" in src
     assert "[A-Za-z']+" not in src
+    assert re.fullmatch(_ENGLISH_WORD_PATTERN, "'") is None
+    assert re.fullmatch(_ENGLISH_WORD_PATTERN, "''") is None
+    assert re.fullmatch(_ENGLISH_WORD_PATTERN, "don't") is not None
+    assert re.fullmatch(_ENGLISH_WORD_PATTERN, "'Cause") is not None
+    assert re.fullmatch(_ENGLISH_WORD_PATTERN, "in'") is not None
 
 
 def test_w30_edited_python_files_parse():

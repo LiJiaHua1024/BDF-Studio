@@ -1,5 +1,8 @@
 # BDF Studio Windows 10/11 真机深度验证报告
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 基准：`origin/main` `c254b7423e62f046b1bd02187c8f1ae1984a21d5`（`c254b74`），工作分支 `feat/windows-and-studio-demo-v2`。
 宿主机：Windows Server 2022 Standard (Build 20348, NT 10.0)，PowerShell 5.1，Python 3.13.12，Node v24.22.2 / npm 11.19.1，FFmpeg 9.0.2（rubberband/libass/drawtext/loudnorm 可用），NVIDIA Tesla T4（驱动 596.86，CUDA 13.2，15GB VRAM）。宿主机已本会话创建 24GB 页面文件以消除 Windows commit-limit 假 OOM。
 

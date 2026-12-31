@@ -169,6 +169,6 @@ def test_w23_d6_01_05_tauri_splash_recovery_and_canonical_open_file_arg():
     src = (REPO_ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
     assert "let mut splash_url: Option<tauri::Url> = None;" in src
     assert "recovery_url" in src and "main_win.navigate(recovery_url)" in src
-    assert "fn normalize_open_file_arg(raw: &str) -> Option<String>" in src
+    assert "fn normalize_open_file_os_arg(raw: &std::ffi::OsStr) -> Option<String>" in src
     assert "fs::canonicalize(path)" in src
     assert "strip_windows_verbatim_prefix(resolved)" in src

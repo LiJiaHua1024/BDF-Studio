@@ -1,5 +1,8 @@
 # BDF Studio v0.5.0 全量功能清点与成熟度分级
 
+> [!NOTE]
+> **Archived Pre-Release Audit Snapshot（历史摸底归档）**: This document captures an earlier point-in-time audit before the final Tauri v2 desktop, real local AI engine, VST3, audio loopback, and virtual MIDI verification campaign. Legacy pywebview references and Tier B/C gap notes below reflect that historical baseline; see [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) and the latest release QA summary for current status.
+
 > 生成日期：2026-12-19（50 分钟质量摸底第一波次 S1–S6）
 > 分级标准：**Tier A**：有真实模型/真实浏览器/真实音频导出验证；**Tier B**：仅 Fixture/Mock/单测覆盖，未验真实引擎或组合路径；**Tier C**：仅源码正则断言、无测试或依赖未验证外置环境。
 > 统计口径：各模块按“功能项”聚合计数，不同模块之间可能对同一用户能力从不同入口（REST/CLI/UI/引擎）分别计数；详见各节说明。

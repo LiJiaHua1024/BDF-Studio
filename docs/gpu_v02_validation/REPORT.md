@@ -1,5 +1,8 @@
 # BDF Studio v0.2.0 真 NVIDIA T4 GPU 验收矩阵报告
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 - GPU：`Tesla T4`，显存 `15360 MiB`，驱动 `580.196.07`
 - 结论：`PASS`
 - 全程未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`；所有音频均由物理 GPU 上的真实 SoulX/ACE-Step 推理产生。

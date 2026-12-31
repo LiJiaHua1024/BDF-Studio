@@ -1,5 +1,8 @@
 # BDF Studio NVIDIA T4 真实 GPU 验收包
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 本目录是人工验收用紧凑试听包。所有音频均来自真实本地模型推理；真实 GPU 验收未设置 `BDF_STUDIO_CI_SYNTH_FIXTURE`。
 
 ## 一次性试听顺序（约 38 秒）

@@ -1,5 +1,8 @@
 # BDF Studio (BDF Studio Core) Phase 3 & Phase 4 Validation Report
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 - **Validation Date**: 2026-12-15
 - **Branch / Baseline**: `feat/phase3-phase4-bdf-studio-tauri` (branched off `main` / `v0.5.0` pre-release QA baseline; **no public release tag created while parallel Windows QA runs**)
 - **Overall Result**: **PASS** (Phase 3 DiffSinger OOBE & expressive controls + Phase 4A Tauri v2 zero-console desktop shell & Windows NSIS CI pipeline + Phase 4B BDF Studio visual/compliance rebrand; zero model weights, `.sf2`, or `.wav` test files committed to git).

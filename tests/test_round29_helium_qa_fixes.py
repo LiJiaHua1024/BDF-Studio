@@ -150,8 +150,8 @@ def test_w29_d5_09_sound_pool_delete_confined(tmp_path: Path):
 
 def test_w29_d6_01_tauri_close_flow_acked_guard():
     lib_rs = (REPO_ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-    assert "if shared.close_prompt_acked.load(Ordering::SeqCst) {\n            return;\n        }" in lib_rs
-    assert "if double_click && !shared.close_prompt_acked.load(Ordering::SeqCst)" in lib_rs
+    assert "let Some(double_click) = begin_window_close_request(&shared, &label, effective_dirty) else {\n        return;\n    };" in lib_rs
+    assert "if is_window_close_allowed(&shared, &label)\n                || is_window_prompt_acked(&shared, &label)" in lib_rs
 
 
 def test_w29_d6_02_soulx_cli_validates_wav_usability():

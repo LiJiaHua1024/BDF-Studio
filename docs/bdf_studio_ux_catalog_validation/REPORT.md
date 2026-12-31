@@ -1,5 +1,8 @@
 # BDF Studio UX Polish, IME Isolation & DiffSinger Catalog Expansion Validation Report
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 - **Branch**: `feat/ux-polish-and-catalog-expansion` (branched from `main` `83ae500`)
 - **Date**: 2026-12-15
 - **Version Scope**: Keeps `0.5.0` release baseline untouched (pre-QA consolidation prior to post-QA `BDF Studio` formal release; no git tags or GitHub Releases created/modified).

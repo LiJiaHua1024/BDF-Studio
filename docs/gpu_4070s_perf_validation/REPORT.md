@@ -1,5 +1,8 @@
 # BDF Studio RTX 4070 Super (12 GB) GPU Runtime Profiling, Tuning & QA Validation Report
 
+> [!NOTE]
+> **Archived Historical Validation Report（历史阶段验证归档）**: Preserved verbatim for engineering traceability from an earlier milestone commit. Current architecture, runtime boundaries, and release-level verification status are maintained in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) and [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 - **Date**: 2026-12-16
 - **Baseline Commit**: `main` at `0aab5c3` (`v0.5.0`)
 - **Branch**: `feat/gpu-runtime-4070s-tuning`

@@ -135,7 +135,8 @@ def test_w27_d6_03_diffsinger_non_finite_guards():
     assert 'raise EngineUnavailable("DiffSinger acoustic model produced non-finite mel values")' in src
     assert 'raise EngineUnavailable("DiffSinger vocoder produced non-finite waveform samples")' in src
     assert 'raise EngineUnavailable("DiffSinger produced non-finite audio samples")' in src
-    assert src.index("if len(timeline) and not np.isfinite(timeline).all():") < src.index("timeline = np.nan_to_num(timeline")
+    assert "if len(timeline) and not np.isfinite(timeline).all():" in src
+    assert "timeline = np.nan_to_num(timeline" not in src
 
 
 def test_w27_d6_04_ja_mora_fallback_entries():

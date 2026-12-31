@@ -1,5 +1,8 @@
 # BDF Studio v0.5.0 测试水分、盲区与发版验收清单
 
+> [!NOTE]
+> **Archived Pre-Release Audit Snapshot（历史摸底归档）**: This document captures an earlier point-in-time audit before the final Tauri v2 desktop, real local AI engine, VST3, audio loopback, and virtual MIDI verification campaign. Legacy pywebview references and Tier B/C gap notes below reflect that historical baseline; see [KNOWN_ISSUES.md](../KNOWN_ISSUES.md) and the latest release QA summary for current status.
+
 > 生成日期：2026-12-19（50 分钟质量摸底第一波次 S7–S9）
 > 最新同步：2026-12-20（Plan A + Phase 1–4 质量加固闭环落地）
 > 范围：前端 `frontend/scripts/test-*.mjs` 全量 46 个脚本、`tests/` 与 `bdf_studio/server/app.py`、桌面端 `src-tauri/src/lib.rs` / `bootstrap_manager.py` / `start.ps1` / `start.bat`（原 `pywebview` 壳已于 `560e6a41` 正式退役）。

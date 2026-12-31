@@ -216,14 +216,14 @@
 - **历史 Release 合规清理计划**：当前 `BDF Studio v0.1.0–v0.5.0` Git Tag 与 GitHub Release 暂保留供 Devin Cloud `v0.5.0` 对照测试与完整研发提交历史证明；待 QA 闭环并正式发布首个 **`BDF Studio`** Release 后，将统一下线/删除带有旧 `BDF Studio` 品牌字样的历史 GitHub Release 页面与旧包产物（**保留 Git Tag 与全部 Commit 历史**）。
 
 #### Track 4A：桌面壳正式由过渡期 `pywebview` 升级至 `Tauri v2` + 彻底消灭 `start.bat` 黑框刷屏（[DONE]）
-1. **[DONE] `Tauri v2` + 静默 Python Sidecar + 保留 `--web` 模式**：已在 `src-tauri/` 构建 Rust 壳 + WebView2 + `CREATE_NO_WINDOW` 静默管理本地 FastAPI Sidecar，`frontend/src/desktopBridge.ts` 兼容 Tauri `invoke` 与 pywebview/Web 回退，完整保留 `--web` / `bdf-server`（包结构已全面迁移至 `bdf_studio/`）。
+1. **[DONE] `Tauri v2` + 静默 Python Sidecar + 保留 `--web` 模式**：已在 `src-tauri/` 构建 Rust 壳 + WebView2 + `CREATE_NO_WINDOW` 静默管理本地 FastAPI Sidecar，`frontend/src/desktopBridge.ts` 兼容 Tauri `invoke` 与浏览器 `--web` 回退（原 `pywebview` 过渡壳已正式退役），完整保留 `--web` / `bdf-server`（包结构已全面迁移至 `bdf_studio/`）。
 2. **[DONE] 零黑框原生启动页与图形化初始化向导**：新增深海暗色 `#070b12` 原生 Splash 页（`src-tauri/splash/index.html`）与可展开折叠技术日志。
 3. **[DONE] 标准 Windows NSIS 安装包 CI 流水线**：新增 `scripts/stage_tauri_windows_runtime.py` 与 GitHub Actions `build-tauri-windows` 任务，自动产出内嵌独立 Python 3.12 + CPU 核心依赖 + 便携完整版 FFmpeg + 专属图标与文件关联（`.ustx`/`.svp`/`.bdfproj`/`.bdf_studio`）的 **`BDFStudio-Setup-x64.exe`**。
 
-#### Track 4B：品牌更名 `BDF Studio` → `BDF Studio` 与全面版权/商标合规清洗（[DONE]）
-1. **[DONE] 品牌与资产全面切换**：已基于 `bdf_studio/resources/icons/`、`frontend/public/` 与 `src-tauri/icons/` 落地全套 21 个多尺寸品牌图标，全量对外产品名、Python 包名（`bdf_studio` / `bdf-tool` / `bdf-server` / `bdf-desktop` / `bdf-mcp`）、窗口标题、中文/英文 i18n、欢迎页与文档切换为 **BDF Studio**，严格保持历史 BDF Studio 工程 JSON、`localStorage` 与剪贴板兼容。
+#### Track 4B：品牌更名与全面版权/商标合规清洗（[DONE]）
+1. **[DONE] 品牌与资产全面切换**：已基于 `bdf_studio/resources/icons/`、`frontend/public/` 与 `src-tauri/icons/` 落地全套多尺寸品牌图标，全量对外产品名、Python 包名（`bdf_studio` / `bdf-tool` / `bdf-server` / `bdf-mcp`）、窗口标题、中文/英文 i18n、欢迎页与文档切换为 **BDF Studio**。
 2. **[DONE] 独立配色重塑**：基于深海午夜蓝（`#070B12`–`#1E2D44`）、冰白（`#E8F3FF`）与青蓝渐变（`#00F5FF`/`#00C8FF`/`#268BFF`）重塑 `tokens.css`、样式表与 Canvas 硬编码配色，保持 DAW 布局不变。
-3. **[DONE] 相似命名、内部免责文案清洗与开源署名**：内置效果器显示名已重命名为 `Vocal Comp` / `Studio Reverb` / `De-Esser` / `Master Limiter`（保留底层 JSON `little_*` type 键），全面清洗 UI 内部对比免责体文案为自然创作者引导语，并在系统诊断面板补齐 **Open-Source Engines & Licenses** 署名界面。
+3. **[DONE] 相似命名、内部免责文案清洗与开源署名**：内置效果器显示名及 JSON `type` 标识已统一为 `vocal_compressor` / `studio_reverb` / `vocal_deesser` / `master_limiter`（无旧别名残留），全面清洗 UI 内部对比免责体文案为自然创作者引导语，并在系统诊断面板补齐 **Open-Source Engines & Licenses** 署名界面。
 
 ---
 
