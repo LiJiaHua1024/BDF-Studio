@@ -2548,9 +2548,10 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
                             }
                         }
                         let _ = main_win.navigate(url);
-                        if (saved_zoom - 1.0).abs() > 1e-3 {
-                            let _ = main_win.set_zoom(saved_zoom);
-                        }
+                        // Always re-apply the persisted zoom (even 1.0) so a
+                        // stale WebView2 per-origin zoom from a previous run
+                        // cannot override a user-reset 100% setting.
+                        let _ = main_win.set_zoom(saved_zoom);
                     }
                 }
                 became_ready = true;
@@ -2915,13 +2916,12 @@ async fn desktop_open_subwindow(
         if port_changed || project_changed {
             let _ = existing.navigate(url);
         }
-        if (saved_zoom - 1.0).abs() > 1e-3 {
-            let _ = existing.set_zoom(saved_zoom);
-        }
+        let _ = existing.set_zoom(saved_zoom);
         let _ = existing.unminimize();
         let _ = existing.set_focus();
         return Ok(true);
     }
+    let sub_zoom_shared = Arc::clone(state.inner());
     let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
         .title(title)
         .inner_size(width, height)
@@ -2929,13 +2929,22 @@ async fn desktop_open_subwindow(
         .decorations(false)
         .shadow(true)
         .zoom_hotkeys_enabled(true)
-        .on_navigation(|nav_url| is_allowed_navigation_url(nav_url));
+        .on_navigation(|nav_url| is_allowed_navigation_url(nav_url))
+        .on_page_load(move |window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                // WebView2 restores a per-origin zoom from the profile when the
+                // document loads, so re-apply the latest persisted zoom after load too.
+                let latest_zoom = read_persisted_zoom(&sub_zoom_shared);
+                let _ = window.set_zoom(latest_zoom);
+            }
+        });
     #[cfg(target_os = "windows")]
     let builder = apply_optional_cdp_options(builder);
     let sub_win = builder.build().map_err(|e| e.to_string())?;
-    if (saved_zoom - 1.0).abs() > 1e-3 {
-        let _ = sub_win.set_zoom(saved_zoom);
-    }
+    // Always apply the persisted zoom, including 1.0: WebView2 keeps a
+    // per-origin zoom level in the profile, so a freshly created webview can
+    // inherit a stale zoom (e.g. 1.5) from a previously closed subwindow.
+    let _ = sub_win.set_zoom(saved_zoom);
     Ok(true)
 }
 
@@ -3194,6 +3203,69 @@ where
     collected
 }
 
+const WEBVIEW2_RUNTIME_INSTALL_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
+
+/// Formats the concise user-facing desktop startup failure dialog. Kept as a
+/// pure function so unit tests can verify the WebView2 and browser fallback
+/// guidance without touching Win32.
+fn format_desktop_startup_failure_message(detail: &str) -> String {
+    let mut message = format!(
+        "无法启动桌面窗口，可能缺少 Microsoft Edge WebView2 Runtime。\n\
+         请安装 WebView2，或改用浏览器模式运行 bdf-server --open-browser。\n\
+         \n\
+         Could not open the desktop window (WebView2 Runtime may be missing).\n\
+         Install WebView2, or run bdf-server --open-browser instead.\n\
+         \n\
+         {WEBVIEW2_RUNTIME_INSTALL_URL}"
+    );
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        message.push_str("\n\nDetails: ");
+        message.push_str(detail);
+    }
+    message
+}
+
+fn write_desktop_startup_failure_log(log_file: &Path, detail: &str) {
+    let line = format!(
+        "[BDF Studio] FATAL desktop startup failure (WebView2 Runtime missing or window creation failed): {detail}"
+    );
+    if let Some(parent) = log_file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_file) {
+        let _ = writeln!(file, "{line}");
+    }
+    eprintln!("{line}");
+}
+
+#[cfg(target_os = "windows")]
+fn show_desktop_startup_failure_message_box(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    let title: Vec<u16> = "BDF Studio"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+fn report_desktop_startup_failure(log_file: &Path, detail: &str) -> ! {
+    write_desktop_startup_failure_log(log_file, detail);
+    let message = format_desktop_startup_failure_message(detail);
+    #[cfg(target_os = "windows")]
+    show_desktop_startup_failure_message_box(&message);
+    #[cfg(not(target_os = "windows"))]
+    eprintln!("{message}");
+    std::process::exit(1);
+}
 pub fn run() {
     let shared = Arc::new(SharedState::default());
     let file_args = collect_open_file_args_from(std::env::args_os().skip(1));
@@ -3358,6 +3430,22 @@ pub fn run() {
             if resolved.maximized {
                 main_builder = main_builder.maximized(true);
             }
+            let main_zoom_shared = Arc::clone(state.inner());
+            main_builder = main_builder.on_page_load(move |window, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+                    && payload
+                        .url()
+                        .query()
+                        .map(|q| q.contains("shell=tauri"))
+                        .unwrap_or(false)
+                {
+                    // Re-apply the latest persisted zoom once the main document loads;
+                    // WebView2 otherwise restores a stale per-origin zoom from
+                    // the profile (e.g. after the user reset zoom to 100%).
+                    let latest_zoom = read_persisted_zoom(&main_zoom_shared);
+                    let _ = window.set_zoom(latest_zoom);
+                }
+            });
             #[cfg(target_os = "windows")]
             let main_builder = apply_optional_cdp_options(main_builder);
             let _main_win = main_builder.build()?;
@@ -3384,11 +3472,18 @@ pub fn run() {
             spawn_backend_supervisor(app.handle().clone(), Arc::clone(state.inner()));
             Ok(())
         })
-        .build(tauri::generate_context!())
-        .expect("error while building BDF Studio desktop application");
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(err) => report_desktop_startup_failure(
+            &early_log_file,
+            &format!("error while building BDF Studio desktop application: {err}"),
+        ),
+    };
 
     let exit_shared = Arc::clone(&shared);
-    app.run(move |app_handle, event| match event {
+    let run_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        app.run(move |app_handle, event| match event {
         RunEvent::ExitRequested { api, .. } => {
             if !exit_shared.allow_main_close.load(Ordering::SeqCst) {
                 let ready = exit_shared.status.lock().map(|s| s.ready).unwrap_or(false);
@@ -3417,10 +3512,52 @@ pub fn run() {
         }
         _ => {}
     });
+    }));
+    if let Err(payload) = run_outcome {
+        let detail = if let Some(text) = payload.downcast_ref::<&str>() {
+            (*text).to_string()
+        } else if let Some(text) = payload.downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "unknown panic payload".to_string()
+        };
+        report_desktop_startup_failure(
+            &early_log_file,
+            &format!("error while running BDF Studio desktop application: {detail}"),
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_startup_failure_message_mentions_webview2_and_web_fallback() {
+        let message = super::format_desktop_startup_failure_message(
+            "webview creation failed: 0x80070002 WebView2 runtime not found",
+        );
+        assert!(message.contains("WebView2"), "must mention WebView2: {message}");
+        assert!(message.contains("Microsoft Edge WebView2 Runtime"));
+        assert!(message.contains("bdf-server --open-browser"));
+        assert!(message.contains(super::WEBVIEW2_RUNTIME_INSTALL_URL));
+        assert!(message.contains("Details: webview creation failed: 0x80070002"));
+
+        // Empty/whitespace detail must not leave a dangling section header.
+        let without_detail = super::format_desktop_startup_failure_message("   ");
+        assert!(without_detail.contains("WebView2"));
+        assert!(without_detail.contains("bdf-server --open-browser"));
+        assert!(!without_detail.contains("Details:"));
+    }
+
+    #[test]
+    fn desktop_startup_failure_log_records_detail_under_data_dir() {
+        let temp = TempDir::new("startup_failure_log");
+        let log_file = temp.path().join("logs").join("desktop_sidecar.log");
+        super::write_desktop_startup_failure_log(&log_file, "simulated missing WebView2");
+        let content = std::fs::read_to_string(&log_file).expect("startup failure log must be written");
+        assert!(content.contains("FATAL desktop startup failure"));
+        assert!(content.contains("simulated missing WebView2"));
+    }
+
     #[test]
     fn desktop_commands_and_window_controls_are_allowed_for_localhost_and_local_origins() {
         let mut ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
