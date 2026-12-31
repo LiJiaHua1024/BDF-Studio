@@ -479,12 +479,20 @@ def _is_nonempty_file(path: Path) -> bool:
         return False
 
 
+def _display_model_path(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
+
 def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -> list[dict[str, Any]]:
     external = root / "external"
-    soulx_dir = external / "SoulX-Singer"
+    soulx_env = (env_get("BDF_STUDIO_SOULX_REPO", "") or "").strip()
+    soulx_dir = Path(soulx_env).expanduser().resolve() if soulx_env else (external / "SoulX-Singer")
     soulx_ckpt = soulx_dir / "pretrained_models/SoulX-Singer"
     soulx_missing = [
-        str(p.relative_to(root))
+        _display_model_path(p, root)
         for p in (
             soulx_dir / "cli/inference.py",
             soulx_ckpt / "model.pt",
@@ -528,18 +536,19 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
         preprocess_dependency_missing.append("nemo (or faster_whisper)")
     if preprocess_status == "ready" and preprocess_dependency_missing:
         preprocess_status = "partial"
-    preprocess_missing = [] if preprocess_ready else [str(preprocess_dir.relative_to(root))]
+    preprocess_missing = [] if preprocess_ready else [_display_model_path(preprocess_dir, root)]
     preprocess_missing.extend(f"python module {module}" for module in preprocess_dependency_missing)
 
-    acestep_dir = external / "ACE-Step-1.5"
+    acestep_env = (env_get("BDF_STUDIO_ACESTEP_REPO", "") or "").strip()
+    acestep_dir = Path(acestep_env).expanduser().resolve() if acestep_env else (external / "ACE-Step-1.5")
     acestep_ckpts = acestep_dir / "checkpoints"
     acestep_missing: list[str] = []
     for req_file in (acestep_dir / "cli.py", acestep_dir / "acestep/inference.py"):
         if not _is_nonempty_file(req_file):
-            acestep_missing.append(str(req_file.relative_to(root)))
+            acestep_missing.append(_display_model_path(req_file, root))
     for req_dir in (acestep_ckpts / "acestep-v15-turbo", acestep_ckpts / "acestep-v15-base"):
         if not _has_nonempty_dir(req_dir):
-            acestep_missing.append(str(req_dir.relative_to(root)))
+            acestep_missing.append(_display_model_path(req_dir, root))
     acestep_status = (
         "ready" if not acestep_missing else ("partial" if acestep_dir.exists() else "missing")
     )
