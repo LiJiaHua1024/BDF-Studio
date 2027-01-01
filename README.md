@@ -34,25 +34,25 @@
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/02_piano_roll.png" alt="钢琴卷帘、音素与表现力曲线" />
-      <h4>本地双核 AI 歌声合成</h4>
-      <p>内置 <b>DiffSinger ONNX</b> 推理管线，直接兼容开源 OpenUtau 声库，支持中粤英日演唱、音素与神经表现力精调；可选 <b>SoulX-Singer</b> 做零样本克隆与 SVC。</p>
+      <h4><strong>本地双核 AI 歌声合成</strong></h4>
+      <p>内置 <strong>DiffSinger ONNX</strong> 推理管线，直接兼容开源 OpenUtau 声库，支持中粤英日演唱、音素与神经表现力精调；可选 <strong>SoulX-Singer</strong> 做零样本克隆与 SVC。</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/03_audio_warp.png" alt="双声道音频波形与 Audio Warp" />
-      <h4>多轨编曲与双声道 Audio Warp</h4>
+      <h4><strong>多轨编曲与双声道 Audio Warp</strong></h4>
       <p>支持变速曲线、和弦轨与音阶折叠、硬件 MIDI 与延迟校准录音，内置 Rubber Band 非破坏式弹性标尺、升降调及人声转 MIDI。</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/04_mixer_fx.png" alt="纵向通道条混音台与效果链" />
-      <h4>纵向混音台与 VST3 效果链</h4>
+      <h4><strong>纵向混音台与 VST3 效果链</strong></h4>
       <p>纵向通道条混音台支持弹出独立子窗、编组总线与 LUFS 监测，内置常用人声效果器并支持原生 VST3 / AU / LV2 插件离线渲染。</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/05_lyric_mv.png" alt="歌词 MV 视觉风格与导出面板" />
-      <h4>AI 伴奏、分轨与歌词 MV 导出</h4>
-      <p>集成 <b>ACE Music v1 Flash</b>、<b>ACE-Step 1.5</b>、<b>Demucs</b> 与 <b>Piper</b>，内置多套无版权动态歌词 MV 模板，支持 1080p H.264/AAC 导出。</p>
+      <h4><strong>AI 伴奏、分轨与歌词 MV 导出</strong></h4>
+      <p>集成 <strong>ACE Music v1 Flash</strong>、<strong>ACE-Step 1.5</strong>、<strong>Demucs</strong> 与 <strong>Piper</strong>，内置多套无版权动态歌词 MV 模板，支持 1080p H.264/AAC 导出。</p>
     </td>
   </tr>
 </table>
@@ -63,7 +63,7 @@
       <img src="docs/screenshots/zh/06_setup_catalog.png" alt="开箱声库目录与引擎状态" />
     </td>
     <td width="46%" valign="top">
-      <h4>开箱目录、白盒互通与自动化</h4>
+      <h4><strong>开箱目录、白盒互通与自动化</strong></h4>
       <ul>
         <li>软件内一键安装 DiffSinger 声库、声码器与 GM 音色库（HTTPS + SHA-256 校验）。</li>
         <li>双向互通 <code>.ustx</code>、<code>.svp</code>、<code>.ufdata</code>、<code>.mid</code>，支持 <code>.mxl</code> 导入与 <code>.vpr</code> / LRC 导出。</li>

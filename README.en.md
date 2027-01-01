@@ -34,25 +34,25 @@
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/02_piano_roll.png" alt="Vocal Piano Roll, Phoneme Strips, and Expression Curves" />
-      <h4>Dual-Core Local AI Singing</h4>
-      <p>Built-in <b>DiffSinger ONNX</b> engine directly compatible with open OpenUtau voicebanks across ZH, YUE, EN, and JA, with phoneme and neural expression editing; optional <b>SoulX-Singer</b> for zero-shot cloning and SVC.</p>
+      <h4><strong>Dual-Core Local AI Singing</strong></h4>
+      <p>Built-in <strong>DiffSinger ONNX</strong> engine directly compatible with open OpenUtau voicebanks across ZH, YUE, EN, and JA, with phoneme and neural expression editing; optional <strong>SoulX-Singer</strong> for zero-shot cloning and SVC.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/03_audio_warp.png" alt="Dual-Channel Stereo Waveform and Audio Warp Editor" />
-      <h4>Multi-Track Arrangement &amp; Audio Warp</h4>
+      <h4><strong>Multi-Track Arrangement &amp; Audio Warp</strong></h4>
       <p>Variable tempo curves, Chord Track scale folding, hardware MIDI and calibrated audio recording, plus non-destructive Rubber Band Audio Warp and vocal-to-MIDI extraction.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/04_mixer_fx.png" alt="Vertical Channel-Strip Mixer and Studio FX Rack" />
-      <h4>Vertical Mixer &amp; VST3 FX Rack</h4>
+      <h4><strong>Vertical Mixer &amp; VST3 FX Rack</strong></h4>
       <p>Vertical channel-strip console with a pop-out window, bus routing, LUFS metering, built-in vocal effects, and process-isolated native VST3 / AU / LV2 offline rendering.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/05_lyric_mv.png" alt="Lyric Video Styles and Export Panel" />
-      <h4>AI Accompaniment, Stems &amp; Lyric Video</h4>
-      <p>Integrates local <b>ACE Music v1 Flash</b>, <b>ACE-Step 1.5</b>, <b>Demucs</b>, and <b>Piper</b>, plus royalty-free dynamic lyric-video templates with 1080p H.264/AAC export.</p>
+      <h4><strong>AI Accompaniment, Stems &amp; Lyric Video</strong></h4>
+      <p>Integrates local <strong>ACE Music v1 Flash</strong>, <strong>ACE-Step 1.5</strong>, <strong>Demucs</strong>, and <strong>Piper</strong>, plus royalty-free dynamic lyric-video templates with 1080p H.264/AAC export.</p>
     </td>
   </tr>
 </table>
@@ -63,7 +63,7 @@
       <img src="docs/screenshots/en/06_setup_catalog.png" alt="Curated DiffSinger Voicebank Catalog and Engine Diagnostics" />
     </td>
     <td width="46%" valign="top">
-      <h4>Catalog, Interchange &amp; Automation</h4>
+      <h4><strong>Catalog, Interchange &amp; Automation</strong></h4>
       <ul>
         <li>One-click HTTPS + SHA-256 catalog inside Setup for open DiffSinger voicebanks, vocoders, and GM SoundFonts.</li>
         <li>Bi-directional <code>.ustx</code>, <code>.svp</code>, <code>.ufdata</code>, and <code>.mid</code> interchange, plus <code>.mxl</code> import and <code>.vpr</code> / LRC export.</li>
