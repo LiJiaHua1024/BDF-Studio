@@ -2,9 +2,28 @@
 
 All notable changes to BDF Studio are documented in this file.
 
-## [Unreleased]
+## [0.1.0] - 2027-01-01
 
-### UX Polish, IME Focus Isolation & DiffSinger Catalog Expansion (CPU / Multi-Speaker)
+First formal public release of **BDF Studio** (`bdf_studio` / `bdf-studio`), a local-first open-source AI singing synthesis and multi-track music production workstation.
+
+### Highlights
+- **Dual Local Singing Engines**:
+  - Built-in **DiffSinger ONNX** pipeline (CPU / CUDA / DirectML) compatible with open OpenUtau voicebanks and vocoders (`.zip` / `.ouvb` / `.oudep`), supporting Mandarin (`zh`), Cantonese (`yue`), English (`en`), and Japanese (`ja`) synthesis, AI Pitch prediction and baking, neural expression conditioning (`Air`, `Tension`, `Energy`, `Falsetto`, `Gender`), multi-speaker `spk_embed` VoiceMix, inline Piano Roll phoneme boundary drag, and an in-app HTTPS + SHA-256 verified catalog installer.
+  - Optional persistent warm **SoulX-Singer** GPU worker for zero-shot SVS and singing voice conversion (SVC) with automatic idle VRAM unloading and `VRAMManager` cross-engine scheduling.
+- **Multi-Track DAW Workstation**:
+  - Canvas-accelerated Arrangement, Piano Roll (with IME-safe inline/batch lyrics and Mandarin/Cantonese heteronym pronunciation picker), variable tempo/meter/chord tracks, dual-channel Rubber Band Audio Warp, monophonic pYIN Audio-to-MIDI, hardware MIDI & latency-calibrated audio recording, MIDI Clock sync, and external DAW handoff.
+  - Vertical channel-strip Mixer with standalone synced subwindow, Aux/Bus routing, Freeze & Bounce-in-Place, real-time EBU R128 LUFS / `-1.0 dBTP` true-peak mastering, built-in vocal FX chain (`Vocal EQ`, `EQ 3`, `Vocal Comp`, `Studio Reverb`, `De-Esser`, `Master Limiter`), and process-isolated native VST3 / AU / LV2 effect hosting via `pedalboard`.
+- **Integrated AI Music, Speech & Lyric MV Export**:
+  - Local **ACE Music v1 Flash** score-to-song integration, **ACE-Step 1.5** (`Vocal2BGM`, `Lego`, `Repaint`, `Cover`, `text2music`), **Demucs** stem separation, **Piper** offline speech storyboards, **FluidSynth** GM playback, and dynamic lyric MV export to 1080p H.264/AAC MP4 with automatic hardware-to-software WebGL2/FFmpeg fallback.
+- **Native Windows Desktop Shell & Automation**:
+  - Zero-console **Tauri v2** desktop shell (`BDFStudio-Setup-x64.exe`) with embedded Python runtime and portable FFmpeg, frameless dark UI, bilingual `简体中文 / English` localization, window geometry & zoom persistence, dirty-state close protection, OS file associations (`.bdfproj`, `.ustx`, `.svp`), and clean install/overwrite-upgrade/uninstall lifecycle—alongside `--web` remote server mode, `bdf-tool` CLI, and `bdf-mcp` MCP server.
+  - White-box DAW interchange supporting `.ustx`, `.svp`, `.ufdata`, `.mid`, `.musicxml`/`.mxl` import, and `.vpr` / `.lrc` export.
+
+## [Pre-Rebrand Prototype History]
+
+The entries below record pre-release development milestones from prototype `0.1.0` through `0.5.0` prior to the BDF Studio `v0.1.0` public release.
+
+### Pre-Release Consolidation (Phase 3 / Phase 4 / UX Polish)
 - Protected Chinese/Japanese IME composition (`isComposing` / `keyCode === 229`) across inline note lyrics, batch lyrics panel, chord editor, transport, mixer, and global shortcuts so candidate confirmation never prematurely commits or closes editors.
 - Enforced `[role="dialog"]` modal focus isolation and strict topmost-layer `Escape` / click-outside dismissal (`batchLyricEditorRef`, `chordEditorRef`, inline `stopPropagation()`).
 - Enabled `auto` vocal tracks to route directly to ready DiffSinger ONNX engines when SoulX-Singer is absent (`SoulXSingerEngine.availability_error()`), suppressed false-positive setup nudges on DiffSinger-ready CPU/GPU setups, added an **Open DiffSinger Voicebanks (CPU / GPU Ready)** card in Setup diagnostics with `diffsinger_library` SSE sync, and removed the 3-item catalog cap in `RenderPanel`.
@@ -29,7 +48,7 @@ All notable changes to BDF Studio are documented in this file.
 - **Icon-Aligned Theme & Identity:** Reskinned UI tokens, HTML canvas styling, launchers, bilingual `zh-CN` i18n, and templates to **BDF Studio** (`#070B12`–`#1E2D44`, `#E8F3FF`, `#00F5FF`/`#00C8FF`/`#268BFF`) while keeping existing DAW layout and standardizing project JSON, `localStorage` keys, clipboard headers, and built-in FX JSON identifiers on BDF Studio clean-room names.
 - **Original FX Display Names, Creator Copy & License Attribution:** Renamed displayed FX units (`Vocal Comp`, `Studio Reverb`, `De-Esser`, `Master Limiter`), rewrote internal developer disclaimers across panels into natural creator-facing copy, and added the **Open-Source Engines & Licenses** section inside System Diagnostics.
 
-## [0.5.0] - 2026-12-14
+### Prototype 0.5.0 (2026-12-14)
 
 Precision OpenUtau **DiffSinger ONNX** singing engine, Japanese (`ja`) vocal synthesis, real AI Pitch prediction, true neural variance conditioning, multi-speaker `spk_embed` **VoiceMix**, inline Piano Roll phoneme boundary drag, full `.ustx`/`.svp` round-trip interoperability, and `ACE Music v1 Flash` v2 workflow expansion ([docs/diffsinger_v05_validation/REPORT.md](docs/diffsinger_v05_validation/REPORT.md)).
 
@@ -47,7 +66,7 @@ Precision OpenUtau **DiffSinger ONNX** singing engine, Japanese (`ja`) vocal syn
 - **Stage 4 — Release Hardening**:
   - Enforced Windows UTF-8 / multi-encoding byte decoding (`diffsinger_library.py`), ORT session handle unload before voicebank/vocoder deletion, zero-404 optional `predicted-f0` polling for `smoke-e2e`, full REST `StrictRequestModel` and Python↔TS render fingerprint parity.
 
-## [0.4.0] - 2026-12-14
+### Prototype 0.4.0 (2026-12-14)
 
 Core vocal-experience & `ACE Music v1 Flash` release validated end-to-end on physical NVIDIA Tesla T4 GPU ([docs/gpu_v04_validation/REPORT.md](docs/gpu_v04_validation/REPORT.md)): lossless ABC Score-to-Song integration with live `48 kHz` stereo streaming preview, SoulX-Singer persistent warm GPU worker (77% repeat speedup & clean VRAM zero-retention unloading), and beginner-friendly vocal tuning/polish workflows.
 
@@ -61,7 +80,7 @@ Core vocal-experience & `ACE Music v1 Flash` release validated end-to-end on phy
 - **Physical T4 & Pre-Release Fixes (PR #16 & Validation Wrap-Up)**:
   - Fixed real-daemon supplied-score `abc` + `stage_end(reason="given")` handling, `queued` polling lifecycle, forked retake session tracking, worker post-request copy grace window, consecutive Piano Roll note clip grouping & stale phoneme invalidation on lyric/language edits, decoupled karaoke FFmpeg audio input, `PianoRoll` `.bdf-slider-native` hitbox width, Linux CUDA PyTorch/TorchAudio preservation in `scripts/bootstrap_models.py`, and Windows/CI portability (`atomic_write_text` LF preservation & `.gitattributes`).
 
-## [0.3.0] - 2026-12-14
+### Prototype 0.3.0 (2026-12-14)
 
 Full workstation parity & hardening release (M1–M6): native desktop polish and starter templates, dictionary pronunciation & chord-aware harmonies, pro Aux/Bus mixer and Freeze/Bounce, independent Add-a-Layer & Music Enhancer workflows, non-destructive Video transforms & dynamic lyric MV templates, optional VST3/AU hosting, external DAW handoff with MIDI Clock sync, 60+ schema/concurrency/interchange hardenings, and the updated forward roadmap in [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -74,7 +93,7 @@ Full workstation parity & hardening release (M1–M6): native desktop polish and
 - **Reliability & Strict Agent Parity Hardening (M6)**: 60+ targeted fixes including cooperative `project_mutation_lock` request serialization, strict `extra="forbid"` schemas across all 92 REST `*Request` models and FastMCP tools, discoverable harmony/karaoke vocabularies, VOCALOID5-shaped `.vpr` / fixed-PPQ `.ufdata` / meter-aligned `.ustx` interchange fixes, visible recovery entries for corrupt projects, fail-closed media deletion guards, additive multi-clip deletion, and serialized desktop subwindow close/project-sync state.
 - **Forward Product Roadmap ([docs/ROADMAP.md](docs/ROADMAP.md))**: Captured post-v0.3.0 core synthesis architecture prioritizing `ACE Music v1 Flash` local HTTP (`127.0.0.1:23765`) ABC Score-to-Song integration and persistent warm SoulX-Singer worker + default UX overhaul for `v0.4.0`, followed by `DiffSinger` precision SVS in `v0.5.0`.
 
-## [0.2.1] - 2026-12-11
+### Prototype 0.2.1 (2026-12-11)
 
 Out-of-the-box onboarding UX, native desktop WebView window shell, Windows dark DWM titlebar, and Git-free / NumPy-2.x-safe installer fixes.
 
@@ -83,7 +102,7 @@ Out-of-the-box onboarding UX, native desktop WebView window shell, Windows dark 
 - **In-App One-Click AI Installer & Live Guide Preview**: Added guided in-app **Fast Install (Vocal only)** and **Full Install** controls inside Setup with real-time SSE install logs, bundled `Open Demo Voice · Mandarin` / `English` automatic fallback so unconfigured vocal tracks synthesize immediately, unrendered vocal track live guide preview during playback, and unified click-outside / `Escape` dismissal across popovers and modals.
 - **Windows Installer & Launcher Hardening**: Preserved full parent environment inheritance (`PATH`, `SystemRoot`, `ComSpec`, proxy settings) in `BootstrapInstallManager`, added Windows `git` discovery alongside a pure-Python GitHub ZIP download and unified-diff patching fallback for Git-free environments, preserved NumPy 2.x / SciPy / Numba ABI wheels without downgrading locked Windows `.pyd` extensions, isolated NLTK downloads into fresh subprocesses, and added automatic NumPy/SciPy self-heal checks in `start.bat` and `start.ps1`.
 
-## [0.2.0] - 2026-12-11
+### Prototype 0.2.0 (2026-12-11)
 
 Major acoustic quality, direct ACE-Step execution, Windows bootstrap, and pre-release reliability release validated on real NVIDIA Tesla T4 GPUs (Linux & Windows Server 2022).
 
@@ -94,9 +113,9 @@ Major acoustic quality, direct ACE-Step execution, Windows bootstrap, and pre-re
 - **DSP, DAW & Interoperability Upgrades**: Polyphase anti-aliasing resampling (eliminating `12 kHz` mirroring), clip-local consonant pre-roll preservation, breath sibilant suppression, offline reverb/room convolution gain normalization & decaying tails across tracks/master, vectorized curved tempo inversion, multitrack audio consolidation, vocal `lego` layering, FluidSynth GM SF2 discovery on Windows (Chocolatey / env override), synchronized multi-lane GM controller editing, and MusicXML timewise/grace/multi-verse support.
 - **Reliability, Diagnostics & Pre-Release Hardening**: Added the Studio Runtime Diagnostics panel, Windows prebuilt-wheel & ACE-Step dependency bootstrap (`diskcache`, `pytorch-wavelets`, `pywavelets`), and 12 pre-release P1 reliability fixes—thread-safe SSE event bus, `RLock`-guarded render cancellation & `jobs.json` persistence, fresh per-request REST MP4 master rendering, CLI/MCP dynamic loopback port discovery, ACE-Step 10.5 GB T4 VRAM budget, SoulX reference sidecar isolation, malformed UFDATA/USTX/MusicXML 422 hardening, POSIX SIGKILL zombie reaping, silence loudness NaN guard, and stricter launcher partial-venv probes.
 
-## [0.1.0] - 2026-12-07
+### Prototype 0.1.0 (2026-12-07)
 
-First public open-source release of **BDF Studio**, a local-first virtual singer and AI music production workstation with MCP-native automation.
+Initial prototype milestone of **BDF Studio**, a local-first virtual singer and AI music production workstation with MCP-native automation.
 
 ### Highlights
 - **V2.5 Clean-Room Dark Workstation UI**: Canvas/React workstation with custom `components/daw/` controls, Clip Editor, Audio Warp Editor, FX/Room Effect, Studio Inspector Drawer, and live `EN / 简体中文` i18n switching (`?lang=zh` / `?lang=en`).

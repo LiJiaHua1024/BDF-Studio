@@ -1,6 +1,6 @@
 [package]
 name = "bdf-studio"
-version = "0.5.0"
+version = "0.1.0"
 description = "BDF Studio — Open AI Singing & Vocal Production Workstation"
 authors = ["BDF Studio Contributors"]
 license = "Apache-2.0"
