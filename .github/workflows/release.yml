@@ -53,7 +53,7 @@ jobs:
           cp -R frontend/dist "${STAGE}/frontend/dist"
           cp -R scripts "${STAGE}/"
           cp -R skills "${STAGE}/"
-          cp pyproject.toml README.md README.zh-CN.md LICENSE CHANGELOG.md CONTRIBUTING.md KNOWN_ISSUES.md start.bat start.ps1 start.sh "${STAGE}/"
+          cp pyproject.toml README.md README.en.md LICENSE CHANGELOG.md CONTRIBUTING.md KNOWN_ISSUES.md start.bat start.ps1 start.sh "${STAGE}/"
           find "${STAGE}" -name "__pycache__" -type d -prune -exec rm -rf {} +
           find "${STAGE}" -name "*.py[co]" -delete
           chmod +x "${STAGE}/start.sh"
