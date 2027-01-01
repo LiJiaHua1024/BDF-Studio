@@ -188,7 +188,10 @@ def test_w25_d6_02_soulx_mixed_modes_accept_smart_and_multi_apostrophes():
 
 def test_w25_d6_03_04_tauri_subwindow_recovery_and_diffsinger_precision_override():
     lib_rs = (REPO_ROOT / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
-    assert 'if win_label.starts_with("sub_")' in lib_rs
+    assert "fn reset_close_states_on_sidecar_crash(" in lib_rs
+    assert "map.retain(|k, _| !k.starts_with(\"sub_\"));" in lib_rs
+    assert "fn should_navigate_existing_subwindow(" in lib_rs
+    assert "port_changed || (project_changed && !subwindow_dirty)" in lib_rs
     assert "existing_url.as_ref().and_then(|u| u.port()) != Some(port)" in lib_rs
 
     ds_src = (REPO_ROOT / "bdf_studio" / "engines" / "diffsinger.py").read_text(encoding="utf-8")

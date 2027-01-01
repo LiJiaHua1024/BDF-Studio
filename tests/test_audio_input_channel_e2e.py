@@ -105,7 +105,7 @@ def test_audio_input_channel_routing_recording_and_monitoring(tmp_path):
                 "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
                 f"--use-file-for-fake-audio-capture={fake}", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
             ])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             console_errors = []
             failed_responses = []
             page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)

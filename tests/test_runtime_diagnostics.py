@@ -96,11 +96,25 @@ def test_collect_runtime_diagnostics_reports_ready_when_all_present(tmp_path: Pa
     monkeypatch.setattr(diag.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(diag, "is_windows", lambda: False)
     monkeypatch.setattr(diag.importlib.util, "find_spec", lambda _name: object())
-    monkeypatch.setattr(diag.importlib.metadata, "version", lambda _pkg: "2.7.1+cu128")
+    from importlib.metadata import PackageNotFoundError
+
+    def fake_version(pkg: str) -> str:
+        # Only the GPU onnxruntime dist is installed on a healthy host; a CPU
+        # `onnxruntime` dist co-installed with `onnxruntime-gpu` is a real conflict.
+        if pkg in {"torch", "onnxruntime-gpu"}:
+            return "2.7.1+cu128"
+        raise PackageNotFoundError(pkg)
+
+    monkeypatch.setattr(diag.importlib.metadata, "version", fake_version)
     monkeypatch.setitem(
         sys.modules,
         "torch",
         SimpleNamespace(__version__="2.7.1+cu128", version=SimpleNamespace(cuda="12.8")),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "onnxruntime",
+        SimpleNamespace(get_available_providers=lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"]),
     )
 
     def fake_run(cmd, **_kwargs):

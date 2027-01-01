@@ -75,7 +75,7 @@ test('Module D fixes: no duplicate GM clip input, Handoff collapsible, AddLayer 
   const gm = read('../src/components/GeneralMidiEditor.tsx')
   assert.doesNotMatch(gm, /v2-gm-clip-name/)
   const handoff = read('../src/components/HandoffPanel.tsx')
-  assert.match(handoff, /const panelOpen = expanded\b/)
+  assert.match(handoff, /const panelOpen = expanded \?\? handoffEnabled\b/)
   assert.doesNotMatch(handoff, /expanded \|\| handoffEnabled/)
   const addLayer = read('../src/components/AddLayerPanel.tsx')
   assert.match(addLayer, /count === 1 \? t\('1 candidate'\)/)

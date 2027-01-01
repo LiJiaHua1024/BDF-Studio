@@ -46,7 +46,7 @@ def test_auto_punch_crops_loop_range_and_punch_out_leaves_playback_running(tmp_p
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=[
                 "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
             ])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("""

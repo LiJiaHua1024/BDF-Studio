@@ -66,7 +66,8 @@ function HandoffPanel(props: Props) {
   const { t } = useI18n()
   const [status, setStatus] = useState<HandoffStatus | null>(null)
   const [optimisticSettings, setOptimisticSettings] = useState<Partial<HandoffSettings> | null>(null)
-  const [expanded, setExpanded] = useState(false)
+  // null = follow handoffEnabled (enabled panels open on mount/remount); boolean = explicit user toggle.
+  const [expanded, setExpanded] = useState<boolean | null>(null)
   const [directoryDraft, setDirectoryDraft] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -81,6 +82,7 @@ function HandoffPanel(props: Props) {
   const mountedRef = useRef(true)
   useEffect(() => () => { mountedRef.current = false }, [])
   useEffect(() => {
+    setExpanded(null)
     actionSeqRef.current += 1
     settingsSeqRef.current += 1
     setBusy('')
@@ -385,7 +387,7 @@ function HandoffPanel(props: Props) {
   const recentEvents = (status?.events || []).slice().reverse().slice(0, 4)
   const recentHotfolder = (status?.recent_hotfolder || []).slice().reverse().slice(0, 4)
   const handoffEnabled = Boolean(settings?.enabled)
-  const panelOpen = expanded
+  const panelOpen = expanded ?? handoffEnabled
   const handoffReady = Boolean(handoffEnabled && status?.directory_valid)
   const desktopNative = isDesktopWebView()
   const isWindowsHost = typeof navigator !== 'undefined' && /win/i.test(navigator.platform || navigator.userAgent || '')
@@ -404,7 +406,7 @@ function HandoffPanel(props: Props) {
           className="handoff-expand-btn"
           data-testid="handoff-expand-toggle"
           aria-expanded={panelOpen}
-          onClick={() => setExpanded(open => !open)}
+          onClick={() => setExpanded(!panelOpen)}
         >
           {panelOpen ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
           <span className="panel-title">{t('DAW Handoff')}</span>

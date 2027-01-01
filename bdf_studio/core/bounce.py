@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from bdf_studio.core.audio import cleanup_superseded_generated_wav, write_wav
+from bdf_studio.core.audio import cleanup_or_defer_superseded_generated_wav, write_wav
 from bdf_studio.core.effects import apply_room_effect
 from bdf_studio.core.freeze import strip_frozen_cache_clip
 from bdf_studio.core.freeze_ops import (
@@ -182,6 +183,7 @@ def _remove_selected_source(
     *,
     mixed: np.ndarray | None = None,
     sample_rate: int = BOUNCE_SAMPLE_RATE,
+    defer_cleanup: Callable[[Path], None] | None = None,
 ) -> None:
     superseded_path: str | None = None
     if kind == "audio":
@@ -205,9 +207,9 @@ def _remove_selected_source(
     track.render_fingerprint = None
     track.render_revision = 0
     if previous_render_path:
-        cleanup_superseded_generated_wav(project, previous_render_path, managed_dir=output_dir)
+        cleanup_or_defer_superseded_generated_wav(project, previous_render_path, output_dir, defer_cleanup)
     if superseded_path:
-        cleanup_superseded_generated_wav(project, superseded_path, managed_dir=output_dir)
+        cleanup_or_defer_superseded_generated_wav(project, superseded_path, output_dir, defer_cleanup)
 
 
 def _remove_whole_track_source(track: Track) -> None:
@@ -246,6 +248,7 @@ def bounce_track_in_place(
     clip_id: str | None = None,
     destination: str = "replace",
     sample_rate: int = BOUNCE_SAMPLE_RATE,
+    defer_cleanup: Callable[[Path], None] | None = None,
 ) -> tuple[Track, Track, AudioClip, Path]:
     """Bounce a selected clip or whole track into one standard editable PCM audio clip."""
     if destination not in {"replace", "new_track"}:
@@ -326,7 +329,7 @@ def bounce_track_in_place(
     )
 
     if selected is not None:
-        _remove_selected_source(project, track, kind, source_clip, output_dir, mixed=mixed, sample_rate=sample_rate)
+        _remove_selected_source(project, track, kind, source_clip, output_dir, mixed=mixed, sample_rate=sample_rate, defer_cleanup=defer_cleanup)
     else:
         previous_paths = [c.path for c in track.clips]
         if track.frozen is not None:
@@ -335,7 +338,7 @@ def bounce_track_in_place(
             previous_paths.append(track.render_path)
         _remove_whole_track_source(track)
         for old_path in previous_paths:
-            cleanup_superseded_generated_wav(project, old_path, managed_dir=output_dir)
+            cleanup_or_defer_superseded_generated_wav(project, old_path, output_dir, defer_cleanup)
 
     if destination == "replace":
         destination_track = track

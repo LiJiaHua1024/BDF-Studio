@@ -1079,8 +1079,42 @@ async def storage_os_error_response(_request: Request, exc: OSError):
 _RUNTIME_BIND_TARGET: tuple[str, int] | None = None
 
 
+_DEFAULT_IO_EXECUTOR_MAX_WORKERS = 8
+_bounded_io_executor: ThreadPoolExecutor | None = None
+
+
+async def _install_bounded_io_executor() -> None:
+    """Replace asyncio's lazy default ThreadPoolExecutor with a fixed-size pre-warmed pool.
+
+    Python grows the default executor on demand up to min(32, cpu_count + 4) workers and
+    never shrinks it; each new worker adds a thread plus a handful of kernel handles, which
+    showed up as a slow per-render handle/thread creep in long sessions. Pre-warming the
+    bounded pool once at startup keeps the handle/thread count flat for the whole session.
+    """
+    global _bounded_io_executor
+    loop = asyncio.get_running_loop()
+    if _bounded_io_executor is not None:
+        loop.set_default_executor(_bounded_io_executor)
+        return
+    executor = ThreadPoolExecutor(max_workers=_DEFAULT_IO_EXECUTOR_MAX_WORKERS, thread_name_prefix="bdf-studio-io")
+    _bounded_io_executor = executor
+    loop.set_default_executor(executor)
+    await asyncio.gather(
+        *(loop.run_in_executor(None, time.sleep, 0.02) for _ in range(_DEFAULT_IO_EXECUTOR_MAX_WORKERS))
+    )
+
+
+def _shutdown_bounded_io_executor() -> None:
+    global _bounded_io_executor
+    executor = _bounded_io_executor
+    _bounded_io_executor = None
+    if executor is not None:
+        executor.shutdown(wait=False, cancel_futures=False)
+
+
 @app.on_event("startup")
 async def recover_interrupted_render_jobs():
+    await _install_bounded_io_executor()
     if _RUNTIME_BIND_TARGET is not None:
         write_loopback_discovery(_RUNTIME_BIND_TARGET[0], _RUNTIME_BIND_TARGET[1])
     handoff_service.sync_watcher_state()
@@ -1092,12 +1126,14 @@ async def recover_interrupted_render_jobs():
 async def shutdown_render_queue():
     global handoff_mirror_executor
     handoff_service.stop_watcher()
+    _flush_deferred_generated_wav_cleanup(force=True)
     with handoff_mirror_executor_lock:
         if handoff_mirror_executor is not None:
             handoff_mirror_executor.shutdown(wait=True, cancel_futures=False)
             handoff_mirror_executor = None
     await render_service.shutdown()
     await asyncio.to_thread(bootstrap_manager.cancel)
+    _shutdown_bounded_io_executor()
     if _RUNTIME_BIND_TARGET is not None:
         clear_loopback_discovery()
 
@@ -6920,6 +6956,66 @@ def _restore_project_tracks(project: Project, tracks: list[Track]) -> None:
     project.tracks = tracks
 
 
+_DEFERRED_GENERATED_WAV_TTL_SECONDS = 120.0
+_DEFERRED_GENERATED_WAV_MAX_FILES = 12
+_deferred_generated_wav_cleanup: dict[str, float] = {}
+_deferred_generated_wav_lock = threading.Lock()
+
+
+def _generated_wav_referenced_by_saved_projects(path: Path) -> bool:
+    """Fail-safe: keep a WAV while any saved project still references it (e.g. after undo)."""
+    name = path.name
+    try:
+        candidates = list(PROJECTS.glob("*.bdfproj"))
+    except OSError:
+        return True
+    for project_file in candidates:
+        try:
+            if name in project_file.read_text(encoding="utf-8", errors="ignore"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _flush_deferred_generated_wav_cleanup(*, now: float | None = None, force: bool = False) -> None:
+    """Delete deferred superseded freeze WAVs once the undo grace window/retention cap expires."""
+    current = time.time() if now is None else now
+    with _deferred_generated_wav_lock:
+        keys = list(_deferred_generated_wav_cleanup.keys())
+    overflow = max(0, len(keys) - _DEFERRED_GENERATED_WAV_MAX_FILES)
+    for index, key in enumerate(keys):
+        with _deferred_generated_wav_lock:
+            due = _deferred_generated_wav_cleanup.get(key)
+        if due is None:
+            continue
+        path = Path(key)
+        if not path.exists():
+            with _deferred_generated_wav_lock:
+                _deferred_generated_wav_cleanup.pop(key, None)
+            continue
+        over_cap = index < overflow
+        if not (force or current >= due or over_cap):
+            continue
+        if _generated_wav_referenced_by_saved_projects(path):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue
+        with _deferred_generated_wav_lock:
+            _deferred_generated_wav_cleanup.pop(key, None)
+        logger.info("Cleaned up superseded generated WAV after undo grace window: %s", path)
+
+
+def _defer_superseded_generated_wav(path: Path) -> None:
+    """Keep a superseded freeze WAV briefly so undo, preload and waveform requests never hit 404."""
+    key = str(Path(path))
+    with _deferred_generated_wav_lock:
+        _deferred_generated_wav_cleanup[key] = time.time() + _DEFERRED_GENERATED_WAV_TTL_SECONDS
+    _flush_deferred_generated_wav_cleanup()
+
+
 @app.post("/api/projects/{project_id}/tracks/{track_id}/freeze")
 def freeze_track_endpoint(project_id: str, track_id: str):
     project = get_project(project_id)
@@ -6929,7 +7025,7 @@ def freeze_track_endpoint(project_id: str, track_id: str):
         raise HTTPException(404, str(exc)) from exc
     original_tracks = [track.model_copy(deep=True) for track in project.tracks]
     try:
-        track, clip, output = freeze_track(project, track_id, UPLOADS)
+        track, clip, output = freeze_track(project, track_id, UPLOADS, defer_cleanup=_defer_superseded_generated_wav)
         store.save(project)
     except ValueError as exc:
         _restore_project_tracks(project, original_tracks)
@@ -6958,7 +7054,7 @@ def unfreeze_track_endpoint(project_id: str, track_id: str):
     original_tracks = [track.model_copy(deep=True) for track in project.tracks]
     removed_clip_id = project.track(track_id).frozen.audio_clip_id if project.track(track_id).frozen else None
     try:
-        track = unfreeze_track(project, track_id)
+        track = unfreeze_track(project, track_id, defer_cleanup=_defer_superseded_generated_wav)
         store.save(project)
     except ValueError as exc:
         _restore_project_tracks(project, original_tracks)
@@ -6989,6 +7085,7 @@ def bounce_in_place_endpoint(project_id: str, track_id: str, request: BounceInPl
             UPLOADS,
             clip_id=request.clip_id,
             destination=request.destination,
+            defer_cleanup=_defer_superseded_generated_wav,
         )
         store.save(project)
     except ValueError as exc:

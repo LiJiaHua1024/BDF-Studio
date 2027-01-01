@@ -42,7 +42,7 @@ def test_manual_punch_in_during_playback_uses_moving_playhead(tmp_path):
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=[
                 "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
             ])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
             page.add_init_script("window.localStorage.setItem('bdf_studio_record_precount_bars','0'); window.localStorage.setItem('bdf_studio_record_latency_comp_ms','0')")

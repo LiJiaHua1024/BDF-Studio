@@ -306,36 +306,32 @@ def downmix_to_stereo(data: np.ndarray) -> np.ndarray:
 _GENERATED_PROXY_PREFIXES = ("clipproc_", "freeze-", "bounce-")
 
 
-def cleanup_superseded_generated_wav(
+def superseded_generated_wav_candidate(
     project: object | None,
     candidate_path: str | None,
     managed_dir: Path | None = None,
-) -> bool:
-    """Safely delete an unreferenced generated warp/process/freeze/bounce proxy WAV.
-
-    Never deletes user-uploaded source audio or any file still referenced by any
-    clip, warp_source snapshot, frozen cache, or render_path in the project.
-    """
+) -> Path | None:
+    """Return the resolved path when it is a deletable, unreferenced generated WAV proxy."""
     if not candidate_path:
-        return False
+        return None
     try:
         candidate = Path(str(candidate_path))
         if not candidate.is_absolute():
             candidate = Path.cwd() / candidate
         resolved = candidate.resolve()
     except OSError:
-        return False
+        return None
     name = resolved.name
     if not (name.lower().endswith(".wav") and name.startswith(_GENERATED_PROXY_PREFIXES)):
-        return False
+        return None
     if managed_dir is not None:
         try:
             if not resolved.is_relative_to(managed_dir.resolve()):
-                return False
+                return None
         except OSError:
-            return False
+            return None
     if not resolved.exists() or not resolved.is_file():
-        return False
+        return None
     if project is not None:
         referenced: set[Path] = set()
         for track in getattr(project, "tracks", []) or []:
@@ -379,13 +375,43 @@ def cleanup_superseded_generated_wav(
                         except OSError:
                             pass
         if resolved in referenced:
-            return False
+            return None
+    return resolved
+
+
+def cleanup_superseded_generated_wav(
+    project: object | None,
+    candidate_path: str | None,
+    managed_dir: Path | None = None,
+) -> bool:
+    """Safely delete an unreferenced generated warp/process/freeze/bounce proxy WAV.
+
+    Never deletes user-uploaded source audio or any file still referenced by any
+    clip, warp_source snapshot, frozen cache, or render_path in the project.
+    """
+    resolved = superseded_generated_wav_candidate(project, candidate_path, managed_dir)
+    if resolved is None:
+        return False
     try:
         resolved.unlink(missing_ok=True)
         return True
     except OSError:
         return False
 
+
+def cleanup_or_defer_superseded_generated_wav(
+    project: object | None,
+    candidate_path: str | None,
+    managed_dir: Path | None = None,
+    defer_cleanup: object | None = None,
+) -> None:
+    """Undo-safe cleanup: hand deletable superseded proxy WAVs to defer_cleanup when provided."""
+    if defer_cleanup is not None:
+        candidate = superseded_generated_wav_candidate(project, candidate_path, managed_dir)
+        if candidate is not None:
+            defer_cleanup(candidate)  # type: ignore[operator]
+            return
+    cleanup_superseded_generated_wav(project, candidate_path, managed_dir)
 
 def mix_tracks(
     buffers: Iterable[tuple[np.ndarray, int]],

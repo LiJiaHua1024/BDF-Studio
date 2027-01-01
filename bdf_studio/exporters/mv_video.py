@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -233,6 +234,70 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
+def _browser_launch_args(
+    browser: Path,
+    *,
+    profile: Path,
+    url: str,
+    width: int,
+    height: int,
+    platform: str | None = None,
+) -> list[str]:
+    """Build the headless Chromium command line for one MV render job.
+
+    Linux runners (Ubuntu 24.04 AppArmor userns restrictions, containers) cannot
+    start the sandboxed renderer, so they need --no-sandbox and a shared-memory
+    friendly /dev/shm mode. Windows and macOS keep the default sandbox.
+    """
+    plat = sys.platform if platform is None else platform
+    args = [
+        str(browser),
+        "--headless=new",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-background-networking",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        "--mute-audio",
+        "--hide-scrollbars",
+        f"--window-size={max(320, min(width, 3840))},{max(240, min(height, 3840))}",
+    ]
+    if plat.startswith("linux"):
+        args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
+    args.extend([f"--user-data-dir={profile}", url])
+    return args
+
+
+def _sanitize_browser_stderr(raw: str, *, profile: Path, workdir: Path) -> str:
+    """Strip local absolute paths from browser stderr before surfacing it in errors."""
+    text = raw.replace(str(profile), "<profile>").replace(str(workdir), "<workdir>")
+    for home in {str(Path.home()), str(Path.home()).replace("\\", "/"), str(Path.home()).replace("\\", "\\\\")}:
+        if home:
+            text = text.replace(home, "~")
+    text = re.sub(r"~[/\\][^\s\"']+", "<path>", text)
+    text = re.sub(r"[A-Za-z]:\\[^\s\"']+", "<path>", text)
+    text = re.sub(r"(?<![\w.])/(?:home|Users|tmp|var|mnt|root|opt)/[^\s\"']+", "<path>", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return " | ".join(lines[-8:])[:1000]
+
+
+def _browser_stderr_summary(log_path: Path, *, profile: Path, workdir: Path, max_bytes: int = 65536) -> str:
+    try:
+        if not log_path.is_file():
+            return ""
+        size = log_path.stat().st_size
+        with log_path.open("rb") as handle:
+            if size > max_bytes:
+                handle.seek(size - max_bytes)
+            raw = handle.read(max_bytes).decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return _sanitize_browser_stderr(raw, profile=profile, workdir=workdir)
+
+
 def _run_browser_job(
     spec: dict[str, Any],
     assets: dict[str, Path],
@@ -250,24 +315,16 @@ def _run_browser_job(
     port = server.server_address[1]
     profile = Path(tempfile.mkdtemp(prefix="bdf-mv-browser-"))
     width, height = spec["width"], spec["height"]
-    args = [
-        str(browser),
-        "--headless=new",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-extensions",
-        "--disable-sync",
-        "--disable-background-networking",
-        "--disable-background-timer-throttling",
-        "--disable-renderer-backgrounding",
-        "--disable-backgrounding-occluded-windows",
-        "--mute-audio",
-        "--hide-scrollbars",
-        f"--window-size={max(320, min(width, 3840))},{max(240, min(height, 3840))}",
-        f"--user-data-dir={profile}",
-        f"http://127.0.0.1:{port}/mv-render.html?job={job.token}",
-    ]
-    popen_kwargs: dict[str, Any] = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **subprocess_no_window_kwargs())
+    args = _browser_launch_args(
+        browser,
+        profile=profile,
+        url=f"http://127.0.0.1:{port}/mv-render.html?job={job.token}",
+        width=width,
+        height=height,
+    )
+    stderr_log = workdir / "browser_stderr.log"
+    stderr_handle = stderr_log.open("wb")
+    popen_kwargs: dict[str, Any] = dict(stdout=subprocess.DEVNULL, stderr=stderr_handle, **subprocess_no_window_kwargs())
     if sys.platform != "win32":
         popen_kwargs["start_new_session"] = True
     proc = subprocess.Popen(args, **popen_kwargs)
@@ -278,7 +335,9 @@ def _run_browser_job(
                 last_reported = job.progress[0]
                 progress(*job.progress)
             if proc.poll() is not None:
-                raise MvRenderError(f"browser exited early with code {proc.returncode} before the MV render finished")
+                summary = _browser_stderr_summary(stderr_log, profile=profile, workdir=workdir)
+                detail = f"\nbrowser stderr (sanitized tail): {summary}" if summary else ""
+                raise MvRenderError(f"browser exited early with code {proc.returncode} before the MV render finished{detail}")
             if time.monotonic() - job.last_activity > idle_timeout:
                 raise MvRenderError(f"MV renderer made no progress for {idle_timeout:.0f}s")
         if job.error:
@@ -286,6 +345,7 @@ def _run_browser_job(
         return job
     finally:
         _kill_tree(proc)
+        stderr_handle.close()
         server.shutdown()
         server.server_close()
         shutil.rmtree(profile, ignore_errors=True)

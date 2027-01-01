@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
-from bdf_studio.core.audio import cleanup_superseded_generated_wav, downmix_to_stereo, write_wav
+from bdf_studio.core.audio import (
+    cleanup_or_defer_superseded_generated_wav,
+    downmix_to_stereo,
+    write_wav,
+)
 from bdf_studio.core.freeze import (
     freeze_context_hash,
     freeze_source_hash,
@@ -111,7 +116,13 @@ def render_freeze_audio(project: Project, track: Track, output_dir: Path, sample
     return mixed, output
 
 
-def freeze_track(project: Project, track_id: str, output_dir: Path, sample_rate: int = FREEZE_SAMPLE_RATE) -> tuple[Track, AudioClip, Path]:
+def freeze_track(
+    project: Project,
+    track_id: str,
+    output_dir: Path,
+    sample_rate: int = FREEZE_SAMPLE_RATE,
+    defer_cleanup: Callable[[Path], None] | None = None,
+) -> tuple[Track, AudioClip, Path]:
     """Freeze one track in-place while preserving its original editable source payload."""
     track = project.track(track_id)
     previous_freeze_path = track.frozen.audio_path if track.frozen is not None else None
@@ -145,16 +156,16 @@ def freeze_track(project: Project, track_id: str, output_dir: Path, sample_rate:
     )
     track.frozen.source_hash = freeze_source_hash(track)
     if previous_freeze_path and str(previous_freeze_path) != str(output):
-        cleanup_superseded_generated_wav(project, previous_freeze_path)
+        cleanup_or_defer_superseded_generated_wav(project, previous_freeze_path, defer_cleanup=defer_cleanup)
     return track, clip, output
 
 
-def unfreeze_track(project: Project, track_id: str) -> Track:
+def unfreeze_track(project: Project, track_id: str, defer_cleanup: Callable[[Path], None] | None = None) -> Track:
     track = project.track(track_id)
     if track.frozen is None:
         raise ValueError("track is not frozen")
     previous_freeze_path = track.frozen.audio_path
     strip_frozen_cache_clip(track)
     track.frozen = None
-    cleanup_superseded_generated_wav(project, previous_freeze_path)
+    cleanup_or_defer_superseded_generated_wav(project, previous_freeze_path, defer_cleanup=defer_cleanup)
     return track

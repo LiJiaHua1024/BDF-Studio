@@ -149,3 +149,99 @@ def test_export_mv_video_real_h264_aac_and_av_sync(tmp_path):
     assert audio["codec_name"] == "aac"
     assert (video["width"], video["height"]) == (1280, 720)
     assert abs(float(video["duration"]) - float(audio["duration"])) <= 1.0 / 24.0 + 0.005
+
+
+def test_browser_launch_args_disable_sandbox_on_linux_only(tmp_path):
+    linux = mv_video._browser_launch_args(
+        Path("/usr/bin/chromium"),
+        profile=tmp_path / "profile",
+        url="http://127.0.0.1:1234/mv-render.html?job=abc",
+        width=1280,
+        height=720,
+        platform="linux",
+    )
+    assert "--no-sandbox" in linux
+    assert "--disable-dev-shm-usage" in linux
+    assert linux[-1] == "http://127.0.0.1:1234/mv-render.html?job=abc"
+    assert any(arg == f"--user-data-dir={tmp_path / 'profile'}" for arg in linux)
+
+    windows = mv_video._browser_launch_args(
+        Path("C:/Chrome/chrome.exe"),
+        profile=tmp_path / "profile",
+        url="http://127.0.0.1:1234/mv-render.html?job=abc",
+        width=1280,
+        height=720,
+        platform="win32",
+    )
+    assert "--no-sandbox" not in windows
+    assert "--disable-dev-shm-usage" not in windows
+
+    macos = mv_video._browser_launch_args(
+        Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        profile=tmp_path / "profile",
+        url="http://127.0.0.1:1234/mv-render.html?job=abc",
+        width=1280,
+        height=720,
+        platform="darwin",
+    )
+    assert "--no-sandbox" not in macos
+    assert "--disable-dev-shm-usage" not in macos
+
+
+def test_browser_early_exit_error_keeps_sanitized_stderr_summary(tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "mv-render.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.setattr(mv_video, "frontend_dist_dir", lambda: dist)
+    fake_browser = tmp_path / "chromium"
+    fake_browser.write_text("", encoding="utf-8")
+    monkeypatch.setattr(mv_video, "find_browser", lambda: fake_browser)
+
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    home = str(Path.home())
+    captured: dict = {}
+
+    class _FakeProc:
+        pid = 424242
+        returncode = 6
+
+        def __init__(self, args, **kwargs):
+            captured["args"] = args
+            stderr = kwargs.get("stderr")
+            lines = [
+                f"[1234:1:ERROR:ozone_platform_x11.cc] Missing X server; user data {home}\\secret\\profile",
+                f"FATAL:zygote_host_impl_linux.cc] Running as root without --no-sandbox is not supported: {workdir / 'profile-xyz'}",
+                b"",
+            ]
+            stderr.write((lines[0] + "\n" + lines[1] + "\n").encode("utf-8"))
+            stderr.flush()
+
+        def poll(self):
+            return 6
+
+        def kill(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 6
+
+    monkeypatch.setattr(mv_video.subprocess, "Popen", lambda args, **kwargs: _FakeProc(args, **kwargs))
+
+    with pytest.raises(MvRenderError) as excinfo:
+        mv_video._run_browser_job(
+            {"width": 640, "height": 360},
+            {},
+            workdir,
+            idle_timeout=5.0,
+        )
+    message = str(excinfo.value)
+    assert "browser exited early with code 6" in message
+    assert "browser stderr (sanitized tail):" in message
+    assert "without --no-sandbox is not supported" in message
+    assert home not in message
+    assert "secret" not in message
+    assert str(workdir) not in message
+    # The real browser stderr log is kept next to the job workdir for later inspection.
+    log_path = workdir / "browser_stderr.log"
+    assert log_path.is_file() and "zygote_host_impl_linux.cc" in log_path.read_text(encoding="utf-8")

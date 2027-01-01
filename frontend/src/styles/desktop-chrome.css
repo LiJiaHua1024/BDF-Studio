@@ -164,6 +164,25 @@
   }
 }
 
+/* Item 6: keep zh-CN frameless top bar zero-overlap at 1440x900 even with wider CJK glyph metrics. */
+@media (max-width: 1480px) {
+  .transport-bar.is-frameless-desktop .transport-left {
+    gap: 4px;
+  }
+  .transport-bar.is-frameless-desktop .title-input {
+    width: 96px;
+    max-width: 96px;
+    min-width: 64px;
+  }
+  .transport-bar.is-frameless-desktop .transport-loudness-pill {
+    padding: 0 5px;
+    gap: 3px;
+  }
+  .transport-bar.is-frameless-desktop .transport-loudness-value {
+    min-width: 0;
+  }
+}
+
 @media (max-width: 1240px) {
   .transport-bar.is-frameless-desktop .title-input {
     display: none;

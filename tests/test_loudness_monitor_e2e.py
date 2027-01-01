@@ -113,7 +113,7 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            context = browser.new_context(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US")
             page = context.new_page()
             attach_error_probes(page, "main")
             page.goto(base + "/?qa=m33-loudness", wait_until="networkidle")
@@ -239,10 +239,10 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
             assert "实时主控响度监视器" in title
             open_mixer_loudness(zh)
             assert "重置" in (zh.locator(".loudness-head").inner_text() or "")
-            for width in (1366, 1341):
+            for width in (1366, 1280):
                 zh.set_viewport_size({"width": width, "height": 760})
                 zh.wait_for_timeout(120)
-                assert zh.locator(".transport-loudness-pill").is_visible()
+                assert zh.locator(".transport-loudness-pill").is_visible(), width
                 layout = zh.evaluate("""() => {
                   const pill = document.querySelector('.transport-loudness-pill')
                   const center = document.querySelector('.transport-center')
@@ -254,12 +254,12 @@ def test_realtime_loudness_monitor_topbar_popup_reset_and_chromium_browser(tmp_p
                 }""")
                 assert layout["pillRight"] < layout["centerLeft"], (width, layout)
                 assert layout["overflow"] == 0, (width, layout)
-            for width in (1340, 1100):
+            for width in (1200, 1100):
                 zh.set_viewport_size({"width": width, "height": 760})
                 zh.wait_for_timeout(150)
-                assert zh.locator(".transport-loudness-pill").count() == 0 or not zh.locator(".transport-loudness-pill").is_visible()
+                assert zh.locator(".transport-loudness-pill").count() == 0 or not zh.locator(".transport-loudness-pill").is_visible(), width
                 overflow = zh.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-                assert overflow == 0
+                assert overflow == 0, (width, overflow)
 
             without_channel.close()
             popup.close()

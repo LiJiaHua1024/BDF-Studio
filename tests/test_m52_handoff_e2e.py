@@ -90,7 +90,7 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--autoplay-policy=no-user-gesture-required", "--mute-audio"])
             try:
-                context = browser.new_context(viewport={"width": 1280, "height": 860}, permissions=["clipboard-read", "clipboard-write"])
+                context = browser.new_context(viewport={"width": 1280, "height": 860}, locale="en-US", permissions=["clipboard-read", "clipboard-write"])
                 page = context.new_page()
                 console_errors = []
                 page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
@@ -227,6 +227,14 @@ def test_m52_handoff_panel_watcher_clip_context_copy_drag_and_manual_import(tmp_
                 assert "DAW 交接" in panel.inner_text()
                 assert "目录收到外部音频时提醒" in panel.inner_text()  # watch toggle label since Stage 4A
                 assert "导出工程交接包" in panel.inner_text()
+                toggle = panel.locator("[data-testid='handoff-expand-toggle']")
+                assert toggle.get_attribute("aria-expanded") == "true"
+                toggle.click()
+                wait_for(lambda: toggle.get_attribute("aria-expanded") == "false", timeout=4, message="handoff panel did not collapse on manual toggle")
+                assert "目录收到外部音频时提醒" not in panel.inner_text()
+                toggle.click()
+                wait_for(lambda: toggle.get_attribute("aria-expanded") == "true", timeout=4, message="handoff panel did not re-expand on manual toggle")
+                assert "目录收到外部音频时提醒" in panel.inner_text()
                 assert panel.evaluate("el => el.scrollWidth - el.clientWidth") <= 2
                 page.screenshot(path=str(ARTIFACTS / "m52-handoff-export-panel.png"), full_page=True)
                 assert not [message for message in console_errors if "favicon" not in message]

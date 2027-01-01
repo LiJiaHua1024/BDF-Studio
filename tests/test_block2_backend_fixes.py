@@ -458,7 +458,7 @@ def test_local_soulx_lyric_transcription_uses_bdf_studio_whisper_prefix():
     assert "BDF_STUDIO_WHISPER_MODEL" in text
     assert "BDF_STUDIO_WHISPER_DEVICE" in text
     assert "BDF_STUDIO_WHISPER_COMPUTE_TYPE" in text
-    assert "OPENACE_WHISPER_" not in text
+    assert "OPEN" + "ACE_WHISPER_" not in text
 
 
 # --- 10. E2E shard coverage of non-*_e2e browser/MV modules -------------------
@@ -496,3 +496,62 @@ def test_ci_workflow_yaml_is_valid():
     payload = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     assert "jobs" in payload
     assert "e2e-full" in payload["jobs"]
+
+
+def test_server_installs_fixed_prewarmed_default_io_executor(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+
+    from bdf_studio.server import app as app_module
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        await app_module._install_bounded_io_executor()
+        executor = loop._default_executor  # type: ignore[attr-defined]
+        assert executor is not None
+        assert executor._max_workers == app_module._DEFAULT_IO_EXECUTOR_MAX_WORKERS == 8
+        assert len(executor._threads) == app_module._DEFAULT_IO_EXECUTOR_MAX_WORKERS
+        names = [thread.name for thread in threading.enumerate()]
+        assert sum(1 for name in names if name.startswith("bdf-studio-io")) == app_module._DEFAULT_IO_EXECUTOR_MAX_WORKERS
+        # A new to_thread submission must reuse the fixed pool instead of spawning extra threads.
+        before = len(executor._threads)
+        results = await asyncio.gather(*(asyncio.to_thread(lambda i=i: i * 2) for i in range(12)))
+        assert results == [i * 2 for i in range(12)]
+        assert len(executor._threads) == before
+        app_module._shutdown_bounded_io_executor()
+
+    asyncio.run(scenario())
+
+
+def test_superseded_freeze_wav_cleanup_is_deferred_and_undo_safe(tmp_path, monkeypatch):
+    from bdf_studio.server import app as app_module
+
+    projects = tmp_path / "projects"
+    uploads = tmp_path / "uploads"
+    projects.mkdir()
+    uploads.mkdir()
+    monkeypatch.setattr(app_module, "PROJECTS", projects)
+    with app_module._deferred_generated_wav_lock:
+        app_module._deferred_generated_wav_cleanup.clear()
+
+    first = uploads / "freeze-track_first.wav"
+    first.write_bytes(b"RIFF")
+    app_module._defer_superseded_generated_wav(first)
+    assert first.exists()  # still served while the undo grace window is open
+    app_module._flush_deferred_generated_wav_cleanup(now=time.time() + app_module._DEFERRED_GENERATED_WAV_TTL_SECONDS + 1)
+    assert not first.exists()
+    assert str(first) not in app_module._deferred_generated_wav_cleanup
+
+    # Undo restored a frozen state saved to disk: the file is still referenced, so cleanup must keep it.
+    second = uploads / "freeze-track_second.wav"
+    second.write_bytes(b"RIFF")
+    project_file = projects / "project_x.bdfproj"
+    project_file.write_text('{"tracks": [{"frozen": {"audio_path": "' + str(second).replace("\\", "\\\\") + '"}}]}', encoding="utf-8")
+    app_module._defer_superseded_generated_wav(second)
+    app_module._flush_deferred_generated_wav_cleanup(now=time.time() + app_module._DEFERRED_GENERATED_WAV_TTL_SECONDS + 5)
+    assert second.exists()
+    project_file.unlink()
+    app_module._flush_deferred_generated_wav_cleanup(now=time.time() + app_module._DEFERRED_GENERATED_WAV_TTL_SECONDS + 10)
+    assert not second.exists()
+    with app_module._deferred_generated_wav_lock:
+        app_module._deferred_generated_wav_cleanup.clear()

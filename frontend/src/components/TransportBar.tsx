@@ -58,6 +58,7 @@ import { BdfStudioMark, DesktopWindowBrand, DesktopWindowControls } from './Desk
 import { CompactLoudnessMeter } from './LoudnessMeter'
 import LatencyCalibrationWizard, { qualityLabelKey, type LatencyCalibrationMeasurement } from './LatencyCalibrationWizard'
 import { useDismissibleLayer } from '../hooks/useDismissibleLayer'
+import { buildRecordingAudioConstraints } from '../recordingConstraints'
 import type { MidiClockStatusSnapshot } from '../midiClock'
 
 interface ProjectSummary { id: string; title: string; bpm?: number | null; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[]; corrupt?: boolean; openable?: boolean; file_name?: string; error?: string }
@@ -394,7 +395,21 @@ export default function TransportBar(props: Props) {
   const suppressTempoClickRef = useRef(false)
   const [signatureEdit, setSignatureEdit] = useState<string | null>(null)
   const [signatureEditError, setSignatureEditError] = useState('')
-  useDismissibleLayer(managerOpen, () => setManagerOpen(false), [managerTriggerRef, managerPopoverRef])
+  // Unmounting a focused input does not dispatch focusout in Chromium, which leaves React's
+  // SelectEventPlugin module-level activeElement pointing at the detached input and retains the
+  // whole popover subtree. Returning focus to the trigger first clears that reference.
+  function restoreManagerTriggerFocus() {
+    if (typeof document === 'undefined') return
+    const active = document.activeElement
+    if (active instanceof HTMLElement && managerPopoverRef.current?.contains(active)) {
+      managerTriggerRef.current?.focus()
+    }
+  }
+  function closeManager() {
+    restoreManagerTriggerFocus()
+    setManagerOpen(false)
+  }
+  useDismissibleLayer(managerOpen, () => closeManager(), [managerTriggerRef, managerPopoverRef])
   useDismissibleLayer(importMenuOpen, () => setImportMenuOpen(false), [importTriggerRef, importMenuRef])
   useDismissibleLayer(recordPrefsOpen, () => setRecordPrefsOpen(false), [recordPrefsTriggerRef, recordPrefsPopoverRef])
   useDismissibleLayer(recordChoiceOpen, () => setRecordChoiceOpen(false), [recordChoiceTriggerRef, recordChoicePopoverRef])
@@ -507,10 +522,9 @@ export default function TransportBar(props: Props) {
     let probeContext: AudioContext | null = null
     try {
       const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
-      const audioConstraints: MediaTrackConstraints = requestedChannel
-        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: Math.max(2, requestedChannel) } }
-        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
+      // RECD-01: both Auto (0) and explicit channels must bypass browser call processing;
+      // Chrome AEC/NS/AGC attenuates loopback and tonal recording signals (e.g. 440 Hz).
+      const audioConstraints = buildRecordingAudioConstraints(requestedChannel, props.recordingInputDeviceId)
       stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
       props.onAudioInputRefresh?.()
       const track = stream.getAudioTracks()[0]
@@ -581,10 +595,9 @@ export default function TransportBar(props: Props) {
     setRecordBusy(true)
     try {
       const requestedChannel = Math.max(0, Math.min(64, Math.round(props.recordingInputChannel || 0)))
-      const audioConstraints: MediaTrackConstraints = requestedChannel
-        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: Math.max(2, requestedChannel) } }
-        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      if (props.recordingInputDeviceId) audioConstraints.deviceId = { exact: props.recordingInputDeviceId }
+      // RECD-01: both Auto (0) and explicit channels must bypass browser call processing;
+      // Chrome AEC/NS/AGC attenuates loopback and tonal recording signals (e.g. 440 Hz).
+      const audioConstraints = buildRecordingAudioConstraints(requestedChannel, props.recordingInputDeviceId)
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints })
       if (recordingSessionSeqRef.current !== sessionSeq || recordingDiscardedRef.current || propsRef.current.project.id !== captureProjectId) {
         stream.getTracks().forEach(track => track.stop())
@@ -1412,7 +1425,7 @@ export default function TransportBar(props: Props) {
 
       {managerOpen && typeof document !== 'undefined' && createPortal(
         <>
-          <div className="project-manager-backdrop" onClick={() => { setProjectRowMenuId(null); setManagerOpen(false) }} />
+          <div className="project-manager-backdrop" onClick={() => { setProjectRowMenuId(null); closeManager() }} />
           <div ref={managerPopoverRef} className="project-manager-popover" role="dialog" aria-label={t('Project manager')} onClick={() => setProjectRowMenuId(null)}>
             <div className="popover-header">
               <strong>{t('Project Library')}</strong>
@@ -1421,7 +1434,7 @@ export default function TransportBar(props: Props) {
                   type="button"
                   className="project-manager-new-btn"
                   title={t('New project')}
-                  onClick={() => { props.onNewProject(); setManagerOpen(false) }}
+                  onClick={() => { props.onNewProject(); closeManager() }}
                 >
                   <Plus size={12} aria-hidden="true" />
                   <span>{t('New project')}</span>
@@ -1432,12 +1445,12 @@ export default function TransportBar(props: Props) {
                     className="studio-demo-button"
                     data-testid="open-studio-demo-button"
                     title={t('Create the built-in F-major Mandarin ballad demo project')}
-                    onClick={() => { props.onOpenStudioDemo?.(); setManagerOpen(false) }}
+                    onClick={() => { props.onOpenStudioDemo?.(); closeManager() }}
                   >
                     <span>{t('Open Studio Demo')}</span>
                   </button>
                 )}
-                <button type="button" className="popover-close" aria-label={t('Close project manager')} onClick={() => setManagerOpen(false)}>
+                <button type="button" className="popover-close" aria-label={t('Close project manager')} onClick={() => closeManager()}>
                   <X size={13} aria-hidden="true" />
                 </button>
               </div>
@@ -1507,7 +1520,7 @@ export default function TransportBar(props: Props) {
                 <div className="project-manager-list">
                   {visibleProjects.map(item => (
                     <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''} ${item.corrupt ? 'corrupt' : ''}`.trim()} key={item.id}>
-                      <button type="button" className="project-open-button" disabled={Boolean(item.corrupt)} title={item.corrupt ? item.error : undefined} onClick={() => { if (!item.corrupt) { props.onOpenProject(item.id); setManagerOpen(false) } }}>
+                      <button type="button" className="project-open-button" disabled={Boolean(item.corrupt)} title={item.corrupt ? item.error : undefined} onClick={() => { if (!item.corrupt) { props.onOpenProject(item.id); closeManager() } }}>
                         <strong>{item.title}</strong>
                         <span className="project-row-meta">
                           {item.corrupt ? (
@@ -1563,7 +1576,7 @@ export default function TransportBar(props: Props) {
                                 </button>
                               )}
                               {!item.corrupt && (
-                                <button type="button" role="menuitem" onClick={() => { props.onDuplicateProject(item.id); setProjectRowMenuId(null); setManagerOpen(false) }}>
+                                <button type="button" role="menuitem" onClick={() => { props.onDuplicateProject(item.id); setProjectRowMenuId(null); closeManager() }}>
                                   <Copy size={12} aria-hidden="true" />
                                   <span>{t('Duplicate project')}</span>
                                 </button>
@@ -1659,7 +1672,7 @@ export default function TransportBar(props: Props) {
                         {item.description && <span className="template-desc">{item.description}</span>}
                       </div>
                       <button type="button" className="template-export-button" disabled={Boolean(templatePackageBusy)} title={t('Export as .bdf-template.zip')} onClick={() => void exportTemplatePackage(item)}>{templatePackageBusy === item.id ? t('Working…') : t('Export')}</button>
-                      <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); setManagerOpen(false) }}>{t('Use')}</button>
+                      <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); closeManager() }}>{t('Use')}</button>
                       <button type="button" className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>{t('Delete')}</button>
                     </div>
                   ))}

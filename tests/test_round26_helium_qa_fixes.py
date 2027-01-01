@@ -133,8 +133,9 @@ def test_w26_d6_01_02_tauri_close_ack_and_subwindow_project_sync():
     assert "fn begin_window_close_request(" in lib_rs
     assert "is_window_prompt_acked" in lib_rs
     assert "let Some(double_click) = begin_window_close_request(&shared, &label, effective_dirty) else {" in lib_rs
-    assert "let project_changed = existing_project.as_deref() != requested_project;" in lib_rs
-    assert "if port_changed || project_changed {" in lib_rs
+    assert "let project_changed = existing_project.as_deref() != requested_project.as_deref();" in lib_rs
+    assert "if should_navigate_existing_subwindow(port_changed, project_changed, subwindow_dirty) {" in lib_rs
+    assert "let subwindow_dirty = is_window_dirty(state.inner(), &label);" in lib_rs
 
 
 def test_w26_d6_03_soulx_worker_does_not_poison_fp32_on_oom_or_missing_file(tmp_path, monkeypatch):

@@ -53,7 +53,7 @@ def test_transport_import_menu_layout_and_midi_import(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page = browser.new_page(viewport={"width": 1400, "height": 900}, locale="en-US")
             dismiss_first_run_welcome(page)
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)

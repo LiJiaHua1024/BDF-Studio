@@ -100,7 +100,7 @@ def test_freeze_unfreeze_and_bounce_in_place_browser(tmp_path):
         wait_health(base)
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
-            context = browser.new_context(viewport={"width": 1400, "height": 900})
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US")
             page = context.new_page()
             attach_error_probes(page, "main")
             page.goto(base + "/?qa=m32-freeze-bounce", wait_until="networkidle")
