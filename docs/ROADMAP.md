@@ -1,4 +1,4 @@
-# BDF Studio → BDF Studio 战略路线图与架构演进决策（v0.3–v0.5 落地 → v0.6 真机与内核打磨 → Tauri v2 与品牌正式版）
+# BDF Studio 战略路线图与架构演进决策（v0.3–v0.5 落地 → v0.6 真机与内核打磨 → Tauri v2 与正式版）
 
 - **文档日期**：2026-12-16
 - **当前基线**：
@@ -9,7 +9,7 @@
   - `v0.4.0`（Track A `ACE Music v1 Flash` 本地 ABC 曲谱成曲工作流 + Track B `SoulX-Singer` 常驻 GPU 热引擎与默认歌唱体验重构）已通过物理 NVIDIA Tesla T4 实机验证与多模态盲听确认（[docs/gpu_v04_validation/REPORT.md](gpu_v04_validation/REPORT.md)）。
   - `v0.3.0`（`M1–M6` 全量里程碑：原生桌面化、发音/和声/快捷键、Bus/Freeze/响度/对象吸附、Video 变换与 MV 模板、VST3/AU 托管、外部 DAW 交接与 MIDI Clock、以及 60+ 项可靠性与严格 Schema 加固）已完成收尾并合入 `main`。
   - 前置基线 `v0.2.1`（commit `acab38c`）已覆盖 Windows DWM 深色标题栏及 Windows 一键安装器环境/NumPy ABI 修复。
-- **规范状态**：本文档 `docs/ROADMAP.md` 为仓内唯一权威战略路线图与决策持久化文档（防止长会话上下文压缩丢失架构决议，并在 `BDF Studio → BDF Studio` 品牌过渡期间持续作为单一事实来源）。
+- **规范状态**：本文档 `docs/ROADMAP.md` 为仓内唯一权威战略路线图与决策持久化文档（防止长会话上下文压缩丢失架构决议，并在 BDF Studio 迭代期间持续作为单一事实来源）。
 
 ---
 

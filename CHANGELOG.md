@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **BDF Studio** (formerly BDF Studio) are documented in this file.
+All notable changes to BDF Studio are documented in this file.
 
 ## [Unreleased]
 
@@ -11,7 +11,7 @@ All notable changes to **BDF Studio** (formerly BDF Studio) are documented in th
 - Expanded `DIFFSINGER_CATALOG` with real SHA-256 checksums and audited licenses for `qixuan_v270`, `keiro_v170` (10-speaker VoiceMix + bundled `tgm_hifigan_v110`), and `nishiren_v21` (7-speaker VoiceMix + bundled `gda_pc-hifigan`), corrected OpenVPI vocoder licenses to `CC BY-NC-SA 4.0` vs CHiAKi vocoder `Apache-2.0`, and pinned verified SHA-256 digests on `GeneralUser_GS.sf2` and `FluidR3_GM.sf2`.
 - Added LUNAI `configs/` + `dsvocoder/` multi-layout parsing, standalone-over-bundled vocoder resolution, and streaming block-YAML `dsdict*.yaml` loading + deferred oversized default dictionary loading (reducing Qixuan cold CPU synthesis from >5m to ~18.7s; validated in [`docs/bdf_studio_ux_catalog_validation/REPORT.md`](docs/bdf_studio_ux_catalog_validation/REPORT.md)).
 
-### Full Package Rename (`bdf_studio` → `bdf_studio`), Doc Sweep & Flagship Refresh
+### Package Standardization (`bdf_studio`), Doc Sweep & Flagship Refresh
 - **Python Package, CLI & Config Migration (`bdf_studio/`):** Renamed Python package to `bdf_studio/`, package name to `bdf-studio`, skill folder to `skills/bdf-studio`, and console entrypoints to `bdf-tool`, `bdf-mcp`, `bdf-server`, `bdf-desktop`, and `bdf-install-shortcut`; standardized environment variables on `BDF_STUDIO_*`, desktop file tokens on `x-bdf-studio-desktop-token`, project archives on `.bdfproj`, and built-in FX identifiers on `vocal_compressor` / `studio_reverb` / `vocal_deesser` / `master_limiter` (intentional breaking pre-1.0 clean-room purge; pre-rebrand prototype project JSONs containing retired FX keys are no longer loaded).
 - **Compliance Doc Sweep & Architecture Reference:** Replaced internal parity/review logs with a dedicated [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), distilled [KNOWN_ISSUES.md](KNOWN_ISSUES.md) into a concise boundary register, sanitized local host paths across docs/roadmap reports, and updated [CONTRIBUTING.md](CONTRIBUTING.md) for `bdf_studio`.
 - **Recaptured BDF Studio Screenshots & Flagship READMEs:** Recaptured all five `1400×900@2x` product screenshots (`docs/screenshots/01_canvas.png`–`05_studio_drawer.png`) on the midnight-navy/cyan UI and rewrote `README.md` / `README.zh-CN.md` as product homepages pointing to `LiJiaHua1024/BDF-Studio`.
