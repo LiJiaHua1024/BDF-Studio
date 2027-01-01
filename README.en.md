@@ -24,7 +24,7 @@
   <img src="docs/screenshots/en/01_workspace.png" alt="BDF Studio Multi-Track Arrangement Workspace" width="100%" />
 </p>
 
-BDF Studio is a local-first open-source music workstation built for individual creators and developers who want scriptable or agent-driven audio workflows. It brings AI singing synthesis, a multi-track Piano Roll, stereo Audio Warp, a vertical channel-strip mixer with isolated native VST3 hosting, local AI accompaniment and stem separation, and dynamic lyric-video export into one offline desktop application. Projects are stored locally as editable white-box `.bdfproj` files with no account or cloud subscription required.
+**BDF Studio** is a local-first open-source music workstation built for individual creators and developers who want scriptable or agent-driven audio workflows. It brings AI singing synthesis, a multi-track Piano Roll, stereo Audio Warp, a vertical channel-strip mixer with isolated native VST3 hosting, local AI accompaniment and stem separation, and dynamic lyric-video export into one offline desktop application. Projects are stored locally as editable white-box `.bdfproj` files with no account or cloud subscription required.
 
 ---
 
@@ -81,13 +81,13 @@ Existing music tools tend to split across three disconnected categories: open-so
 
 BDF Studio combines editable local white-box projects, open community DiffSinger voicebanks, multi-track arrangement and mixing, local AI accompaniment/stems, and CLI/MCP automation in one offline workstation:
 
-| Dimension | OpenUtau-style Vocal Editors | Commercial Subscription Workstations | Black-Box AI Generators | BDF Studio |
+| Dimension | OpenUtau-style Vocal Editors | Commercial Subscription Workstations | Black-Box AI Generators | **BDF Studio** |
 | --- | --- | --- | --- | --- |
-| Offline & open voicebanks | Yes | No (proprietary voicebanks) | Mostly cloud black-box | Yes (built-in DiffSinger catalog & import) |
-| Note / phoneme / curve editing | Yes | Yes | No | Yes |
-| Multi-track DAW, Audio Warp & mixer | Minimal mixing | Integrated | None | Yes (with pop-out mixer & offline VST3) |
-| Local AI accompaniment & stem separation | None | Limited or none | Core function | Yes (Flash / ACE-Step / Demucs) |
-| CLI & AI Agent control | None | None | Web / API only | Native `bdf-tool` CLI & `bdf-mcp` server |
+| **Offline & open voicebanks** | Yes | No (proprietary voicebanks) | Mostly cloud black-box | **Yes** (built-in DiffSinger catalog & import) |
+| **Note / phoneme / curve editing** | Yes | Yes | No | **Yes** |
+| **Multi-track DAW, Audio Warp & mixer** | Minimal mixing | Integrated | None | **Yes** (with pop-out mixer & offline VST3) |
+| **Local AI accompaniment & stems** | None | Limited or none | Core function | **Yes** (Flash / ACE-Step / Demucs) |
+| **CLI & AI Agent control** | None | None | Web / API only | **Native `bdf-tool` CLI & `bdf-mcp`** |
 
 ---
 
@@ -95,10 +95,10 @@ BDF Studio combines editable local white-box projects, open community DiffSinger
 
 Unit-test counts executed under mocked fixtures do not prove that a desktop music application works end-to-end. BDF Studio maintains a four-layer verification process across functionality, audio invariants, desktop packaging, and visual polish (methodology and release test snapshots in [docs/VERIFICATION.md](docs/VERIFICATION.md); documented limits in [KNOWN_ISSUES.md](KNOWN_ISSUES.md)):
 
-- AST surface coverage checks: automated scripts parse Python, Rust, and TypeScript/JSX to map routes, CLI/MCP commands, Tauri IPC handlers, settings, and UI controls into capability families and black-box contracts, verifying mapping and bilingual i18n completeness on every build.
-- Cross-platform CI: GitHub Actions runs Linux and Windows unit suites, frontend build and dictionary checks, multi-shard real-browser E2E suites, non-fixture engine contract checks, and Windows NSIS installer builds with real WebView2 startup smoke, process-tree cleanup, and live overwrite-upgrade verification.
-- Non-fixture hardware and desktop runs: tested on real Windows desktop and NVIDIA GPU hardware with simulation fixtures disabled across third-party project interchange (`.ustx`, `.svp`, `.ufdata`, `.mid`, `.mxl`) import + re-save, local multi-engine rendering with `<= -1.0 dBTP` master true-peak checks, live audio loopback and hardware MIDI, extended uncached stability runs, and full end-to-end checks on the packaged Windows installer (install, render, export, hot overwrite-upgrade, and clean uninstall).
-- Manual screen-by-screen UI review: workspace, mixer, FX rack, pop-out subwindows, multi-scale DPI views, and lyric-video templates are manually audited to eliminate unstyled native browser controls and layout clipping.
+- **AST surface coverage checks**: automated scripts parse Python, Rust, and TypeScript/JSX to map routes, CLI/MCP commands, Tauri IPC handlers, settings, and UI controls into capability families and black-box contracts, verifying mapping and bilingual i18n completeness on every build.
+- **Cross-platform CI**: GitHub Actions runs Linux and Windows unit suites, frontend build and dictionary checks, multi-shard real-browser E2E suites, non-fixture engine contract checks, and Windows NSIS installer builds with real WebView2 startup smoke, process-tree cleanup, and live overwrite-upgrade verification.
+- **Non-fixture hardware and desktop runs**: tested on real Windows desktop and NVIDIA GPU hardware with simulation fixtures disabled across third-party project interchange (`.ustx`, `.svp`, `.ufdata`, `.mid`, `.mxl`) import + re-save, local multi-engine rendering with `<= -1.0 dBTP` master true-peak checks, live audio loopback and hardware MIDI, extended uncached stability runs, and full end-to-end checks on the packaged Windows installer (install, render, export, hot overwrite-upgrade, and clean uninstall).
+- **Manual screen-by-screen UI review**: workspace, mixer, FX rack, pop-out subwindows, multi-scale DPI views, and lyric-video templates are manually audited to eliminate unstyled native browser controls and layout clipping.
 
 ---
 
@@ -106,13 +106,13 @@ Unit-test counts executed under mocked fixtures do not prove that a desktop musi
 
 | Engine / Feature | CPU Only (Out of the Box) | GPU Accelerated | Notes |
 | --- | --- | --- | --- |
-| DiffSinger ONNX (default vocals) | Supported (ONNX Runtime CPU) | NVIDIA CUDA / Windows DirectML | Install open voicebanks (such as Qixuan or CHiAKi) via Setup or import local `.ouvb` / `.zip` |
-| FluidSynth (General MIDI) | Supported | — | Install `GeneralUser GS` / `FluidR3 GM` via Setup; falls back to modeled preview if absent |
-| DSP / Audio Warp / Master Export | Supported (48 kHz pipeline) | — | Requires FFmpeg with `librubberband` (bundled in the Windows installer) |
-| Piper Local Speech | Supported | — | English works out of the box; Chinese voices require optional `[speech-zh]` extra |
-| SoulX-Singer (Zero-shot / SVC) | Not recommended | NVIDIA CUDA (8–12 GB VRAM) | Persistent warm worker with automatic idle VRAM unload |
-| ACE-Step 1.5 & Demucs | Not recommended | NVIDIA CUDA (10–12 GB VRAM) | Isolated subprocess scheduling with adaptive offload on 12 GB GPUs |
-| ACE Music v1 Flash | — | Local `acemusic` HTTP daemon (8–16 GB VRAM) | Loopback client by default; `acemusic service start --staged` recommended on 12–16 GB GPUs |
+| **DiffSinger ONNX** (default vocals) | Supported (ONNX Runtime CPU) | NVIDIA CUDA / Windows DirectML | Install open voicebanks (such as Qixuan or CHiAKi) via Setup or import local `.ouvb` / `.zip` |
+| **FluidSynth** (General MIDI) | Supported | — | Install `GeneralUser GS` / `FluidR3 GM` via Setup; falls back to modeled preview if absent |
+| **DSP / Audio Warp / Master Export** | Supported (48 kHz pipeline) | — | Requires FFmpeg with `librubberband` (bundled in the Windows installer) |
+| **Piper Local Speech** | Supported | — | English works out of the box; Chinese voices require optional `[speech-zh]` extra |
+| **SoulX-Singer** (Zero-shot / SVC) | Not recommended | NVIDIA CUDA (8–12 GB VRAM) | Persistent warm worker with automatic idle VRAM unload |
+| **ACE-Step 1.5 & Demucs** | Not recommended | NVIDIA CUDA (10–12 GB VRAM) | Isolated subprocess scheduling with adaptive offload on 12 GB GPUs |
+| **ACE Music v1 Flash** | — | Local `acemusic` HTTP daemon (8–16 GB VRAM) | Loopback client by default; `acemusic service start --staged` recommended on 12–16 GB GPUs |
 
 ---
 
@@ -120,7 +120,7 @@ Unit-test counts executed under mocked fixtures do not prove that a desktop musi
 
 ### Windows Desktop Installer (Recommended)
 
-1. Download `BDFStudio-Setup-x64.exe` from [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases). The installer packages Tauri v2 + WebView2 with an embedded Python 3.12 CPU runtime and portable FFmpeg with zero console windows (the installer is currently unsigned, so Windows SmartScreen prompts are expected on first run).
+1. Download **`BDFStudio-Setup-x64.exe`** from [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases). The installer packages Tauri v2 + WebView2 with an embedded Python 3.12 CPU runtime and portable FFmpeg with zero console windows (the installer is currently unsigned, so Windows SmartScreen prompts are expected on first run).
 2. Install and launch from the Start Menu. Open the built-in demo project or open **Studio → Setup** to install open DiffSinger voicebanks, GM SoundFonts, or optional CUDA GPU components.
 
 ### From Source (Linux / macOS / Remote GPU)

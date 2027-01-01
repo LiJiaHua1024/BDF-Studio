@@ -24,7 +24,7 @@
   <img src="docs/screenshots/zh/01_workspace.png" alt="BDF Studio 多轨编曲主工作区" width="100%" />
 </p>
 
-BDF Studio 是一个开源的本地音乐制作工作站，面向个人创作者，也支持通过命令行与 MCP 接入自动化工作流。它将 AI 歌声合成、多轨钢琴卷帘、音频变形（Audio Warp）、纵向混音台与原生 VST3 效果链、本地 AI 伴奏与分轨，以及动态歌词 MV 导出整合在同一个离线桌面应用中。全部工程以白盒 `.bdfproj` 格式保存在本地，无需账号与云端订阅。
+**BDF Studio** 是一个开源的本地音乐制作工作站，面向个人创作者，也支持通过命令行与 MCP 接入自动化工作流。它将 AI 歌声合成、多轨钢琴卷帘、音频变形（Audio Warp）、纵向混音台与原生 VST3 效果链、本地 AI 伴奏与分轨，以及动态歌词 MV 导出整合在同一个离线桌面应用中。全部工程以白盒 `.bdfproj` 格式保存在本地，无需账号与云端订阅。
 
 ---
 
@@ -81,13 +81,13 @@ BDF Studio 是一个开源的本地音乐制作工作站，面向个人创作者
 
 BDF Studio 把离线白盒工程、开源 DiffSinger 社区声库、多轨编曲混音、本地 AI 伴奏分轨与自动化控制面整合到同一套本地应用中：
 
-| 维度 | OpenUtau 类纯人声编辑器 | 商业订阅制歌声工作站 | 黑盒 AI 成曲工具 | BDF Studio |
+| 维度 | OpenUtau 类纯人声编辑器 | 商业订阅制歌声工作站 | 黑盒 AI 成曲工具 | **BDF Studio** |
 | --- | --- | --- | --- | --- |
-| 本地离线与开源声库 | 支持 | 不支持（闭源声库） | 多数为云端黑盒 | 支持（内置 DiffSinger 目录与本地导入） |
-| 逐音符、音素与包络白盒编辑 | 支持 | 支持 | 不支持 | 支持 |
-| 多轨编曲、Audio Warp 与混音台 | 极简混音 | 较完整 | 无 | 支持（含独立混音台子窗与离线 VST3） |
-| 本地 AI 伴奏生成与人声分轨联动 | 无 | 有限或无 | 主功能 | 支持（Flash / ACE-Step / Demucs） |
-| 命令行与 AI Agent 控制 | 无 | 无 | 仅 Web 或 API | 原生 `bdf-tool` CLI 与 `bdf-mcp` |
+| **本地离线与开源声库** | 支持 | 不支持（闭源声库） | 多数为云端黑盒 | **支持**（内置 DiffSinger 目录与本地导入） |
+| **逐音符、音素与包络白盒编辑** | 支持 | 支持 | 不支持 | **支持** |
+| **多轨编曲、Audio Warp 与混音台** | 极简混音 | 较完整 | 无 | **支持**（含独立混音台子窗与离线 VST3） |
+| **本地 AI 伴奏生成与人声分轨联动** | 无 | 有限或无 | 主功能 | **支持**（Flash / ACE-Step / Demucs） |
+| **命令行与 AI Agent 控制** | 无 | 无 | 仅 Web 或 API | **原生 `bdf-tool` CLI 与 `bdf-mcp`** |
 
 ---
 
@@ -95,10 +95,10 @@ BDF Studio 把离线白盒工程、开源 DiffSinger 社区声库、多轨编曲
 
 单纯堆砌模拟环境下的单元测试数量并不足以代表桌面软件的实际可用性。BDF Studio 在质量与界面收尾上投入了大量工程时间，建立了一套覆盖功能、声学、视觉与打包的验证体系（方法说明与实测记录见 [docs/VERIFICATION.md](docs/VERIFICATION.md)，已知边界见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md)）：
 
-- 语法树（AST）覆盖校验：通过脚本解析后端 Python、桌面端 Rust 与前端 TypeScript/JSX，将全仓接口、命令、配置项与界面控件归入能力族并映射到黑盒契约清单，构建阶段自动检验映射完整性与中英文词条完整度。
-- 跨平台自动化 CI：GitHub Actions 覆盖 Linux 与 Windows 单元测试、前端构建校验、多路真浏览器 E2E、无模拟桩引擎契约测试，以及 Windows 安装包编译、WebView2 启动冒烟、进程树清理与热覆盖升级。
-- 无模拟桩真机与桌面实测：在真实 Windows 桌面与 NVIDIA GPU 环境下关闭模拟桩，覆盖真实第三方格式样本（`.ustx` / `.svp` / `.ufdata` / `.mid` / `.mxl`）导入与二次编辑保存、多套本地引擎实跑与 <= -1.0 dBTP 母带真峰值校验、真实音频环回与外部硬件 MIDI 联调、长时间连续非缓存渲染稳定性测试，以及正式 Windows 安装包的完整安装、渲染、导出、热覆盖升级与卸载检验。
-- 人工逐屏视觉定稿：对主工作区、混音台、效果链、独立子窗、多档缩放与歌词 MV 模板逐屏审核，清理原生浏览器控件外泄与排版错位，确保桌面端开箱观感一致。
+- **语法树（AST）覆盖校验**：通过脚本解析后端 Python、桌面端 Rust 与前端 TypeScript/JSX，将全仓接口、命令、配置项与界面控件归入能力族并映射到黑盒契约清单，构建阶段自动检验映射完整性与中英文词条完整度。
+- **跨平台自动化 CI**：GitHub Actions 覆盖 Linux 与 Windows 单元测试、前端构建校验、多路真浏览器 E2E、无模拟桩引擎契约测试，以及 Windows 安装包编译、WebView2 启动冒烟、进程树清理与热覆盖升级。
+- **无模拟桩真机与桌面实测**：在真实 Windows 桌面与 NVIDIA GPU 环境下关闭模拟桩，覆盖真实第三方格式样本（`.ustx` / `.svp` / `.ufdata` / `.mid` / `.mxl`）导入与二次编辑保存、多套本地引擎实跑与 <= -1.0 dBTP 母带真峰值校验、真实音频环回与外部硬件 MIDI 联调、长时间连续非缓存渲染稳定性测试，以及正式 Windows 安装包的完整安装、渲染、导出、热覆盖升级与卸载检验。
+- **人工逐屏视觉定稿**：对主工作区、混音台、效果链、独立子窗、多档缩放与歌词 MV 模板逐屏审核，清理原生浏览器控件外泄与排版错位，确保桌面端开箱观感一致。
 
 ---
 
@@ -106,13 +106,13 @@ BDF Studio 把离线白盒工程、开源 DiffSinger 社区声库、多轨编曲
 
 | 引擎或功能 | 纯 CPU 开箱运行 | GPU 加速 | 说明 |
 | --- | --- | --- | --- |
-| DiffSinger ONNX（默认歌声） | 支持（ONNX Runtime CPU） | NVIDIA CUDA / Windows DirectML | 可在软件内目录安装开源声库（如绮萱、CHiAKi）或导入本地 `.ouvb` / `.zip` |
-| FluidSynth（通用 MIDI） | 支持 | — | 可一键安装 `GeneralUser GS` / `FluidR3 GM`；未安装时自动回退内置预览音色 |
-| DSP / Audio Warp / 母带导出 | 支持（48 kHz 管线） | — | 需要含 `librubberband` 的 FFmpeg（Windows 安装包已自带便携版） |
-| Piper 本地口播 | 支持 | — | 英文开箱可用；中文音色需可选 `[speech-zh]` 依赖 |
-| SoulX-Singer（零样本 / SVC） | 不推荐 | NVIDIA CUDA（建议 8–12 GB 显存） | 常驻热 Worker，空闲自动卸载回收显存 |
-| ACE-Step 1.5 与 Demucs | 不推荐 | NVIDIA CUDA（建议 10–12 GB 显存） | 独立子进程调度，12 GB 显存默认启用自适应 offload |
-| ACE Music v1 Flash | — | 本地 `acemusic` HTTP 服务（8–16 GB 显存） | 默认仅连回环地址，12–16 GB 显存建议使用 `acemusic service start --staged` |
+| **DiffSinger ONNX**（默认歌声） | 支持（ONNX Runtime CPU） | NVIDIA CUDA / Windows DirectML | 可在软件内目录安装开源声库（如绮萱、CHiAKi）或导入本地 `.ouvb` / `.zip` |
+| **FluidSynth**（通用 MIDI） | 支持 | — | 可一键安装 `GeneralUser GS` / `FluidR3 GM`；未安装时自动回退内置预览音色 |
+| **DSP / Audio Warp / 母带导出** | 支持（48 kHz 管线） | — | 需要含 `librubberband` 的 FFmpeg（Windows 安装包已自带便携版） |
+| **Piper 本地口播** | 支持 | — | 英文开箱可用；中文音色需可选 `[speech-zh]` 依赖 |
+| **SoulX-Singer**（零样本 / SVC） | 不推荐 | NVIDIA CUDA（建议 8–12 GB 显存） | 常驻热 Worker，空闲自动卸载回收显存 |
+| **ACE-Step 1.5 与 Demucs** | 不推荐 | NVIDIA CUDA（建议 10–12 GB 显存） | 独立子进程调度，12 GB 显存默认启用自适应 offload |
+| **ACE Music v1 Flash** | — | 本地 `acemusic` HTTP 服务（8–16 GB 显存） | 默认仅连回环地址，12–16 GB 显存建议使用 `acemusic service start --staged` |
 
 ---
 
@@ -120,8 +120,8 @@ BDF Studio 把离线白盒工程、开源 DiffSinger 社区声库、多轨编曲
 
 ### Windows 桌面安装包（推荐）
 
-1. 在 [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases) 下载 `BDFStudio-Setup-x64.exe`。安装包基于 Tauri v2 与 WebView2，内置独立 Python 3.12 CPU 运行时与便携 FFmpeg，运行无黑框终端（安装包暂未进行代码签名，首次运行系统可能会弹出 SmartScreen 确认提示）。
-2. 双击安装后从开始菜单启动，可打开内置示例工程试唱，或在右侧「工作室 → 环境」按需安装开源 DiffSinger 声库、GM 音色库或可选 CUDA GPU 组件。
+1. 在 [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases) 下载 **`BDFStudio-Setup-x64.exe`**。安装包基于 Tauri v2 与 WebView2，内置独立 Python 3.12 CPU 运行时与便携 FFmpeg，运行无黑框终端（安装包暂未进行代码签名，首次运行系统可能会弹出 SmartScreen 确认提示）。
+2. 双击安装后从开始菜单启动，可打开内置示例工程试唱，或在右侧 **工作室 → 环境** 按需安装开源 DiffSinger 声库、GM 音色库或可选 CUDA GPU 组件。
 
 ### 源码运行（Linux / macOS / 远程 GPU）
 
