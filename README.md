@@ -35,24 +35,24 @@ BDF Studio 是一个开源的本地音乐制作工作站，面向个人创作者
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/02_piano_roll.png" alt="钢琴卷帘、音素与表现力曲线" />
       <h4>本地双核 AI 歌声合成</h4>
-      <p>默认使用内置 <b>DiffSinger ONNX</b> 推理管线（支持纯 CPU、NVIDIA CUDA 与 Windows DirectML），直接兼容开源社区通用的 OpenUtau DiffSinger 声库格式，无需安装 OpenUtau。覆盖普通话、粤语、英语与日语（内置汉字转假名），提供 <code>pitch.onnx</code> 音高预测与一键固化、句级增量缓存、逐音素边界拖拽、神经表现力通道（气声、张力、能量、假声、声线性别）及多说话人 VoiceMix；另可选 <b>SoulX-Singer</b> 做短参考音频零样本克隆与 SVC 歌声转换。</p>
+      <p>内置 <b>DiffSinger ONNX</b> 推理管线，直接兼容开源 OpenUtau 声库，支持中粤英日演唱、音素与神经表现力精调；可选 <b>SoulX-Singer</b> 做零样本克隆与 SVC。</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/03_audio_warp.png" alt="双声道音频波形与 Audio Warp" />
       <h4>多轨编曲与双声道 Audio Warp</h4>
-      <p>支持多段变速曲线、分节拍号轨、交互式和弦轨与钢琴卷帘音阶/和弦折叠，支持外部 MIDI 硬件与声学延迟校准录音；内置基于 Rubber Band 的非破坏式双声道 Audio Warp 标尺、升降调与共振峰调整，以及人声音频提取 MIDI。</p>
+      <p>支持变速曲线、和弦轨与音阶折叠、硬件 MIDI 与延迟校准录音，内置 Rubber Band 非破坏式弹性标尺、升降调及人声转 MIDI。</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/04_mixer_fx.png" alt="纵向通道条混音台与效果链" />
-      <h4>纵向混音台、独立子窗与 VST3 效果链</h4>
-      <p>采用纵向通道条混音台（可弹出为独立原生桌面窗口）、编组总线与 EBU R128 LUFS / 真峰值监测；内置参数均衡、人声压缩、齿音消除、工作室混响与母带限幅器，并支持进程隔离的原生 VST3 / AU / LV2 插件扫描与离线渲染。</p>
+      <h4>纵向混音台与 VST3 效果链</h4>
+      <p>纵向通道条混音台支持弹出独立子窗、编组总线与 LUFS 监测，内置常用人声效果器并支持原生 VST3 / AU / LV2 插件离线渲染。</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/zh/05_lyric_mv.png" alt="歌词 MV 视觉风格与导出面板" />
-      <h4>AI 伴奏、分轨、口播与歌词 MV 导出</h4>
-      <p>接入本地 <b>ACE Music v1 Flash</b>（ABC 乐谱成曲、局部 Retake、视频配乐）、<b>ACE-Step 1.5</b>（人声配伴奏、叠加乐器层、区间重绘、音效生成）、<b>Demucs</b> 人声伴奏分轨与 <b>Piper</b> 离线语音分镜；内置多套无版权动态歌词 MV 模板，支持 16:9 / 9:16 / 1:1 实时预览与 1080p H.264/AAC 导出。</p>
+      <h4>AI 伴奏、分轨与歌词 MV 导出</h4>
+      <p>集成 <b>ACE Music v1 Flash</b>、<b>ACE-Step 1.5</b>、<b>Demucs</b> 与 <b>Piper</b>，内置多套无版权动态歌词 MV 模板，支持 1080p H.264/AAC 导出。</p>
     </td>
   </tr>
 </table>
@@ -63,11 +63,11 @@ BDF Studio 是一个开源的本地音乐制作工作站，面向个人创作者
       <img src="docs/screenshots/zh/06_setup_catalog.png" alt="开箱声库目录与引擎状态" />
     </td>
     <td width="46%" valign="top">
-      <h4>开箱声库目录、白盒互通与 Agent 自动化</h4>
+      <h4>开箱目录、白盒互通与自动化</h4>
       <ul>
-        <li>内置 HTTPS 与 SHA-256 校验目录，在软件内一键安装开源 DiffSinger 声库、声码器与 GM 音色库，或导入本地 OpenUtau 格式声库包。</li>
-        <li>双向互通 <code>.ustx</code>（OpenUtau）、<code>.svp</code>（Synthesizer V JSON）、<code>.ufdata</code>（UtaFormatix）与标准 MIDI（<code>.mid</code>）；支持 MusicXML（<code>.xml</code> / <code>.mxl</code>）导入以及 <code>.vpr</code>、LRC 导出。</li>
-        <li>原生提供原子级命令行 <code>bdf-tool</code> 与标准 MCP 服务端 <code>bdf-mcp</code>（<code>stdio</code> / <code>streamable-http</code>），支持脚本与 AI Agent 编排工程、渲染人声与导出成品。</li>
+        <li>软件内一键安装 DiffSinger 声库、声码器与 GM 音色库（HTTPS + SHA-256 校验）。</li>
+        <li>双向互通 <code>.ustx</code>、<code>.svp</code>、<code>.ufdata</code>、<code>.mid</code>，支持 <code>.mxl</code> 导入与 <code>.vpr</code> / LRC 导出。</li>
+        <li>原生提供 <code>bdf-tool</code> CLI 与 <code>bdf-mcp</code> 服务端，支持脚本与 AI Agent 驱动。</li>
       </ul>
     </td>
   </tr>

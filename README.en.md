@@ -35,24 +35,24 @@ BDF Studio is a local-first open-source music workstation built for individual c
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/02_piano_roll.png" alt="Vocal Piano Roll, Phoneme Strips, and Expression Curves" />
       <h4>Dual-Core Local AI Singing</h4>
-      <p>Defaults to a built-in <b>DiffSinger ONNX</b> inference pipeline (CPU, NVIDIA CUDA, and Windows DirectML) directly compatible with open-source OpenUtau-format DiffSinger voicebanks without installing OpenUtau. Covers Mandarin, Cantonese, English, and Japanese (with built-in Kanji-to-kana conversion), <code>pitch.onnx</code> AI Pitch prediction and baking, phrase-level incremental caching, per-phoneme boundary drag, neural expression lanes (Air, Tension, Energy, Falsetto, Gender), and multi-speaker VoiceMix. Optionally supports <b>SoulX-Singer</b> for short-reference zero-shot voice cloning and SVC.</p>
+      <p>Built-in <b>DiffSinger ONNX</b> engine directly compatible with open OpenUtau voicebanks across ZH, YUE, EN, and JA, with phoneme and neural expression editing; optional <b>SoulX-Singer</b> for zero-shot cloning and SVC.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/03_audio_warp.png" alt="Dual-Channel Stereo Waveform and Audio Warp Editor" />
-      <h4>Multi-Track Arrangement &amp; Stereo Audio Warp</h4>
-      <p>Provides variable tempo curves, sectioned time signatures, an interactive Chord Track with automatic Piano Roll scale/chord folding, external hardware MIDI and latency-calibrated audio recording, non-destructive Rubber Band stereo Audio Warp markers with pitch and formant shifting, and vocal-to-MIDI extraction.</p>
+      <h4>Multi-Track Arrangement &amp; Audio Warp</h4>
+      <p>Variable tempo curves, Chord Track scale folding, hardware MIDI and calibrated audio recording, plus non-destructive Rubber Band Audio Warp and vocal-to-MIDI extraction.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/04_mixer_fx.png" alt="Vertical Channel-Strip Mixer and Studio FX Rack" />
-      <h4>Vertical Mixer, Pop-Out Subwindow &amp; VST3 FX Rack</h4>
-      <p>Vertical channel-strip console (detachable into a standalone native desktop window) with bus routing, EBU R128 LUFS and true-peak metering, built-in Parametric EQ, Vocal Compressor, De-Esser, Studio Reverb, and Master Limiter, plus process-isolated native VST3 / AU / LV2 scanning and offline rendering.</p>
+      <h4>Vertical Mixer &amp; VST3 FX Rack</h4>
+      <p>Vertical channel-strip console with a pop-out window, bus routing, LUFS metering, built-in vocal effects, and process-isolated native VST3 / AU / LV2 offline rendering.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/en/05_lyric_mv.png" alt="Lyric Video Styles and Export Panel" />
-      <h4>AI Accompaniment, Stems, Speech &amp; Lyric Video Export</h4>
-      <p>Integrates local <b>ACE Music v1 Flash</b> (ABC score-to-song, section Retake, video scoring), <b>ACE-Step 1.5</b> (Vocal2BGM, Add-a-Layer, Repaint, Sound Generator), <b>Demucs</b> stem separation, and <b>Piper</b> offline speech storyboards. Ships multiple royalty-free dynamic lyric-video styles with 16:9 / 9:16 / 1:1 live preview and 1080p H.264/AAC export.</p>
+      <h4>AI Accompaniment, Stems &amp; Lyric Video</h4>
+      <p>Integrates local <b>ACE Music v1 Flash</b>, <b>ACE-Step 1.5</b>, <b>Demucs</b>, and <b>Piper</b>, plus royalty-free dynamic lyric-video templates with 1080p H.264/AAC export.</p>
     </td>
   </tr>
 </table>
@@ -63,11 +63,11 @@ BDF Studio is a local-first open-source music workstation built for individual c
       <img src="docs/screenshots/en/06_setup_catalog.png" alt="Curated DiffSinger Voicebank Catalog and Engine Diagnostics" />
     </td>
     <td width="46%" valign="top">
-      <h4>In-App Catalog, White-Box Interchange &amp; Agent Automation</h4>
+      <h4>Catalog, Interchange &amp; Automation</h4>
       <ul>
-        <li>HTTPS + SHA-256 verified catalog inside Setup for installing open DiffSinger voicebanks, vocoders, and GM SoundFonts, or importing local OpenUtau packages.</li>
-        <li>Bi-directional interchange with <code>.ustx</code> (OpenUtau), <code>.svp</code> (Synthesizer V JSON), <code>.ufdata</code> (UtaFormatix), and Standard MIDI (<code>.mid</code>), plus MusicXML (<code>.xml</code> / <code>.mxl</code>) import and <code>.vpr</code> / LRC export.</li>
-        <li>Atomic <code>bdf-tool</code> CLI and standard <code>bdf-mcp</code> Model Context Protocol server (<code>stdio</code> and <code>streamable-http</code>) for scriptable and AI-agent music production.</li>
+        <li>One-click HTTPS + SHA-256 catalog inside Setup for open DiffSinger voicebanks, vocoders, and GM SoundFonts.</li>
+        <li>Bi-directional <code>.ustx</code>, <code>.svp</code>, <code>.ufdata</code>, and <code>.mid</code> interchange, plus <code>.mxl</code> import and <code>.vpr</code> / LRC export.</li>
+        <li>Native <code>bdf-tool</code> CLI and <code>bdf-mcp</code> server (<code>stdio</code> / <code>streamable-http</code>) for scriptable and agent workflows.</li>
       </ul>
     </td>
   </tr>
