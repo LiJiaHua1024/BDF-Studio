@@ -71,23 +71,27 @@ jobs:
       - name: Extract changelog release notes
         env:
           TAG: ${{ steps.stage.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
           python3 - <<'EOF'
           import os, re
           from pathlib import Path
 
           tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
           ver = tag.lstrip("v")
           text = Path("CHANGELOG.md").read_text(encoding="utf-8")
           m = re.search(rf"(?ms)^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text)
-          body = m.group(1).strip() if m else f"Release {tag} of BDF Studio."
+          body = m.group(1).strip() if m else f"BDF Studio {tag} 正式发布。"
+          for doc in ("KNOWN_ISSUES.md", "README.md", "README.en.md"):
+              body = body.replace(f"]({doc})", f"](https://github.com/{repo}/blob/{tag}/{doc})")
           notes = (
               f"{body}\n\n"
-              f"### Desktop Installer (Zero Prerequisites, Zero Console)\n"
-              f"- **Windows**: `BDFStudio-Setup-x64.exe` — double-click NSIS installer with embedded Python runtime & portable FFmpeg.\n\n"
-              f"### Prebuilt UI Portable Bundles (Zero Node.js Required)\n"
-              f"- **Windows**: `BDFStudio-{tag}-windows-prebuilt-ui.zip` — extract and run `start.bat` or `start.ps1`.\n"
-              f"- **Linux / macOS**: `BDFStudio-{tag}-unix-prebuilt-ui.tar.gz` — extract and run `./start.sh`.\n"
+              f"### 下载与安装说明\n"
+              f"- **Windows 桌面安装版（普通用户首选，免配置环境）**：`BDFStudio-Setup-x64.exe` — Windows 10/11 (x64) 双击安装，内置独立 Python 运行时与便携版 FFmpeg，无黑框启动。\n"
+              f"- **Windows 便携源码包（进阶用户，无需 Node.js）**：`BDFStudio-{tag}-windows-prebuilt-ui.zip` — 适合自行管理 Python / CUDA 环境的用户，解压后运行 `start.bat` 或 `start.ps1`。\n"
+              f"- **Linux / macOS 便携源码包（无需 Node.js）**：`BDFStudio-{tag}-unix-prebuilt-ui.tar.gz` — 适合 Linux GPU 服务器远程 `--web` 部署或本地运行，解压后运行 `./start.sh`。\n"
+              f"- **完整性校验**：`SHA256SUMS.txt` — 以上全部发行包的 SHA-256 校验值。\n"
           )
           Path("release_assets/release_notes.md").write_text(notes, encoding="utf-8")
           EOF
