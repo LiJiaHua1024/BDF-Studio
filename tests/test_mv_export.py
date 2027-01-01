@@ -5,6 +5,8 @@ import hashlib
 import json
 import shutil
 import subprocess
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -245,3 +247,99 @@ def test_browser_early_exit_error_keeps_sanitized_stderr_summary(tmp_path, monke
     # The real browser stderr log is kept next to the job workdir for later inspection.
     log_path = workdir / "browser_stderr.log"
     assert log_path.is_file() and "zygote_host_impl_linux.cc" in log_path.read_text(encoding="utf-8")
+
+
+class _FakeJobBrowserProc:
+    """Answers the job like the MV page does: posts a renderer error or a done result."""
+
+    pid = 424243
+    returncode = 0
+
+    def __init__(self, args, *, error: bytes | None = None):
+        parsed = urllib.parse.urlsplit(args[-1])
+        token = urllib.parse.parse_qs(parsed.query)["job"][0]
+        base = f"http://127.0.0.1:{parsed.port}/job/{token}"
+        path, payload = ("error", error) if error is not None else ("done", b'{"ok": true}')
+        request = urllib.request.Request(f"{base}/{path}", data=payload, method="POST")
+        with urllib.request.urlopen(request, timeout=10) as response:
+            response.read()
+
+    def poll(self):
+        return 0
+
+    def kill(self):
+        return None
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def test_browser_launch_args_software_gl_uses_swiftshader(tmp_path):
+    hardware = mv_video._browser_launch_args(
+        Path("/usr/bin/chromium"),
+        profile=tmp_path / "profile",
+        url="http://127.0.0.1:1234/mv-render.html?job=abc",
+        width=1280,
+        height=720,
+        platform="linux",
+        software_gl=False,
+    )
+    assert "--enable-unsafe-swiftshader" not in hardware
+    assert "--use-gl=angle" not in hardware
+    assert "--use-angle=swiftshader" not in hardware
+
+    software = mv_video._browser_launch_args(
+        Path("/usr/bin/chromium"),
+        profile=tmp_path / "profile",
+        url="http://127.0.0.1:1234/mv-render.html?job=abc",
+        width=1280,
+        height=720,
+        platform="linux",
+        software_gl=True,
+    )
+    assert "--use-gl=angle" in software
+    assert "--use-angle=swiftshader" in software
+    assert "--enable-unsafe-swiftshader" in software
+    assert software[-1] == "http://127.0.0.1:1234/mv-render.html?job=abc"
+
+
+def test_browser_job_retries_once_with_software_gl_when_webgl2_unavailable(tmp_path, monkeypatch):
+    monkeypatch.delenv("BDF_STUDIO_MV_SOFTWARE_GL", raising=False)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "mv-render.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.setattr(mv_video, "frontend_dist_dir", lambda: dist)
+    fake_browser = tmp_path / "chromium"
+    fake_browser.write_text("", encoding="utf-8")
+    monkeypatch.setattr(mv_video, "find_browser", lambda: fake_browser)
+
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    state = {"fail_with": b"WebGL2 is not available"}
+    software_flags: list[bool] = []
+
+    def fake_popen(args, **kwargs):
+        software_flags.append("--enable-unsafe-swiftshader" in args)
+        return _FakeJobBrowserProc(args, error=None if software_flags[-1] else state["fail_with"])
+
+    monkeypatch.setattr(mv_video.subprocess, "Popen", fake_popen)
+
+    job = mv_video._run_browser_job({"width": 640, "height": 360}, {}, workdir, idle_timeout=5.0)
+    assert job.result == {"ok": True}
+    assert software_flags == [False, True]
+    assert (workdir / "browser_stderr.log").is_file()
+
+    # Any other renderer error must surface as-is without a software-GL retry.
+    software_flags.clear()
+    state["fail_with"] = b"shader link failed"
+    with pytest.raises(MvRenderError, match="MV renderer failed: shader link failed"):
+        mv_video._run_browser_job({"width": 640, "height": 360}, {}, workdir, idle_timeout=5.0)
+    assert software_flags == [False]
+
+    # The opt-in environment flag starts on the SwiftShader path without a first hardware attempt.
+    software_flags.clear()
+    monkeypatch.setenv("BDF_STUDIO_MV_SOFTWARE_GL", "1")
+    state["fail_with"] = b"WebGL2 is not available"
+    job = mv_video._run_browser_job({"width": 640, "height": 360}, {}, workdir, idle_timeout=5.0)
+    assert job.result == {"ok": True}
+    assert software_flags == [True]

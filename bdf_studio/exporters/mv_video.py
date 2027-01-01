@@ -242,12 +242,17 @@ def _browser_launch_args(
     width: int,
     height: int,
     platform: str | None = None,
+    software_gl: bool = False,
 ) -> list[str]:
     """Build the headless Chromium command line for one MV render job.
 
     Linux runners (Ubuntu 24.04 AppArmor userns restrictions, containers) cannot
     start the sandboxed renderer, so they need --no-sandbox and a shared-memory
     friendly /dev/shm mode. Windows and macOS keep the default sandbox.
+
+    Chromium 137+ disables SwiftShader WebGL2 by default, so machines without a
+    physical GPU (Linux CI, VMs, remote desktops) need software_gl=True to get a
+    WebGL2 context through ANGLE/SwiftShader.
     """
     plat = sys.platform if platform is None else platform
     args = [
@@ -267,6 +272,8 @@ def _browser_launch_args(
     ]
     if plat.startswith("linux"):
         args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
+    if software_gl:
+        args.extend(["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
     args.extend([f"--user-data-dir={profile}", url])
     return args
 
@@ -298,6 +305,24 @@ def _browser_stderr_summary(log_path: Path, *, profile: Path, workdir: Path, max
     return _sanitize_browser_stderr(raw, profile=profile, workdir=workdir)
 
 
+_SOFTWARE_GL_ENV = "BDF_STUDIO_MV_SOFTWARE_GL"
+_WEBGL2_UNAVAILABLE = "webgl2 is not available"
+
+
+def _software_gl_from_env() -> bool:
+    return os.environ.get(_SOFTWARE_GL_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _clear_render_fragments(workdir: Path) -> None:
+    """Drop the temp files a failed attempt left behind, keeping the caller's inputs."""
+    for pattern in ("chunk_*.h264", "still_*.png", "browser_stderr.log"):
+        for path in workdir.glob(pattern):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
 def _run_browser_job(
     spec: dict[str, Any],
     assets: dict[str, Path],
@@ -305,6 +330,32 @@ def _run_browser_job(
     *,
     idle_timeout: float = 90.0,
     progress: Callable[[int, int], None] | None = None,
+) -> _Job:
+    """Run one render job, retrying once with software WebGL2 when the machine has no GPU.
+
+    Setting BDF_STUDIO_MV_SOFTWARE_GL=1 starts directly on the SwiftShader path.
+    Only a WebGL2 context failure triggers the retry.
+    """
+    software_gl = _software_gl_from_env()
+    try:
+        return _run_browser_job_once(
+            spec, assets, workdir, idle_timeout=idle_timeout, progress=progress, software_gl=software_gl
+        )
+    except MvRenderError as exc:
+        if software_gl or _WEBGL2_UNAVAILABLE not in str(exc).lower():
+            raise
+    _clear_render_fragments(workdir)
+    return _run_browser_job_once(spec, assets, workdir, idle_timeout=idle_timeout, progress=progress, software_gl=True)
+
+
+def _run_browser_job_once(
+    spec: dict[str, Any],
+    assets: dict[str, Path],
+    workdir: Path,
+    *,
+    idle_timeout: float,
+    progress: Callable[[int, int], None] | None,
+    software_gl: bool,
 ) -> _Job:
     dist = _require_render_page()
     browser = find_browser()
@@ -321,31 +372,38 @@ def _run_browser_job(
         url=f"http://127.0.0.1:{port}/mv-render.html?job={job.token}",
         width=width,
         height=height,
+        software_gl=software_gl,
     )
     stderr_log = workdir / "browser_stderr.log"
-    stderr_handle = stderr_log.open("wb")
-    popen_kwargs: dict[str, Any] = dict(stdout=subprocess.DEVNULL, stderr=stderr_handle, **subprocess_no_window_kwargs())
-    if sys.platform != "win32":
-        popen_kwargs["start_new_session"] = True
-    proc = subprocess.Popen(args, **popen_kwargs)
+    proc: subprocess.Popen | None = None
     try:
-        last_reported = -1
-        while not job.done.wait(0.25):
-            if progress and job.progress[0] != last_reported:
-                last_reported = job.progress[0]
-                progress(*job.progress)
-            if proc.poll() is not None:
-                summary = _browser_stderr_summary(stderr_log, profile=profile, workdir=workdir)
-                detail = f"\nbrowser stderr (sanitized tail): {summary}" if summary else ""
-                raise MvRenderError(f"browser exited early with code {proc.returncode} before the MV render finished{detail}")
-            if time.monotonic() - job.last_activity > idle_timeout:
-                raise MvRenderError(f"MV renderer made no progress for {idle_timeout:.0f}s")
-        if job.error:
-            raise MvRenderError(f"MV renderer failed: {job.error}")
-        return job
+        with stderr_log.open("wb") as stderr_handle:
+            try:
+                popen_kwargs: dict[str, Any] = dict(
+                    stdout=subprocess.DEVNULL, stderr=stderr_handle, **subprocess_no_window_kwargs()
+                )
+                if sys.platform != "win32":
+                    popen_kwargs["start_new_session"] = True
+                proc = subprocess.Popen(args, **popen_kwargs)
+                last_reported = -1
+                while not job.done.wait(0.25):
+                    if progress and job.progress[0] != last_reported:
+                        last_reported = job.progress[0]
+                        progress(*job.progress)
+                    if proc.poll() is not None:
+                        summary = _browser_stderr_summary(stderr_log, profile=profile, workdir=workdir)
+                        detail = f"\nbrowser stderr (sanitized tail): {summary}" if summary else ""
+                        raise MvRenderError(f"browser exited early with code {proc.returncode} before the MV render finished{detail}")
+                    if time.monotonic() - job.last_activity > idle_timeout:
+                        raise MvRenderError(f"MV renderer made no progress for {idle_timeout:.0f}s")
+                if job.error:
+                    # job.error is embedded verbatim so _run_browser_job can spot the WebGL2 fallback trigger.
+                    raise MvRenderError(f"MV renderer failed: {job.error}")
+                return job
+            finally:
+                if proc is not None:
+                    _kill_tree(proc)
     finally:
-        _kill_tree(proc)
-        stderr_handle.close()
         server.shutdown()
         server.server_close()
         shutil.rmtree(profile, ignore_errors=True)
