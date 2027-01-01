@@ -64,6 +64,48 @@ def test_windows_nsis_hooks_stay_under_the_nsis_string_limit():
     assert (windows_dir / "stop-processes.ps1").read_bytes().isascii()
 
 
+def _nsis_postuninstall_lines() -> list[str]:
+    windows_dir = Path(__file__).resolve().parent.parent / "src-tauri" / "windows"
+    raw = (windows_dir / "hooks.nsh").read_bytes()
+    assert raw.isascii(), "hooks.nsh must stay plain ASCII so makensis never depends on a code page"
+    hooks = raw.decode("ascii")
+    assert max(len(line) for line in hooks.splitlines()) < 500
+    body = hooks.split("!macro NSIS_HOOK_POSTUNINSTALL", 1)[1].split("!macroend", 1)[0]
+    return [line.strip() for line in body.splitlines() if line.strip() and not line.strip().startswith(";")]
+
+
+def test_windows_nsis_postuninstall_removes_runtime_cache_and_install_registry():
+    lines = _nsis_postuninstall_lines()
+    guard = lines.index("${If} $UpdateMode <> 1")
+    outer_end = len(lines) - 1 - lines[::-1].index("${EndIf}")
+    cleanup = [line for line in lines if line.startswith(("RMDir", "DeleteRegKey", "DeleteRegValue"))]
+    assert cleanup, "post-uninstall hook performs no cleanup"
+    for line in cleanup:
+        position = lines.index(line)
+        assert guard < position < outer_end, f"cleanup escapes the ${{If}} $UpdateMode <> 1 guard: {line}"
+
+    # Runtime bytecode caches (__pycache__/*.nbc/*.nbi) appear after install and defeat the
+    # template's non-recursive RMDir, so the bundled runtime tree is removed recursively and
+    # the now-empty parents are removed without /r.
+    runtime_index = lines.index('RMDir /r /REBOOTOK "$INSTDIR\\resources\\runtime"')
+    instdir_guard = lines.index('${If} $INSTDIR != ""')
+    assert instdir_guard < runtime_index < lines.index("${EndIf}", instdir_guard)
+    assert lines.index('RMDir /REBOOTOK "$INSTDIR\\resources"') > runtime_index
+    assert lines.index('RMDir /REBOOTOK "$INSTDIR"') > runtime_index
+    # $INSTDIR itself is never wiped recursively, so user files placed beside the app survive.
+    recursive = [
+        line for line in lines
+        if line.lower().startswith("rmdir") and len(line.split()) > 1 and line.split()[1].lower() == "/r"
+    ]
+    assert recursive == ['RMDir /r /REBOOTOK "$INSTDIR\\resources\\runtime"']
+    assert not recursive[0].rstrip().endswith('"$INSTDIR"')
+
+    # Tauri stores the install location in HKCU\Software\bdf\BDF Studio; a normal uninstall
+    # must clear the product key and the empty manufacturer key it lives under.
+    assert 'DeleteRegKey SHCTX "${MANUPRODUCTKEY}"' in lines
+    assert 'DeleteRegKey /ifempty SHCTX "${MANUKEY}"' in lines
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows installer script")
 def test_windows_installer_script_stops_only_bdf_processes(tmp_path):
     script = Path(__file__).resolve().parent.parent / "src-tauri" / "windows" / "stop-processes.ps1"

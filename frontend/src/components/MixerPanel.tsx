@@ -60,6 +60,10 @@ interface Props {
   onFlushSave?: () => Promise<boolean>
   isSubWindow?: boolean
   layoutSyncKey?: string
+  /** Main-window dock only: true while the Studio Inspector drawer owns the right edge. */
+  studioDrawerOpen?: boolean
+  /** Main-window dock only: collapse the Studio Inspector before a docked FX/routing panel takes the right edge. */
+  onDockedPanelOpen?(): void
 }
 
 function defaultEq3(): EffectInstance {
@@ -2371,6 +2375,17 @@ export default function MixerPanel(props: Props) {
   const [fxTarget, setFxTarget] = useState<{ kind: 'master' } | { kind: 'track'; trackId: string } | { kind: 'bus'; busId: string } | null>(null)
   const [routingTarget, setRoutingTarget] = useState<{ kind: 'track' | 'bus'; id: string } | null>(null)
   const [inputPopoverTrackId, setInputPopoverTrackId] = useState<string | null>(null)
+  // The Studio Inspector drawer and the docked FX/routing panel share the right edge, so only
+  // one of them may own it. Opening the drawer closes the panel instead of leaving it hidden.
+  const dockedDrawerOpen = Boolean(props.studioDrawerOpen) && !props.isSubWindow
+  const [drawerWasOpen, setDrawerWasOpen] = useState(dockedDrawerOpen)
+  if (dockedDrawerOpen !== drawerWasOpen) {
+    setDrawerWasOpen(dockedDrawerOpen)
+    if (dockedDrawerOpen) {
+      setFxTarget(null)
+      setRoutingTarget(null)
+    }
+  }
   const [confirmDeleteBusId, setConfirmDeleteBusId] = useState<string | null>(null)
   useEffect(() => {
     setFxTarget(null)
@@ -2405,10 +2420,13 @@ export default function MixerPanel(props: Props) {
   const openFxTarget = (target: typeof fxTarget) => {
     setRoutingTarget(null)
     setFxTarget(target)
+    if (target) props.onDockedPanelOpen?.()
   }
   const openRoutingTarget = (target: { kind: 'track' | 'bus'; id: string }) => {
+    const closingSamePanel = routingTarget?.kind === target.kind && routingTarget.id === target.id
     setFxTarget(null)
     setRoutingTarget(current => current?.kind === target.kind && current.id === target.id ? null : target)
+    if (!closingSamePanel) props.onDockedPanelOpen?.()
   }
   const hasVocalTrack = props.project.tracks.some(track => track.type === 'vocal')
   const embeddedRoomNode = fxTarget && fxTrack?.type === 'vocal' ? (
@@ -2923,7 +2941,7 @@ export default function MixerPanel(props: Props) {
         </div>
       </div>
 
-      {routingTarget && (
+      {routingTarget && !dockedDrawerOpen && (
         <RoutingEditor
           project={props.project}
           ownerKind={routingTarget.kind}
@@ -2933,7 +2951,7 @@ export default function MixerPanel(props: Props) {
           onClose={() => setRoutingTarget(null)}
         />
       )}
-      {fxTarget && (fxTarget.kind === 'master' || fxTrack || fxBus) && (
+      {fxTarget && !dockedDrawerOpen && (fxTarget.kind === 'master' || fxTrack || fxBus) && (
         <EffectsEditor
           project={props.project}
           ownerKind={fxTarget.kind}

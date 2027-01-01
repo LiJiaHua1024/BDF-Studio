@@ -7363,6 +7363,8 @@ export default function App() {
                 onClose={() => setMixerOpen(false)}
                 onProjectAdopted={adoptServerProject}
                 onFlushSave={flushPendingSave}
+                studioDrawerOpen={studioDrawerTab !== null}
+                onDockedPanelOpen={() => setStudioDrawerTab(null)}
                 layoutSyncKey={`${tempoLaneOpen}:${signatureLaneOpen}:${chordLaneOpen}:${project.video_track?.visible === true}:${Boolean(project.video_track?.clip)}`}
               />
             </div>
