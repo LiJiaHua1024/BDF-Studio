@@ -103,6 +103,7 @@ class _Job:
     dist: Path
     workdir: Path
     chunks: dict[int, Path] = field(default_factory=dict)
+    frames: dict[int, Path] = field(default_factory=dict)
     stills: dict[int, Path] = field(default_factory=dict)
     progress: tuple[int, int] = (0, 0)
     last_activity: float = field(default_factory=time.monotonic)
@@ -182,6 +183,11 @@ def _make_handler(job: _Job) -> type[BaseHTTPRequestHandler]:
                     out = job.workdir / f"chunk_{seq:06d}.h264"
                     out.write_bytes(body)
                     job.chunks[seq] = out
+                elif rest.startswith("frame/"):
+                    index = int(rest.split("/", 1)[1])
+                    out = job.workdir / f"frame_{index:06d}.png"
+                    out.write_bytes(body)
+                    job.frames[index] = out
                 elif rest.startswith("still/"):
                     index = int(rest.split("/", 1)[1])
                     out = job.workdir / f"still_{index:04d}.png"
@@ -306,6 +312,7 @@ def _browser_stderr_summary(log_path: Path, *, profile: Path, workdir: Path, max
 
 
 _SOFTWARE_GL_ENV = "BDF_STUDIO_MV_SOFTWARE_GL"
+_FORCE_FRAME_FALLBACK_ENV = "BDF_STUDIO_MV_FORCE_FRAME_FALLBACK"
 _WEBGL2_UNAVAILABLE = "webgl2 is not available"
 
 
@@ -313,9 +320,13 @@ def _software_gl_from_env() -> bool:
     return os.environ.get(_SOFTWARE_GL_ENV, "").strip().lower() in {"1", "true", "yes"}
 
 
+def _force_frame_fallback_from_env() -> bool:
+    return os.environ.get(_FORCE_FRAME_FALLBACK_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
 def _clear_render_fragments(workdir: Path) -> None:
     """Drop the temp files a failed attempt left behind, keeping the caller's inputs."""
-    for pattern in ("chunk_*.h264", "still_*.png", "browser_stderr.log"):
+    for pattern in ("chunk_*.h264", "still_*.png", "frame_*.png", "browser_stderr.log"):
         for path in workdir.glob(pattern):
             try:
                 path.unlink()
@@ -476,26 +487,44 @@ def export_mv_video(
             "start": start,
             "duration": duration,
             "bitrate": _bitrate(width, height, scene.fps),
+            "forceFrameFallback": _force_frame_fallback_from_env(),
         }
         job = _run_browser_job_with_assets(spec, files, urls, work, progress=progress, idle_timeout=max(90.0, duration * 0.5))
-        if not job.chunks:
-            raise MvRenderError("MV renderer produced no video data")
-        bitstream = work / "video.h264"
-        with bitstream.open("wb") as out:
-            for seq in sorted(job.chunks):
-                out.write(job.chunks[seq].read_bytes())
         staged = work / "mv.mp4"
-        cmd = [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-fflags", "+genpts", "-r", str(scene.fps), "-f", "h264", "-i", str(bitstream),
-            "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(wav),
-            "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
-            "-t", f"{duration:.3f}",
-            "-movflags", "+faststart",
-            "-metadata", f"title={timeline.get('title') or project.title}",
-            str(staged),
-        ]
+        if job.chunks:
+            bitstream = work / "video.h264"
+            with bitstream.open("wb") as out:
+                for seq in sorted(job.chunks):
+                    out.write(job.chunks[seq].read_bytes())
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-fflags", "+genpts", "-r", str(scene.fps), "-f", "h264", "-i", str(bitstream),
+                "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(wav),
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
+                "-t", f"{duration:.3f}",
+                "-movflags", "+faststart",
+                "-metadata", f"title={timeline.get('title') or project.title}",
+                str(staged),
+            ]
+        elif job.frames:
+            expected = max(1, int(duration * scene.fps + 0.5))
+            if len(job.frames) != expected or sorted(job.frames) != list(range(expected)):
+                raise MvRenderError(f"MV renderer returned {len(job.frames)} of {expected} PNG frames")
+            cmd = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-framerate", str(scene.fps), "-i", str(work / "frame_%06d.png"),
+                "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(wav),
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "medium", "-crf", "18",
+                "-c:a", "aac", "-b:a", "320k",
+                "-t", f"{duration:.3f}",
+                "-movflags", "+faststart",
+                "-metadata", f"title={timeline.get('title') or project.title}",
+                str(staged),
+            ]
+        else:
+            raise MvRenderError("MV renderer produced no video data")
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, **subprocess_no_window_kwargs())
         except (OSError, subprocess.TimeoutExpired) as exc:

@@ -16,6 +16,7 @@ interface JobSpec {
   duration: number
   times?: number[]
   bitrate: number
+  forceFrameFallback?: boolean
 }
 
 const job = new URLSearchParams(location.search).get('job') || ''
@@ -34,31 +35,42 @@ function report(error: unknown) {
 window.addEventListener('error', e => report(e.error ?? e.message))
 window.addEventListener('unhandledrejection', e => report(e.reason))
 
-function avcCodec(width: number, height: number, fps: number): string {
+function avcCodec(width: number, height: number, fps: number): string[] {
   const mbps = (Math.ceil(width / 16) * Math.ceil(height / 16)) * fps
-  if (mbps <= 245760) return 'avc1.640028' // level 4.0: 1080p30
-  if (mbps <= 522240) return 'avc1.64002a' // level 4.2: 1080p60
-  if (mbps <= 983040) return 'avc1.640033' // level 5.1: 1440p60 / 2160p30
-  return 'avc1.640034' // level 5.2
+  const level =
+    mbps <= 245760 ? '28' // level 4.0: 1080p30
+    : mbps <= 522240 ? '2a' // level 4.2: 1080p60
+    : mbps <= 983040 ? '33' // level 5.1: 1440p60 / 2160p30
+    : '34' // level 5.2
+  // High Profile, Main Profile, Constrained Baseline, Baseline — first supported wins.
+  return [`avc1.6400${level}`, `avc1.4d40${level}`, `avc1.42e0${level}`, `avc1.4200${level}`]
 }
 
-async function pickEncoderConfig(spec: JobSpec): Promise<VideoEncoderConfig> {
-  const codec = avcCodec(spec.width, spec.height, spec.fps)
+async function pickEncoderConfig(spec: JobSpec): Promise<VideoEncoderConfig | null> {
+  if (spec.forceFrameFallback === true) return null
+  if (typeof VideoEncoder === 'undefined') return null
+  const codecs = avcCodec(spec.width, spec.height, spec.fps)
   for (const hardwareAcceleration of ['prefer-hardware', 'no-preference', 'prefer-software'] as const) {
-    const config: VideoEncoderConfig = {
-      codec,
-      width: spec.width,
-      height: spec.height,
-      bitrate: spec.bitrate,
-      framerate: spec.fps,
-      hardwareAcceleration,
-      latencyMode: 'quality',
-      avc: { format: 'annexb' },
+    for (const codec of codecs) {
+      const config: VideoEncoderConfig = {
+        codec,
+        width: spec.width,
+        height: spec.height,
+        bitrate: spec.bitrate,
+        framerate: spec.fps,
+        hardwareAcceleration,
+        latencyMode: 'quality',
+        avc: { format: 'annexb' },
+      }
+      try {
+        const support = await VideoEncoder.isConfigSupported(config)
+        if (support.supported) return config
+      } catch {
+        // Some Chromium builds reject unknown AVC profiles outright; try the next candidate.
+      }
     }
-    const support = await VideoEncoder.isConfigSupported(config)
-    if (support.supported) return config
   }
-  throw new Error(`H.264 encoding is not supported for ${spec.width}x${spec.height}@${spec.fps}`)
+  return null
 }
 
 async function run() {
@@ -81,7 +93,22 @@ async function run() {
     return
   }
 
+  const total = Math.max(1, Math.round(spec.duration * spec.fps))
+  const started = performance.now()
   const config = await pickEncoderConfig(spec)
+  if (!config) {
+    // Tier 2: no WebCodecs H.264 encoder (e.g. open-source Chromium) — stream PNG frames to FFmpeg/libx264.
+    for (let i = 0; i < total; i++) {
+      const t = spec.start + i / spec.fps
+      await renderer.prepare(t)
+      renderer.render(t, i)
+      const blob: Blob = await new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'))
+      await post(`frame/${i}`, blob, 'image/png')
+      if (i % 15 === 0) void fetch(`${base}/progress`, { method: 'POST', body: JSON.stringify({ frame: i, total }), headers: { 'Content-Type': 'application/json' } })
+    }
+    await post('done', JSON.stringify({ frames: total, encoding: 'png_frames', ms: performance.now() - started }), 'application/json')
+    return
+  }
   const pending: Uint8Array[] = []
   let pendingBytes = 0
   let seq = 0
@@ -110,8 +137,6 @@ async function run() {
     },
   })
   encoder.configure(config)
-  const total = Math.max(1, Math.round(spec.duration * spec.fps))
-  const started = performance.now()
   const gop = Math.round(spec.fps * 2)
   for (let i = 0; i < total; i++) {
     if (encodeError) throw encodeError

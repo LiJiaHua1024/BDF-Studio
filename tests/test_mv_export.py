@@ -153,6 +153,66 @@ def test_export_mv_video_real_h264_aac_and_av_sync(tmp_path):
     assert abs(float(video["duration"]) - float(audio["duration"])) <= 1.0 / 24.0 + 0.005
 
 
+@pytest.mark.skipif(not _has_renderer_runtime(), reason="requires built frontend/dist, Chromium-family browser, and ffmpeg/ffprobe")
+def test_export_mv_video_png_frame_fallback_encodes_h264_aac(tmp_path, monkeypatch):
+    monkeypatch.setenv("BDF_STUDIO_MV_FORCE_FRAME_FALLBACK", "1")
+    captured: dict = {}
+    real_run = mv_video._run_browser_job_with_assets
+
+    def spy(spec, files, urls, workdir, **kwargs):
+        job = real_run(spec, files, urls, workdir, **kwargs)
+        captured["spec"] = dict(spec)
+        captured["result"] = job.result
+        captured["chunks"] = len(job.chunks)
+        captured["frames"] = len(job.frames)
+        return job
+
+    monkeypatch.setattr(mv_video, "_run_browser_job_with_assets", spy)
+    project = _sample_project()
+    wav = _sample_wav(tmp_path / "master.wav", seconds=4.0)
+    out_mp4 = tmp_path / "mv_720p_fallback.mp4"
+    scene = MvScene(archetype="kinetic", aspect="16:9", resolution="720p", fps=24, seed=7, palette="paper")
+
+    result = export_mv_video(
+        project,
+        out_mp4,
+        master_wav=wav,
+        scene=scene,
+        start_seconds=0.0,
+        duration_seconds=3.0,
+    )
+    assert result == out_mp4 and out_mp4.is_file() and out_mp4.stat().st_size > 10_000
+    assert captured["spec"]["forceFrameFallback"] is True
+    assert captured["chunks"] == 0 and captured["frames"] == 72
+    assert captured["result"]["encoding"] == "png_frames"
+
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(out_mp4)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    streams = json.loads(probe.stdout)["streams"]
+    video = next(s for s in streams if s["codec_type"] == "video")
+    audio = next(s for s in streams if s["codec_type"] == "audio")
+    assert video["codec_name"] == "h264"
+    assert audio["codec_name"] == "aac"
+    assert video["pix_fmt"] == "yuv420p"
+    assert (video["width"], video["height"]) == (1280, 720)
+    assert abs(float(video["duration"]) - float(audio["duration"])) <= 1.0 / 24.0 + 0.005
+
+    frame_png = tmp_path / "fallback_frame.png"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", "1.0", "-i", str(out_mp4), "-frames:v", "1", str(frame_png)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    with Image.open(frame_png) as img:
+        pixels = np.asarray(img.convert("RGB"))
+    assert int(pixels.max()) - int(pixels.min()) > 30  # non-black frame
+
+
 def test_browser_launch_args_disable_sandbox_on_linux_only(tmp_path):
     linux = mv_video._browser_launch_args(
         Path("/usr/bin/chromium"),
@@ -343,3 +403,78 @@ def test_browser_job_retries_once_with_software_gl_when_webgl2_unavailable(tmp_p
     job = mv_video._run_browser_job({"width": 640, "height": 360}, {}, workdir, idle_timeout=5.0)
     assert job.result == {"ok": True}
     assert software_flags == [True]
+
+def test_browser_job_accepts_png_frame_uploads_and_cleanup_removes_them(tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "mv-render.html").write_text("<!doctype html>", encoding="utf-8")
+    monkeypatch.setattr(mv_video, "frontend_dist_dir", lambda: dist)
+    fake_browser = tmp_path / "chromium"
+    fake_browser.write_text("", encoding="utf-8")
+    monkeypatch.setattr(mv_video, "find_browser", lambda: fake_browser)
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    payload = b"\x89PNG\r\n\x1a\nframe-bytes"
+
+    class _FramePostingProc:
+        pid = 424244
+        returncode = 0
+
+        def __init__(self, args, **kwargs):
+            parsed = urllib.parse.urlsplit(args[-1])
+            token = urllib.parse.parse_qs(parsed.query)["job"][0]
+            base = f"http://127.0.0.1:{parsed.port}/job/{token}"
+            for path, data in (("frame/3", payload), ("done", b'{"frames": 4, "encoding": "png_frames"}')):
+                request = urllib.request.Request(f"{base}/{path}", data=data, method="POST")
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    response.read()
+
+        def poll(self):
+            return 0
+
+        def kill(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(mv_video.subprocess, "Popen", lambda args, **kwargs: _FramePostingProc(args, **kwargs))
+    job = mv_video._run_browser_job({"width": 640, "height": 360}, {}, workdir, idle_timeout=5.0)
+    assert job.result == {"frames": 4, "encoding": "png_frames"}
+    assert job.frames == {3: workdir / "frame_000003.png"}
+    assert (workdir / "frame_000003.png").read_bytes() == payload
+
+    keep = workdir / "master.wav"
+    keep.write_bytes(b"input")
+    (workdir / "still_0000.png").write_bytes(b"still")
+    (workdir / "chunk_000000.h264").write_bytes(b"chunk")
+    mv_video._clear_render_fragments(workdir)
+    assert keep.is_file()
+    assert not list(workdir.glob("frame_*.png"))
+    assert not list(workdir.glob("still_*.png"))
+    assert not list(workdir.glob("chunk_*.h264"))
+
+
+def test_export_mv_video_rejects_incomplete_png_frame_sequence(tmp_path, monkeypatch):
+    project = _sample_project()
+    wav = _sample_wav(tmp_path / "master.wav", seconds=4.0)
+    frame = tmp_path / "frame_000000.png"
+    frame.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    class _PartialJob:
+        chunks: dict = {}
+        frames = {0: frame}
+
+    monkeypatch.delenv("BDF_STUDIO_MV_FORCE_FRAME_FALLBACK", raising=False)
+    monkeypatch.setattr(mv_video, "_run_browser_job_with_assets", lambda *a, **k: _PartialJob())
+    scene = MvScene(archetype="kinetic", aspect="16:9", resolution="720p", fps=24, seed=7, palette="paper")
+    with pytest.raises(MvRenderError, match="PNG frames"):
+        export_mv_video(
+            project,
+            tmp_path / "mv.mp4",
+            master_wav=wav,
+            scene=scene,
+            start_seconds=0.0,
+            duration_seconds=1.0,
+        )
+
