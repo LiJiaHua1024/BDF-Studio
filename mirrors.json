@@ -1,58 +1,54 @@
 {
   "schema_version": 1,
-  "updated_at": "2027-01-02T02:28:18Z",
-  "checked_asset_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.1.1/BDFStudio-Setup-x64.exe",
+  "updated_at": "2027-01-02T10:28:08Z",
+  "checked_asset_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.0/BDFStudio-Setup-x64.exe",
   "github_proxies": [
     "https://gh-proxy.com/{url}",
     "https://gh-proxy.org/{url}",
-    "https://gh.ddlc.top/{url}",
     "https://gh.geekertao.top/{url}",
-    "https://ghproxy.net/{url}",
-    "https://ghfile.geekertao.top/{url}"
+    "https://ghproxy.net/{url}"
   ],
   "mirrors": [
     {
       "name": "gh-proxy.com",
       "template": "https://gh-proxy.com/{url}",
       "supports_range": true,
-      "latency_ms": 207
+      "latency_ms": 172
     },
     {
       "name": "gh-proxy.org",
       "template": "https://gh-proxy.org/{url}",
       "supports_range": true,
-      "latency_ms": 301
-    },
-    {
-      "name": "gh.ddlc.top",
-      "template": "https://gh.ddlc.top/{url}",
-      "supports_range": true,
-      "latency_ms": 422
+      "latency_ms": 502
     },
     {
       "name": "gh.geekertao.top",
       "template": "https://gh.geekertao.top/{url}",
       "supports_range": true,
-      "latency_ms": 435
+      "latency_ms": 961
     },
     {
       "name": "ghproxy.net",
       "template": "https://ghproxy.net/{url}",
       "supports_range": true,
-      "latency_ms": 738
-    },
-    {
-      "name": "ghfile.geekertao.top",
-      "template": "https://ghfile.geekertao.top/{url}",
-      "supports_range": true,
-      "latency_ms": 1515
+      "latency_ms": 1108
     }
   ],
   "unavailable": [
     {
+      "name": "gh.ddlc.top",
+      "template": "https://gh.ddlc.top/{url}",
+      "reason": "http_429"
+    },
+    {
       "name": "ghfast.top",
       "template": "https://ghfast.top/{url}",
       "reason": "[Errno -2] Name or service not known"
+    },
+    {
+      "name": "ghfile.geekertao.top",
+      "template": "https://ghfile.geekertao.top/{url}",
+      "reason": "http_429"
     },
     {
       "name": "github.dpik.top",
