@@ -5012,6 +5012,19 @@ export default function App() {
     }
   }, [])
 
+  useEffect(() => {
+    if (isTauriDesktop()) return
+    const warnUnsavedBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!desktopHasUnsavedChanges()) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warnUnsavedBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', warnUnsavedBeforeUnload)
+    }
+  }, [desktopHasUnsavedChanges])
+
 
   useEffect(() => {
     const warmOutput = () => { playbackContext() }

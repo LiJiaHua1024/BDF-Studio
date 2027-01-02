@@ -43,3 +43,16 @@ test('FlashScorePanel reports open dirty drafts to App close guard', () => {
   assert.match(app, /if \(flashDraftDirtyRef\.current\)/)
   assert.match(app, /disabled=\{closePrompt\.busy \|\| closePrompt\.dirtySubWindows\.length > 0 \|\| flashDraftDirty\}/)
 })
+
+test('browser mode warns via beforeunload when unsaved changes exist in main or subwindow', () => {
+  const app = readFileSync(join(srcDir, 'App.tsx'), 'utf-8')
+  const sub = readFileSync(join(srcDir, 'components/SubWindowApp.tsx'), 'utf-8')
+  assert.match(
+    app,
+    /if \(isTauriDesktop\(\)\) return\s*const warnUnsavedBeforeUnload = \(event: BeforeUnloadEvent\) => \{\s*if \(!desktopHasUnsavedChanges\(\)\) return\s*event\.preventDefault\(\)\s*event\.returnValue = ''\s*\}\s*window\.addEventListener\('beforeunload', warnUnsavedBeforeUnload\)/,
+  )
+  assert.match(
+    sub,
+    /if \(isTauriDesktop\(\)\) return\s*const warnUnsavedBeforeUnload = \(event: BeforeUnloadEvent\) => \{\s*if \(!subwindowHasUnsavedChanges\(\)\) return\s*event\.preventDefault\(\)\s*event\.returnValue = ''\s*\}\s*window\.addEventListener\('beforeunload', warnUnsavedBeforeUnload\)/,
+  )
+})

@@ -1273,6 +1273,19 @@ export default function SubWindowApp(props: Props) {
     }
   }, [finishSubWindowClose, subwindowHasUnsavedChanges])
 
+  useEffect(() => {
+    if (isTauriDesktop()) return
+    const warnUnsavedBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!subwindowHasUnsavedChanges()) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warnUnsavedBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', warnUnsavedBeforeUnload)
+    }
+  }, [subwindowHasUnsavedChanges])
+
   const closeCurrentWindow = useCallback(() => {
     if (isTauriDesktop()) {
       void closeCurrentDesktopWindow()
