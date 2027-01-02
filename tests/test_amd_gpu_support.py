@@ -136,6 +136,8 @@ def _make_fake_models_for_diag(root: Path, data: Path) -> None:
 
 
 def _stub_ready_host(monkeypatch) -> None:
+    monkeypatch.delenv("BDF_STUDIO_CI_SYNTH_FIXTURE", raising=False)
+    monkeypatch.delenv("bdf_studio_ci_synth_fixture", raising=False)
     monkeypatch.setattr(diag, "is_windows", lambda: True)
     monkeypatch.setattr(diag, "find_nvidia_smi", lambda: None)
     monkeypatch.setattr(diag, "query_cuda_visible_nvidia_gpu", lambda: None)

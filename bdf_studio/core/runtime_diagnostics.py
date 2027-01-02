@@ -902,7 +902,7 @@ def _collect_diffsinger_status(
             "onnxruntime_providers": ort_info["providers"],
             "onnxruntime_gpu_ready": ort_info["gpu_ready"],
             "onnxruntime_package_conflict": ort_info["package_conflict"],
-            "active_backend": ort_info["active_backend"],
+            "active_backend": ort_info.get("active_backend", "cpu"),
             "warning": ort_warning,
             "voicebanks": [
                 {"id": vb.id, "name": vb.name, "languages": list(vb.languages), "ready": vb.ready}
@@ -921,7 +921,7 @@ def _collect_diffsinger_status(
             "onnxruntime_providers": ort_info["providers"],
             "onnxruntime_gpu_ready": ort_info["gpu_ready"],
             "onnxruntime_package_conflict": ort_info["package_conflict"],
-            "active_backend": ort_info["active_backend"],
+            "active_backend": ort_info.get("active_backend", "cpu"),
             "warning": ort_warning,
             "voicebanks": [],
             "vocoders": [],

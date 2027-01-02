@@ -241,7 +241,7 @@ def test_windows_vc_redist_runtime_diagnostic_and_warning(tmp_path, monkeypatch)
     monkeypatch.setattr(
         runtime_diagnostics,
         "_collect_models_status",
-        lambda root, data, cuda_capable=False: [
+        lambda root, data, **_kw: [
             {"id": "soulx_singer", "name": "SoulX-Singer", "status": "ready"},
             {"id": "acestep_15", "name": "ACE-Step 1.5", "status": "ready"},
             {"id": "demucs", "name": "Demucs", "status": "ready"},
@@ -250,7 +250,7 @@ def test_windows_vc_redist_runtime_diagnostic_and_warning(tmp_path, monkeypatch)
     monkeypatch.setattr(
         runtime_diagnostics,
         "_collect_diffsinger_status",
-        lambda data, cuda_capable=False: SimpleNamespace().__dict__,
+        lambda data, **_kw: SimpleNamespace().__dict__,
     )
     diag = runtime_diagnostics.collect_runtime_diagnostics(tmp_path, tmp_path / "data")
     assert diag["vc_redist"]["status"] == "missing"

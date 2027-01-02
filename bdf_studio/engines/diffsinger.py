@@ -149,24 +149,25 @@ def preload_ort_cuda_libraries(*, force: bool = False) -> list[str]:
         return added
 
 
-def _detect_ort_dists() -> tuple[bool, bool, bool]:
-    """Return ``(has_cpu_dist, has_gpu_dist, has_dml_dist)`` from package metadata."""
-    def _has_dist(name: str) -> bool:
-        try:
-            importlib.metadata.version(name)
-            return True
-        except importlib.metadata.PackageNotFoundError:
-            return False
-        except Exception:
-            return False
-
-    return _has_dist("onnxruntime"), _has_dist("onnxruntime-gpu"), _has_dist("onnxruntime-directml")
+def _has_ort_dist(name: str) -> bool:
+    try:
+        importlib.metadata.version(name)
+        return True
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    except Exception:
+        return False
 
 
 def _detect_ort_package_conflict() -> tuple[bool, bool]:
     """Return ``(has_cpu_dist, has_gpu_dist)`` from package metadata."""
-    has_cpu, has_gpu, _has_dml = _detect_ort_dists()
-    return has_cpu, has_gpu
+    return _has_ort_dist("onnxruntime"), _has_ort_dist("onnxruntime-gpu")
+
+
+def _detect_ort_dists() -> tuple[bool, bool, bool]:
+    """Return ``(has_cpu_dist, has_gpu_dist, has_dml_dist)`` from package metadata."""
+    has_cpu, has_gpu = _detect_ort_package_conflict()
+    return has_cpu, has_gpu, _has_ort_dist("onnxruntime-directml")
 
 
 def resolve_diffsinger_quality_steps(

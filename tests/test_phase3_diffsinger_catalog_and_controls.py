@@ -245,6 +245,8 @@ def test_diffsinger_gpu_providers_directml_options_and_cpu_fallback(tmp_path, mo
     engine = DiffSingerEngine(lib, vram=vram)
 
     monkeypatch.setattr(ds_mod.ort, "get_available_providers", lambda: ["CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"])
+    monkeypatch.setattr(ds_mod, "has_hardware_directml_adapter", lambda: True)
+    monkeypatch.setattr(ds_mod, "preferred_directml_device_id", lambda: None)
     monkeypatch.delenv("BDF_STUDIO_DIFFSINGER_CPU", raising=False)
     monkeypatch.delenv("BDF_STUDIO_DIFFSINGER_CPU", raising=False)
     monkeypatch.setenv("BDF_STUDIO_DIFFSINGER_PROVIDER", "auto")
