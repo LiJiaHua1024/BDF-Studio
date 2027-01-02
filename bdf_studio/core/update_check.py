@@ -1,6 +1,7 @@
 """Non-blocking release update checker, mirror racer, and resumable multi-part downloader."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -8,8 +9,9 @@ import re
 import shutil
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -153,9 +155,55 @@ def _validate_https_url(url: str) -> str | None:
         return None
     parsed = urlparse(cleaned)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme.lower() != "https" or not host or host in {"localhost", "127.0.0.1", "::1"}:
+    if parsed.scheme.lower() != "https" or not host or host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
         return None
     return cleaned
+
+
+@contextmanager
+def _stream_validated_get(
+    client: httpx.Client,
+    url: str,
+    *,
+    headers: dict[str, str],
+    max_redirects: int = _MAX_RELEASE_REDIRECTS,
+) -> Iterator[httpx.Response]:
+    """Stream a GET request with manual redirect validation so redirects never downgrade to HTTP or hit loopback."""
+    current_url = str(url or "").strip()
+    if not current_url:
+        raise ValueError("Untrusted download URL")
+    initial_parsed = urlparse(current_url)
+    initial_host = (initial_parsed.hostname or "").lower()
+    is_local_test_origin = (
+        initial_parsed.scheme.lower() == "http"
+        and initial_host in {"127.0.0.1", "localhost", "::1"}
+    )
+    if not is_local_test_origin:
+        validated = _validate_https_url(current_url)
+        if not validated:
+            raise ValueError("Untrusted download URL")
+        current_url = validated
+    for _ in range(max_redirects + 1):
+        with client.stream("GET", current_url, headers=headers) as resp:
+            if resp.status_code in {301, 302, 303, 307, 308}:
+                location = resp.headers.get("location")
+                if not location:
+                    raise ValueError("HTTP redirect missing Location header")
+                resolved = urljoin(current_url, location)
+                if is_local_test_origin:
+                    rp = urlparse(resolved)
+                    if rp.scheme.lower() != "http" or (rp.hostname or "").lower() != initial_host or rp.port != initial_parsed.port:
+                        raise ValueError("Untrusted redirect target URL")
+                    current_url = resolved
+                else:
+                    next_url = _validate_https_url(resolved)
+                    if not next_url:
+                        raise ValueError("Untrusted redirect target URL")
+                    current_url = next_url
+                continue
+            yield resp
+            return
+    raise ValueError("Download exceeded maximum redirects")
 
 
 def _sanitize_html_release_url(raw_url: str | None) -> str:
@@ -193,14 +241,18 @@ def _parse_sha256sums(text: str, target_filename: str) -> str | None:
     return None
 
 
-def _compute_file_sha256(path: Path) -> str:
+def _compute_file_sha256(path: Path, *, cancel_event: threading.Event | None = None) -> str | None:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         while True:
+            if cancel_event is not None and cancel_event.is_set():
+                return None
             chunk = handle.read(1024 * 1024)
             if not chunk:
                 break
             digest.update(chunk)
+    if cancel_event is not None and cancel_event.is_set():
+        return None
     return digest.hexdigest().lower()
 
 
@@ -301,6 +353,8 @@ def _fetch_latest_metadata_multi(
                 )
                 parsed = json.loads(raw.decode("utf-8"))
                 if isinstance(parsed, dict) and (parsed.get("version") or parsed.get("tag_name")):
+                    # Validate schema and prerelease/draft constraints before accepting this channel.
+                    _extract_release_record(parsed)
                     parsed.setdefault("_source", url)
                     return parsed
             except Exception as exc:
@@ -323,10 +377,7 @@ def _fetch_latest_metadata_multi(
         payload = json.loads(raw.decode("utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("GitHub Releases API returned a non-object payload")
-        etag = hdrs.get("etag")
-        if etag:
-            etag_cache[api_url] = (etag, dict(payload))
-        # Best-effort fetch SHA256SUMS.txt if present in release assets.
+        # Best-effort fetch SHA256SUMS.txt BEFORE caching ETag snapshot so 304 hits preserve checksums.
         assets = payload.get("assets")
         if isinstance(assets, list):
             for asset in assets:
@@ -345,6 +396,9 @@ def _fetch_latest_metadata_multi(
                         except Exception:
                             pass
                     break
+        etag = hdrs.get("etag")
+        if etag:
+            etag_cache[api_url] = (etag, dict(payload))
         return payload
     except Exception as exc:
         errors.append(f"{api_url}: {exc}")
@@ -492,7 +546,27 @@ def build_candidate_download_urls(
     return official_entries + mirror_entries
 
 
+_CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
+
+
+def _parse_content_range(header_value: str | None) -> tuple[int, int, int | None] | None:
+    text = str(header_value or "").strip()
+    match = _CONTENT_RANGE_RE.match(text)
+    if not match:
+        return None
+    start = int(match.group(1))
+    end = int(match.group(2))
+    total_raw = match.group(3)
+    total = int(total_raw) if total_raw.isdigit() and int(total_raw) > 0 else None
+    if start > end or (total is not None and end >= total):
+        return None
+    return (start, end, total)
+
+
 def _parse_content_range_total(header_value: str | None) -> int | None:
+    parsed = _parse_content_range(header_value)
+    if parsed is not None:
+        return parsed[2]
     text = str(header_value or "").strip()
     if "/" not in text:
         return None
@@ -505,8 +579,12 @@ def _probe_single_source(
     *,
     timeout: float = _PROBE_TIMEOUT_SECONDS,
     require_mz: bool = True,
+    expected_size: int = 0,
+    stop_event: threading.Event | None = None,
 ) -> dict[str, Any] | None:
-    """Probe one candidate URL with a tiny ranged GET to verify reachability, PE header, and speed."""
+    """Probe one candidate URL with a tiny ranged GET to verify reachability, PE header, size, and speed."""
+    if stop_event is not None and stop_event.is_set():
+        return None
     url = candidate["url"]
     started = time.monotonic()
     try:
@@ -514,31 +592,39 @@ def _probe_single_source(
             "User-Agent": USER_AGENT,
             "Range": f"bytes=0-{_PROBE_BYTES - 1}",
         }
-        with httpx.Client(timeout=timeout, follow_redirects=True, trust_env=True) as client:
-            with client.stream("GET", url, headers=headers) as resp:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=True) as client:
+            with _stream_validated_get(client, url, headers=headers) as resp:
                 if resp.status_code not in {200, 206}:
                     return None
                 ctype = str(resp.headers.get("content-type") or "").lower()
                 if "text/html" in ctype or "application/json" in ctype:
                     return None
+                cr = _parse_content_range(resp.headers.get("content-range")) if resp.status_code == 206 else None
+                if resp.status_code == 206 and (cr is None or cr[0] != 0):
+                    return None
                 buf = bytearray()
                 for chunk in resp.iter_bytes(chunk_size=16 * 1024):
+                    if stop_event is not None and stop_event.is_set():
+                        return None
                     buf.extend(chunk)
-                    if len(buf) >= _PROBE_BYTES:
+                    if len(buf) >= _PROBE_BYTES or (time.monotonic() - started) > timeout:
                         break
                 if len(buf) < 2:
                     return None
                 if require_mz and bytes(buf[:2]) != b"MZ":
                     return None
                 elapsed = max(0.01, time.monotonic() - started)
-                supports_range = resp.status_code == 206 or "bytes" in str(resp.headers.get("accept-ranges") or "").lower()
-                total_size = _parse_content_range_total(resp.headers.get("content-range"))
+                supports_range = resp.status_code == 206 and cr is not None and cr[0] == 0
+                total_size = cr[2] if cr is not None else _parse_content_range_total(resp.headers.get("content-range"))
                 if total_size is None and resp.status_code == 200:
                     cl = str(resp.headers.get("content-length") or "").strip()
                     if cl.isdigit() and int(cl) > 0:
                         total_size = int(cl)
+                if expected_size > 0 and total_size is not None and total_size != expected_size:
+                    return None
                 return {
-                    "url": str(resp.url),
+                    # Keep the original URL so retries/redirects re-resolve fresh signed CDN URLs.
+                    "url": url,
                     "origin_url": url,
                     "label": candidate["label"],
                     "kind": candidate["kind"],
@@ -557,22 +643,44 @@ def race_download_sources(
     timeout: float = _PROBE_TIMEOUT_SECONDS,
     require_mz: bool = True,
     probe_fn: Callable[[dict[str, str]], dict[str, Any] | None] | None = None,
+    expected_size: int = 0,
+    stop_event: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
     """Concurrently probe candidate sources and return valid ones ordered fastest-first."""
-    if not candidates:
+    if not candidates or (stop_event is not None and stop_event.is_set()):
         return []
-    fn = probe_fn or (lambda c: _probe_single_source(c, timeout=timeout, require_mz=require_mz))
+    fn = probe_fn or (
+        lambda c: _probe_single_source(
+            c,
+            timeout=timeout,
+            require_mz=require_mz,
+            expected_size=expected_size,
+            stop_event=stop_event,
+        )
+    )
+    # Schedule official sources alongside top mirrors so slow proxies cannot starve direct GitHub.
+    official = [cand for cand in candidates if cand.get("kind") == "official"]
+    others = [cand for cand in candidates if cand.get("kind") != "official"]
+    scheduled = official + others
     results: list[dict[str, Any]] = []
-    max_workers = min(8, len(candidates))
-    with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="bdf-upd-probe") as pool:
-        futures = [pool.submit(fn, cand) for cand in candidates]
-        for fut in as_completed(futures, timeout=timeout + 1.5):
-            try:
-                res = fut.result()
-                if res is not None:
-                    results.append(res)
-            except Exception:
-                continue
+    max_workers = min(12, len(scheduled))
+    pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="bdf-upd-probe")
+    try:
+        futures = [pool.submit(fn, cand) for cand in scheduled]
+        try:
+            for fut in as_completed(futures, timeout=timeout + 1.5):
+                if stop_event is not None and stop_event.is_set():
+                    break
+                try:
+                    res = fut.result()
+                    if res is not None:
+                        results.append(res)
+                except Exception:
+                    continue
+        except TimeoutError:
+            pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     results.sort(key=lambda item: float(item.get("speed_bps") or 0.0), reverse=True)
     return results
 
@@ -583,6 +691,7 @@ def _default_download_state() -> dict[str, Any]:
         "version": None,
         "file_name": None,
         "file_path": None,
+        "expected_sha256": None,
         "downloaded_bytes": 0,
         "total_bytes": 0,
         "speed_bps": 0.0,
@@ -633,6 +742,7 @@ class GitHubUpdateChecker:
         self._pause_event = threading.Event()
         self._cancel_event = threading.Event()
         self._download_thread: threading.Thread | None = None
+        self._download_generation: int = 0
 
         persisted = self._load_settings()
         self._settings: dict[str, Any] = {
@@ -745,6 +855,7 @@ class GitHubUpdateChecker:
             snap["cache_dir"] = str(self.cache_dir) if self.cache_dir is not None else None
             dl = dict(self._download)
             dl["file_path"] = None  # Avoid leaking raw filesystem path unless explicitly prepared.
+            dl.pop("expected_sha256", None)
             dl["has_cached_installer"] = bool(
                 self._download.get("status") == "ready"
                 and self._download.get("file_path")
@@ -824,31 +935,60 @@ class GitHubUpdateChecker:
     def _finish_check(self, updates: dict[str, Any], *, record_persisted_time: bool = False) -> None:
         now = time.time()
         with self._lock:
-            self._state.update(updates)
-            self._state["checked_at"] = now
-            self._state["current_version"] = self.current_version
-            if record_persisted_time:
-                self._settings["last_checked_at"] = now
-                self._save_settings()
-            # If the discovered version is already cached and verified on disk, restore ready state.
+            dl_status = self._download.get("status")
+            has_preserved_download = dl_status in {"probing", "downloading", "paused", "verifying", "ready"}
+            if (
+                updates.get("status") == "unavailable"
+                and has_preserved_download
+                and self._state.get("latest_version")
+            ):
+                # Keep discovered release metadata & SHA-256 intact so an offline check failure
+                # never wipes out an in-progress or already-verified update installer.
+                self._state["status"] = "update_available"
+                self._state["checked_at"] = now
+                self._state["current_version"] = self.current_version
+                self._state["error"] = updates.get("error")
+            else:
+                self._state.update(updates)
+                self._state["checked_at"] = now
+                self._state["current_version"] = self.current_version
+                if record_persisted_time:
+                    self._settings["last_checked_at"] = now
+                    self._save_settings()
+
             latest = self._state.get("latest_version")
-            sha = self._state.get("asset_sha256")
+            sha = _normalize_sha256(self._state.get("asset_sha256"))
+            # If a newer release supersedes an idle/ready/paused/error download for an older version,
+            # reset download state instead of mismatching the new SHA-256 against the old file.
             if (
                 self._state.get("status") == "update_available"
                 and latest
+                and self._download.get("version")
+                and str(self._download.get("version")) != str(latest)
+                and self._download.get("status") in {"ready", "paused", "error"}
+            ):
+                self._download = _default_download_state()
+
+            # If the discovered version is already cached and verified on disk, restore ready state.
+            # Require a valid SHA-256 from release metadata so unverified files are never promoted.
+            if (
+                self._state.get("status") == "update_available"
+                and latest
+                and sha
                 and self._download.get("status") == "idle"
                 and self.cache_dir is not None
             ):
                 ready_path = self._ready_installer_path(str(latest))
                 if ready_path is not None and ready_path.is_file():
                     try:
-                        if not sha or _compute_file_sha256(ready_path) == sha:
+                        if _compute_file_sha256(ready_path) == sha:
                             size = ready_path.stat().st_size
                             self._download.update({
                                 "status": "ready",
                                 "version": str(latest),
                                 "file_name": ready_path.name,
                                 "file_path": str(ready_path),
+                                "expected_sha256": sha,
                                 "downloaded_bytes": size,
                                 "total_bytes": size,
                                 "speed_bps": 0.0,
@@ -937,28 +1077,30 @@ class GitHubUpdateChecker:
             if not expected_sha:
                 raise RuntimeError("Release metadata is missing the installer SHA-256 checksum")
             if self._download.get("status") in {"probing", "downloading", "verifying"}:
+                if self._pause_event.is_set() and not self._cancel_event.is_set():
+                    self._pause_event.clear()
                 return self.status()
 
             self._pause_event.clear()
             self._cancel_event.clear()
-            self._download.update({
+            self._download_generation += 1
+            generation = self._download_generation
+            expected_size = int(self._state.get("asset_size") or 0)
+            self._download = {
+                **_default_download_state(),
                 "status": "probing",
                 "version": latest_version,
                 "file_name": self._state.get("asset_name") or WINDOWS_SETUP_ASSET_NAME,
-                "error_code": None,
-                "error": None,
-                "speed_bps": 0.0,
-                "eta_seconds": None,
-                "required_bytes": None,
-                "available_bytes": None,
-            })
-            expected_size = int(self._state.get("asset_size") or 0)
+                "expected_sha256": expected_sha,
+                "total_bytes": expected_size,
+            }
             direct_mirrors = list(self._state.get("asset_mirror_urls") or [])
 
         self._publish_update_event()
         worker = threading.Thread(
             target=self._run_download,
             kwargs={
+                "generation": generation,
                 "version": latest_version,
                 "official_url": asset_url,
                 "expected_size": expected_size,
@@ -988,6 +1130,7 @@ class GitHubUpdateChecker:
                 self._cancel_event.set()
                 self._pause_event.set()
             else:
+                self._download_generation += 1
                 self._cleanup_download_files(str(version) if version else None)
                 self._download = _default_download_state()
         self._publish_update_event()
@@ -1009,10 +1152,13 @@ class GitHubUpdateChecker:
         error_code: str,
         message: str,
         *,
+        generation: int | None = None,
         required_bytes: int | None = None,
         available_bytes: int | None = None,
     ) -> None:
         with self._lock:
+            if generation is not None and generation != self._download_generation:
+                return
             self._download.update({
                 "status": "error",
                 "speed_bps": 0.0,
@@ -1024,9 +1170,31 @@ class GitHubUpdateChecker:
             })
         self._publish_update_event()
 
+    def _abort_canceled_download(self, version: str, generation: int) -> None:
+        self._cleanup_download_files(version)
+        with self._lock:
+            if generation != self._download_generation:
+                return
+            self._download = _default_download_state()
+        self._publish_update_event()
+
+    def _replace_with_retry(self, src: Path, dst: Path) -> None:
+        last_err: OSError | None = None
+        for attempt in range(5):
+            try:
+                os.replace(src, dst)
+                return
+            except OSError as exc:
+                last_err = exc
+                if attempt < 4:
+                    time.sleep(0.2 * (attempt + 1))
+        assert last_err is not None
+        raise last_err
+
     def _run_download(
         self,
         *,
+        generation: int,
         version: str,
         official_url: str,
         expected_size: int,
@@ -1041,14 +1209,21 @@ class GitHubUpdateChecker:
             assert ready_path is not None
             if ready_path.is_file():
                 try:
-                    if _compute_file_sha256(ready_path) == expected_sha256:
+                    cached_sha = _compute_file_sha256(ready_path, cancel_event=self._cancel_event)
+                    if self._cancel_event.is_set():
+                        self._abort_canceled_download(version, generation)
+                        return
+                    if cached_sha == expected_sha256:
                         size = ready_path.stat().st_size
                         with self._lock:
+                            if generation != self._download_generation:
+                                return
                             self._download.update({
                                 "status": "ready",
                                 "version": version,
                                 "file_name": ready_path.name,
                                 "file_path": str(ready_path),
+                                "expected_sha256": expected_sha256,
                                 "downloaded_bytes": size,
                                 "total_bytes": size,
                                 "speed_bps": 0.0,
@@ -1063,14 +1238,14 @@ class GitHubUpdateChecker:
                     pass
 
             if self._cancel_event.is_set():
-                self._cleanup_download_files(version)
-                with self._lock:
-                    self._download = _default_download_state()
-                self._publish_update_event()
+                self._abort_canceled_download(version, generation)
                 return
 
             # 1. Fetch mirror templates and race all candidate sources locally.
             templates = self._mirror_fetcher(3.5)
+            if self._cancel_event.is_set():
+                self._abort_canceled_download(version, generation)
+                return
             candidates = build_candidate_download_urls(
                 official_url,
                 mirror_templates=templates,
@@ -1082,28 +1257,32 @@ class GitHubUpdateChecker:
                 timeout=_PROBE_TIMEOUT_SECONDS,
                 require_mz=True,
                 probe_fn=self._source_prober,
+                expected_size=expected_size,
+                stop_event=self._pause_event,
             )
-            if not ranked:
-                self._set_download_error("network_error", "No reachable download source responded")
-                return
-
+            # Check cancel BEFORE checking empty ranked results so canceling during offline probing
+            # returns cleanly to idle instead of surfacing a false "Download interrupted" error.
             if self._cancel_event.is_set():
-                self._cleanup_download_files(version)
-                with self._lock:
-                    self._download = _default_download_state()
-                self._publish_update_event()
+                self._abort_canceled_download(version, generation)
                 return
 
             if self._pause_event.is_set():
                 with self._lock:
+                    if generation != self._download_generation:
+                        return
                     self._download.update({"status": "paused", "speed_bps": 0.0, "eta_seconds": None})
                 self._publish_update_event()
                 return
 
+            if not ranked:
+                self._set_download_error("network_error", "No reachable download source responded", generation=generation)
+                return
+
             primary = ranked[0]
-            total_bytes = int(primary.get("total_size") or expected_size or 0)
+            # Prefer authoritative release metadata size over proxy headers; fall back only if absent.
+            total_bytes = expected_size if expected_size > 0 else int(primary.get("total_size") or 0)
             if total_bytes <= 0:
-                self._set_download_error("network_error", "Unable to determine installer size")
+                self._set_download_error("network_error", "Unable to determine installer size", generation=generation)
                 return
 
             # 2. Disk space preflight check.
@@ -1116,6 +1295,7 @@ class GitHubUpdateChecker:
                 self._set_download_error(
                     "insufficient_disk_space",
                     f"Insufficient disk space: need {required_bytes} bytes, {free_bytes} bytes free",
+                    generation=generation,
                     required_bytes=required_bytes,
                     available_bytes=free_bytes,
                 )
@@ -1134,6 +1314,8 @@ class GitHubUpdateChecker:
 
             initial_done = sum(seg["offset"] - seg["start"] for seg in segments)
             with self._lock:
+                if generation != self._download_generation:
+                    return
                 self._download.update({
                     "status": "downloading",
                     "version": version,
@@ -1148,6 +1330,7 @@ class GitHubUpdateChecker:
 
             # 4. Run multi-part (or single-stream fallback) download with source failover.
             ok = self._download_segments(
+                generation=generation,
                 part_path=part_path,
                 state_path=state_path,
                 version=version,
@@ -1157,24 +1340,25 @@ class GitHubUpdateChecker:
                 ranked_sources=ranked,
             )
             if self._cancel_event.is_set():
-                self._cleanup_download_files(version)
-                with self._lock:
-                    self._download = _default_download_state()
-                self._publish_update_event()
+                self._abort_canceled_download(version, generation)
                 return
             if self._pause_event.is_set():
                 self._persist_segments(state_path, version, total_bytes, expected_sha256, segments)
                 with self._lock:
+                    if generation != self._download_generation:
+                        return
                     self._download.update({"status": "paused", "speed_bps": 0.0, "eta_seconds": None})
                 self._publish_update_event()
                 return
             if not ok:
                 self._persist_segments(state_path, version, total_bytes, expected_sha256, segments)
-                self._set_download_error("network_error", "Download interrupted; progress saved for resume")
+                self._set_download_error("network_error", "Download interrupted; progress saved for resume", generation=generation)
                 return
 
             # 5. Mandatory SHA-256 verification before promoting to ready.
             with self._lock:
+                if generation != self._download_generation:
+                    return
                 self._download.update({
                     "status": "verifying",
                     "downloaded_bytes": total_bytes,
@@ -1184,27 +1368,38 @@ class GitHubUpdateChecker:
                 })
             self._publish_update_event()
 
-            actual_sha = _compute_file_sha256(part_path)
+            actual_sha = _compute_file_sha256(part_path, cancel_event=self._cancel_event)
+            if self._cancel_event.is_set() or actual_sha is None:
+                self._abort_canceled_download(version, generation)
+                return
             if actual_sha != expected_sha256:
                 self._cleanup_download_files(version)
                 self._set_download_error(
                     "checksum_mismatch",
                     "Installer SHA-256 mismatch; corrupted file removed",
+                    generation=generation,
                 )
                 return
 
-            os.replace(part_path, ready_path)
+            if self._cancel_event.is_set():
+                self._abort_canceled_download(version, generation)
+                return
+
+            self._replace_with_retry(part_path, ready_path)
             try:
                 state_path.unlink(missing_ok=True)
             except OSError:
                 pass
 
             with self._lock:
+                if generation != self._download_generation:
+                    return
                 self._download.update({
                     "status": "ready",
                     "version": version,
                     "file_name": ready_path.name,
                     "file_path": str(ready_path),
+                    "expected_sha256": expected_sha256,
                     "downloaded_bytes": total_bytes,
                     "total_bytes": total_bytes,
                     "speed_bps": 0.0,
@@ -1213,8 +1408,26 @@ class GitHubUpdateChecker:
                     "error": None,
                 })
             self._publish_update_event()
+        except OSError as exc:
+            if self._cancel_event.is_set():
+                self._abort_canceled_download(version, generation)
+                return
+            if exc.errno == errno.ENOSPC:
+                free_bytes = shutil.disk_usage(self.cache_dir).free if self.cache_dir.exists() else 0
+                self._set_download_error(
+                    "insufficient_disk_space",
+                    str(exc)[:240] or "Insufficient disk space",
+                    generation=generation,
+                    required_bytes=expected_size + _DISK_SPACE_BUFFER_BYTES if expected_size > 0 else None,
+                    available_bytes=free_bytes,
+                )
+            else:
+                self._set_download_error("io_error", str(exc)[:240] or "Failed to write update installer to cache", generation=generation)
         except Exception as exc:
-            self._set_download_error("network_error", str(exc)[:240] or "Update download failed")
+            if self._cancel_event.is_set():
+                self._abort_canceled_download(version, generation)
+                return
+            self._set_download_error("network_error", str(exc)[:240] or "Update download failed", generation=generation)
 
     def _load_or_init_segments(
         self,
@@ -1294,6 +1507,7 @@ class GitHubUpdateChecker:
     def _download_segments(
         self,
         *,
+        generation: int,
         part_path: Path,
         state_path: Path,
         version: str,
@@ -1303,25 +1517,27 @@ class GitHubUpdateChecker:
         ranked_sources: list[dict[str, Any]],
     ) -> bool:
         seg_lock = threading.Lock()
+        range_sources = [src for src in ranked_sources if src.get("supports_range")]
         source_index = [0]
         last_publish = [time.monotonic()]
         last_flush = [time.monotonic()]
         speed_window: list[tuple[float, int]] = []
 
-        def _current_source() -> dict[str, Any]:
+        def _current_range_source() -> dict[str, Any]:
             with seg_lock:
-                idx = min(source_index[0], len(ranked_sources) - 1)
-                return ranked_sources[idx]
+                idx = min(source_index[0], len(range_sources) - 1)
+                return range_sources[idx]
 
-        def _advance_source(failed_url: str) -> None:
+        def _advance_range_source(failed_url: str) -> None:
             with seg_lock:
-                if source_index[0] + 1 < len(ranked_sources) and ranked_sources[source_index[0]]["url"] == failed_url:
+                if source_index[0] + 1 < len(range_sources) and range_sources[source_index[0]]["url"] == failed_url:
                     source_index[0] += 1
-                    new_label = ranked_sources[source_index[0]]["label"]
+                    new_label = range_sources[source_index[0]]["label"]
                     with self._lock:
-                        self._download["active_source"] = new_label
+                        if generation == self._download_generation:
+                            self._download["active_source"] = new_label
 
-        def _record_bytes(delta: int) -> None:
+        def _record_bytes(delta: int, active_segments: list[dict[str, int]] = segments) -> None:
             now = time.monotonic()
             should_publish = False
             should_flush = False
@@ -1330,7 +1546,7 @@ class GitHubUpdateChecker:
                 cutoff = now - 2.0
                 while speed_window and speed_window[0][0] < cutoff:
                     speed_window.pop(0)
-                done = sum(seg["offset"] - seg["start"] for seg in segments)
+                done = sum(seg["offset"] - seg["start"] for seg in active_segments)
                 win_bytes = sum(item[1] for item in speed_window)
                 win_span = max(0.25, now - speed_window[0][0]) if speed_window else 1.0
                 speed = win_bytes / win_span
@@ -1342,47 +1558,76 @@ class GitHubUpdateChecker:
                     should_flush = True
             if should_flush:
                 with seg_lock:
-                    seg_copy = [dict(seg) for seg in segments]
+                    seg_copy = [dict(seg) for seg in active_segments]
                 self._persist_segments(state_path, version, total_bytes, expected_sha256, seg_copy)
             if should_publish:
-                eta = int((total_bytes - done) / speed) if speed > 1024 else None
+                remaining_bytes = max(0, total_bytes - done)
+                eta = int(remaining_bytes / speed) if speed > 1024 else None
                 with self._lock:
-                    self._download["downloaded_bytes"] = min(total_bytes, done)
-                    self._download["speed_bps"] = round(speed, 1)
-                    self._download["eta_seconds"] = eta
+                    if generation == self._download_generation:
+                        self._download["downloaded_bytes"] = min(total_bytes, done)
+                        self._download["speed_bps"] = round(speed, 1)
+                        self._download["eta_seconds"] = eta
                 self._publish_update_event()
 
-        if len(segments) == 1 and not ranked_sources[0].get("supports_range"):
-            # Single-stream fallback when server does not support HTTP Range.
-            seg = segments[0]
-            for src in ranked_sources:
+        def _run_single_stream(sources: list[dict[str, Any]]) -> bool:
+            single_segments = [{"start": 0, "end": max(0, total_bytes - 1), "offset": 0}]
+            seg = single_segments[0]
+            with self._lock:
+                if generation == self._download_generation:
+                    self._download["threads"] = 1
+            for src in sources:
                 if self._pause_event.is_set() or self._cancel_event.is_set():
                     return False
                 try:
+                    with seg_lock:
+                        speed_window.clear()
+                        seg["offset"] = 0
                     with self._lock:
-                        self._download["active_source"] = src["label"]
-                    seg["offset"] = 0
-                    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=25.0, write=10.0, pool=10.0), follow_redirects=True, trust_env=True) as client:
-                        with client.stream("GET", src["url"], headers={"User-Agent": USER_AGENT}) as resp:
+                        if generation == self._download_generation:
+                            self._download["active_source"] = src["label"]
+                            self._download["downloaded_bytes"] = 0
+                            self._download["speed_bps"] = 0.0
+                            self._download["eta_seconds"] = None
+                    with httpx.Client(
+                        timeout=httpx.Timeout(connect=10.0, read=25.0, write=10.0, pool=10.0),
+                        follow_redirects=False,
+                        trust_env=True,
+                    ) as client:
+                        with _stream_validated_get(client, src["url"], headers={"User-Agent": USER_AGENT}) as resp:
                             resp.raise_for_status()
+                            ctype = str(resp.headers.get("content-type") or "").lower()
+                            if "text/html" in ctype or "application/json" in ctype:
+                                raise RuntimeError(f"Unexpected content type: {ctype}")
                             with part_path.open("wb") as out:
                                 for chunk in resp.iter_bytes(chunk_size=_DOWNLOAD_CHUNK_BYTES):
                                     if self._pause_event.is_set() or self._cancel_event.is_set():
                                         return False
                                     if not chunk:
                                         continue
-                                    out.write(chunk)
-                                    seg["offset"] += len(chunk)
-                                    _record_bytes(len(chunk))
-                    if seg["offset"] >= total_bytes:
+                                    remaining = total_bytes - seg["offset"]
+                                    if remaining <= 0:
+                                        break
+                                    data = chunk[:remaining]
+                                    out.write(data)
+                                    out.flush()
+                                    seg["offset"] += len(data)
+                                    _record_bytes(len(data), single_segments)
+                                    if seg["offset"] >= total_bytes:
+                                        break
+                    if seg["offset"] == total_bytes:
+                        segments[:] = single_segments
                         return True
                 except Exception:
                     continue
             return False
 
+        if not range_sources or (len(segments) == 1 and not ranked_sources[0].get("supports_range")):
+            return _run_single_stream(ranked_sources)
+
         def _worker(seg: dict[str, int]) -> bool:
             attempts = 0
-            max_attempts = _MAX_PART_RETRIES * max(1, len(ranked_sources))
+            max_attempts = _MAX_PART_RETRIES * max(1, len(range_sources))
             while attempts < max_attempts:
                 if self._pause_event.is_set() or self._cancel_event.is_set():
                     return False
@@ -1391,17 +1636,27 @@ class GitHubUpdateChecker:
                     end = seg["end"]
                 if offset > end:
                     return True
-                src = _current_source()
+                src = _current_range_source()
                 attempts += 1
                 try:
                     headers = {
                         "User-Agent": USER_AGENT,
                         "Range": f"bytes={offset}-{end}",
                     }
-                    with httpx.Client(timeout=httpx.Timeout(connect=10.0, read=25.0, write=10.0, pool=10.0), follow_redirects=True, trust_env=True) as client:
-                        with client.stream("GET", src["url"], headers=headers) as resp:
+                    with httpx.Client(
+                        timeout=httpx.Timeout(connect=10.0, read=25.0, write=10.0, pool=10.0),
+                        follow_redirects=False,
+                        trust_env=True,
+                    ) as client:
+                        with _stream_validated_get(client, src["url"], headers=headers) as resp:
                             if resp.status_code != 206:
                                 raise RuntimeError(f"Expected HTTP 206, got {resp.status_code}")
+                            ctype = str(resp.headers.get("content-type") or "").lower()
+                            if "text/html" in ctype or "application/json" in ctype:
+                                raise RuntimeError(f"Unexpected content type: {ctype}")
+                            cr = _parse_content_range(resp.headers.get("content-range"))
+                            if cr is None or cr[0] != offset:
+                                raise RuntimeError(f"Unexpected Content-Range for offset {offset}")
                             with part_path.open("r+b") as out:
                                 out.seek(offset)
                                 pos = offset
@@ -1415,6 +1670,7 @@ class GitHubUpdateChecker:
                                         break
                                     data = chunk[:remaining]
                                     out.write(data)
+                                    out.flush()
                                     pos += len(data)
                                     with seg_lock:
                                         seg["offset"] = pos
@@ -1422,16 +1678,25 @@ class GitHubUpdateChecker:
                     with seg_lock:
                         if seg["offset"] > end:
                             return True
+                    raise RuntimeError("Truncated HTTP 206 range response")
                 except Exception:
                     if attempts % _MAX_PART_RETRIES == 0:
-                        _advance_source(src["url"])
+                        _advance_range_source(src["url"])
                     time.sleep(min(2.0, 0.4 * (attempts % _MAX_PART_RETRIES + 1)))
             return False
 
         with ThreadPoolExecutor(max_workers=len(segments), thread_name_prefix="bdf-upd-part") as pool:
             futs = [pool.submit(_worker, seg) for seg in segments]
             results = [fut.result() for fut in futs]
-        return all(results)
+        if all(results):
+            return True
+        if self._pause_event.is_set() or self._cancel_event.is_set():
+            return False
+        # All ranged attempts failed; fall back to single-stream download on non-range (or remaining) sources.
+        fallback_sources = [src for src in ranked_sources if not src.get("supports_range")]
+        if fallback_sources:
+            return _run_single_stream(fallback_sources)
+        return False
 
     def prepare_install(self, *, reopen_project_id: str | None = None) -> dict[str, Any]:
         """Re-verify the cached installer SHA-256 and return its path for Tauri launch."""
@@ -1441,8 +1706,12 @@ class GitHubUpdateChecker:
             if self._download.get("status") != "ready" or not self._download.get("file_path"):
                 raise RuntimeError("No verified update installer is ready")
             installer_path = Path(str(self._download["file_path"])).resolve()
-            expected_sha = _normalize_sha256(self._state.get("asset_sha256"))
             version = str(self._download.get("version") or self._state.get("latest_version") or "")
+            expected_sha = _normalize_sha256(self._download.get("expected_sha256"))
+            if not expected_sha and version and version == str(self._state.get("latest_version") or ""):
+                expected_sha = _normalize_sha256(self._state.get("asset_sha256"))
+            if not expected_sha:
+                raise RuntimeError("Release metadata is missing the installer SHA-256 checksum")
             if self.cache_dir is None:
                 raise RuntimeError("Update cache directory is unavailable")
             cache_root = self.cache_dir.resolve()
@@ -1453,16 +1722,18 @@ class GitHubUpdateChecker:
             if not installer_path.is_file():
                 self._download = _default_download_state()
                 raise RuntimeError("Cached installer file no longer exists")
-            if expected_sha and _compute_file_sha256(installer_path) != expected_sha:
+            if _compute_file_sha256(installer_path) != expected_sha:
                 try:
                     installer_path.unlink(missing_ok=True)
                 except OSError:
                     pass
                 self._set_download_error("checksum_mismatch", "Installer SHA-256 verification failed before launch")
                 raise RuntimeError("Installer SHA-256 verification failed before launch")
-            if reopen_project_id and _SAFE_PROJECT_ID_RE.match(reopen_project_id.strip()):
-                self._settings["pending_reopen_project_id"] = reopen_project_id.strip()
-                self._save_settings()
+            cleaned_pid = str(reopen_project_id or "").strip()
+            self._settings["pending_reopen_project_id"] = (
+                cleaned_pid if cleaned_pid and _SAFE_PROJECT_ID_RE.match(cleaned_pid) else None
+            )
+            self._save_settings()
             return {
                 "ok": True,
                 "version": version,

@@ -9,7 +9,7 @@ import { api, importAudioClip, renderFileUrl, uploadFile, uploadVoice, voiceAudi
 import { subscribeServerEvents } from '../eventStream'
 import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import { barForTick, bpmAt, secondsToTicks, tickDurationSeconds, ticksToSeconds } from '../tempo'
-import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, DiffSingerVoicebank, DiffSingerVocoder, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
+import type { ArrangementScoreSelection, BootstrapInstallState, DesktopExportResult, DesktopLocalFile, DiffSingerVoicebank, DiffSingerVocoder, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, SmartMediaCollection, SmartMediaRule, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, VoiceProfile } from '../types'
 import { hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalRenderIsStale } from '../renderFingerprint'
 import { analyzeTrackPitchFit, midiToNoteLabel, pitchComfortBand, resolveEffectiveControlMode } from '../vocalAssist'
 import { classifyRenderFailure, preferredDefaultVoiceForTrack } from '../vocalGuidePreview'
@@ -61,7 +61,9 @@ interface Props {
   onUiZoomChange?(zoom: number): void
   showFlashEntry?: boolean
   loopRange?: { start: number; end: number } | null
-  onOpenUpdateModal?(): void
+  updateState?: SystemUpdateCheckState | null
+  onUpdateStateChange?(state: SystemUpdateCheckState): void
+  onOpenUpdateModal?(latestState?: SystemUpdateCheckState | null): void
 }
 
 function isAudioTargetTrack(track?: Track): boolean {
@@ -4296,6 +4298,8 @@ function RenderPanel(props: Props) {
           onDiagnosticsUpdated={props.onDiagnosticsUpdated}
           uiZoom={props.uiZoom}
           onUiZoomChange={props.onUiZoomChange}
+          updateState={props.updateState}
+          onUpdateStateChange={props.onUpdateStateChange}
           onOpenUpdateModal={props.onOpenUpdateModal}
         />
       )}

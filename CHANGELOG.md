@@ -2,6 +2,31 @@
 
 本文件记录 **BDF Studio** 的主要版本变更。
 
+## [0.2.1] - 2027-01-02
+
+修复应用内自动更新在开始下载后弹窗变空的回归缺陷，并改进设置页更新交互、左下角状态定位、下载续传可靠性与桌面安装退出时序。
+
+### 修复与改进
+
+- **修复应用内更新 SSE 推送解包缺陷**：主界面与设置页订阅 `system_update` 事件流时正确解包 `payload` 并校验状态字段，修复选源结束后更新弹窗版本号、更新日志与操作按钮丢失及左下角版本入口消失的问题；同步补齐断线重连状态恢复与国内镜像偏好键名一致性。
+- **改进设置页更新卡片与左下角锚定布局**：发现新版本后将右侧主操作按钮直接切换为「立即更新」（下载中显示进度与「查看进度」，就绪态显示「立即重启并安装」），并保留轻量重查图标按钮；修复打开右侧检查器抽屉及窄屏/缩放视口下左下角版本与进度指示器偏移到中间 Dock 栏且提示气泡被裁切的问题。
+- **加固更新安装守卫与错误反馈**：未保存更改与后台任务同时存在时，点击「保存并更新」保存完成后会继续进入后台任务中断确认，并拦截 Flash 未保存草稿与子窗口未保存更改；守卫确认失败与下载请求失败独立显示具体错误，避免静默停滞或误报安装器启动失败。
+- **加固下载测速、续传与校验链路**：修复 GitHub API 304 ETag 缓存丢失 `SHA256SUMS.txt` 的问题；强制执行缓存与安装前 SHA-256 校验，离线检查失败时保留已下载就绪的安装包，新版本元数据不再误删旧版本缓存；加固探测超时容错、逐跳 HTTPS 重定向校验、`Content-Range` 偏移校验、写入刷盘与单线程降级，并区分磁盘 IO 错误与网络中断。
+- **修复桌面安装交接与升级清理脚本**：`desktop_launch_update_installer` 改为在停止内嵌 Python 侧车后再释放单实例锁，避免退出窗口期内并发启动冲突；修复 `stop-processes.ps1` 在旧主进程尚未完全退出时跳过父进程 `bdf-studio.exe` 的问题，并在旧版 NSIS 被动迁移路径的 `wpPreparing` 阶段保留原有桌面快捷方式状态。
+
+<details>
+<summary>English Summary</summary>
+
+**BDF Studio v0.2.1** fixes the blank update dialog regression triggered after source selection and hardens the in-app updater UI, downloader reliability, and desktop installer handoff:
+
+- **SSE `system_update` Envelope Unwrapping**: Properly unwraps `EventBus` `{type, time, payload}` envelopes in both the main shell and Setup panel, preventing update state corruption (`v → ` empty dialog and disappearing version trigger) when download progress events arrive; adds reconnect resync and unifies the China mirror storage key.
+- **Setup Update Card & Bottom-Left Anchor Layout**: Replaces the primary "Check again" button with direct state actions ("Update now", "View progress", "Restart and install") while keeping a compact recheck icon button; keeps the bottom-left version/progress trigger anchored at the bottom-left edge when the right inspector drawer is open or in narrow/zoomed viewports without clipping popovers.
+- **Install Guard & Error Handling**: Preserves the active background-task confirmation after saving unsaved edits, checks Flash drafts and dirty subwindows before restarting, surfaces guard and download-start errors without mislabeling them as installer launch failures, and clears stale reopen-project state if launching the installer fails.
+- **Downloader, Mirror Racing & Checksum Hardening**: Preserves `SHA256SUMS.txt` across GitHub API 304 ETag hits, requires non-empty SHA-256 verification before promoting or launching cached installers, preserves ready installers across offline check failures, prevents newer release metadata from deleting older cached installers, and hardens mirror race timeouts, manual HTTPS redirect validation, `Content-Range` offset checks, disk flush ordering, single-stream fallback, and disk I/O error classification.
+- **Desktop Handoff & Installer Cleanup**: Releases the single-instance lock only after stopping the Python sidecar during update restarts, updates `stop-processes.ps1` so an exiting parent `bdf-studio.exe` is not skipped, and preserves desktop shortcut preferences during legacy NSIS passive updates.
+
+</details>
+
 ## [0.2.0] - 2027-01-02
 
 Windows 安装程序迁移至 Inno Setup 7，并新增 Windows AMD 显卡识别、开箱 DirectML 加速与实验性 AMD ROCm 7.2.1 一键配置。

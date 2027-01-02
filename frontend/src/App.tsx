@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Copy, Cpu, Maximize2, Minimize2, X } from 'lucide
 import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
 import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
 import { subscribeServerEvent, subscribeServerEvents, subscribeServerReconnect } from './eventStream'
+import { extractSystemUpdateState, parseSystemUpdateEventData, readUseChinaMirrorPref } from './updateEvents'
 import { safeStorageGet, safeStorageGetAllowedNumber, safeStorageGetEnum, safeStorageGetFiniteNumber, safeStorageGetInt, safeStorageSet } from './safeStorage'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
@@ -1646,7 +1647,11 @@ export default function App() {
   const [updateState, setUpdateState] = useState<SystemUpdateCheckState | null>(null)
   const [updateModalOpen, setUpdateModalOpen] = useState(false)
   const [updateLaunchError, setUpdateLaunchError] = useState('')
+  const [updateActionError, setUpdateActionError] = useState('')
   const [updateDockNotice, setUpdateDockNotice] = useState<string | null>(null)
+  const [dirtySubWindows, setDirtySubWindows] = useState<SubWindowKind[]>([])
+  const dirtySubWindowsRef = useRef<SubWindowKind[]>([])
+  dirtySubWindowsRef.current = dirtySubWindows
   const updateDockNoticeTimerRef = useRef<number | null>(null)
   const updateManualPendingRef = useRef(false)
   const updateModalOpenRef = useRef(false)
@@ -2236,14 +2241,16 @@ export default function App() {
     }
     target.__bdfStudioDirtySubwindowsChanged = (dirtySubWindowLabels?: string[] | { dirtySubWindows?: string[] }) => {
       const rawList = Array.isArray(dirtySubWindowLabels) ? dirtySubWindowLabels : dirtySubWindowLabels?.dirtySubWindows
-      const dirtySubWindows = normalizeDirtySubwindowKinds(rawList)
+      const nextDirtySubWindows = normalizeDirtySubwindowKinds(rawList)
+      dirtySubWindowsRef.current = nextDirtySubWindows
+      setDirtySubWindows(prev => (prev.join(',') === nextDirtySubWindows.join(',') ? prev : nextDirtySubWindows))
       setClosePrompt(existing => {
         if (!existing.open) return existing
-        if (existing.dirtySubWindows.join(',') === dirtySubWindows.join(',')) return existing
+        if (existing.dirtySubWindows.join(',') === nextDirtySubWindows.join(',')) return existing
         return {
           ...existing,
-          dirtySubWindows,
-          error: dirtySubWindows.length === 0 ? '' : existing.error,
+          dirtySubWindows: nextDirtySubWindows,
+          error: nextDirtySubWindows.length === 0 ? '' : existing.error,
         }
       })
       return true
@@ -2269,6 +2276,7 @@ export default function App() {
     let cancelled = false
     async function boot() {
       try {
+        let importedStartupProjectId: string | null = null
         if (isTauriDesktop() && !parseSubWindowParams(window.location.search).kind) {
           const desktopToken = await initDesktopSessionToken()
           const initialPaths: string[] = []
@@ -2282,7 +2290,10 @@ export default function App() {
             if (!kind) continue
             try {
               const imported = await api.importDesktopProject({ kind, path: openFilePath }, desktopToken || desktopSessionToken())
-              if (imported?.id) safeStorageSet('bdf_studio_current_project_id', imported.id)
+              if (imported?.id) {
+                importedStartupProjectId = imported.id
+                safeStorageSet('bdf_studio_current_project_id', imported.id)
+              }
             } catch {
               // Fall back gracefully if a CLI file-association import fails.
             }
@@ -2299,7 +2310,10 @@ export default function App() {
           : null
         const rememberedId = safeStorageGet('bdf_studio_current_project_id')
         const remembered = rememberedId && loadableProjects.some(item => item.id === rememberedId) ? rememberedId : null
-        if (loadableProjects.length) current = await api.getProject(reopenId || remembered || loadableProjects[0].id)
+        const startupImport = importedStartupProjectId && loadableProjects.some(item => item.id === importedStartupProjectId)
+          ? importedStartupProjectId
+          : null
+        if (loadableProjects.length) current = await api.getProject(startupImport || reopenId || remembered || loadableProjects[0].id)
         else {
           current = await api.createProject(tr('Untitled BDF Studio Project'))
           projectSummaries = await api.listProjects()
@@ -2344,16 +2358,23 @@ export default function App() {
     return () => { cancelled = true }
   }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
 
+  const applySystemUpdateState = useCallback((raw: SystemUpdateCheckState | null | undefined) => {
+    const next = extractSystemUpdateState(raw)
+    if (!next) return
+    setUpdateState(next)
+  }, [])
+
   useEffect(() => {
     let disposed = false
-    const readChinaMirrorPref = () => safeStorageGet('bdf_studio_use_china_mirror') === '1'
-    const applyIncomingUpdate = (next: SystemUpdateCheckState) => {
-      if (disposed || !next || typeof next !== 'object') return
+    const applyIncomingUpdate = (raw: unknown) => {
+      const next = extractSystemUpdateState(raw)
+      if (disposed || !next) return
       setUpdateState(next)
       if (updateManualPendingRef.current && next.status !== 'checking') {
         updateManualPendingRef.current = false
         if (next.status === 'update_available') {
           setUpdateLaunchError('')
+          setUpdateActionError('')
           setUpdateModalOpen(true)
         } else if (next.status === 'current') {
           showUpdateDockNotice(t('You are up to date'))
@@ -2365,24 +2386,24 @@ export default function App() {
 
     api.systemUpdateCheckStatus().then(applyIncomingUpdate).catch(() => {})
     const unsub = subscribeServerEvent('system_update', event => {
-      try {
-        const parsed = JSON.parse(event.data) as SystemUpdateCheckState
-        applyIncomingUpdate(parsed)
-      } catch {
-        // Ignore malformed SSE payload.
-      }
+      const next = parseSystemUpdateEventData(event.data)
+      if (next) applyIncomingUpdate(next)
+    })
+    const unsubReconnect = subscribeServerReconnect(() => {
+      if (disposed) return
+      api.systemUpdateCheckStatus().then(applyIncomingUpdate).catch(() => {})
     })
 
     const startupTimer = window.setTimeout(() => {
       if (disposed) return
-      api.startSystemUpdateCheck(false, { auto: true, useChinaMirror: readChinaMirrorPref() })
+      api.startSystemUpdateCheck(false, { auto: true, useChinaMirror: readUseChinaMirrorPref(locale) })
         .then(applyIncomingUpdate)
         .catch(() => {})
     }, 18000)
 
     const periodicTimer = window.setInterval(() => {
       if (disposed) return
-      api.startSystemUpdateCheck(false, { auto: true, useChinaMirror: readChinaMirrorPref() })
+      api.startSystemUpdateCheck(false, { auto: true, useChinaMirror: readUseChinaMirrorPref(locale) })
         .then(applyIncomingUpdate)
         .catch(() => {})
     }, 6 * 3600 * 1000)
@@ -2390,37 +2411,43 @@ export default function App() {
     return () => {
       disposed = true
       unsub()
+      unsubReconnect()
       window.clearTimeout(startupTimer)
       window.clearInterval(periodicTimer)
       if (updateDockNoticeTimerRef.current !== null) {
         window.clearTimeout(updateDockNoticeTimerRef.current)
         updateDockNoticeTimerRef.current = null
       }
+      setUpdateDockNotice(null)
     }
-  }, [showUpdateDockNotice, t])
+  }, [locale, showUpdateDockNotice, t])
 
   const handleDockVersionClick = useCallback(() => {
     const dlStatus = updateState?.download?.status || 'idle'
     const activeDownload = dlStatus !== 'idle'
-    if (updateState?.status === 'update_available' && (!updateState.is_ignored || activeDownload)) {
+    if ((updateState?.status === 'update_available' && (!updateState.is_ignored || activeDownload)) || activeDownload) {
       setUpdateLaunchError('')
+      setUpdateActionError('')
       setUpdateModalOpen(true)
       return
     }
     if (updateState?.status === 'checking') return
     updateManualPendingRef.current = true
-    const useChinaMirror = safeStorageGet('bdf_studio_use_china_mirror') === '1'
+    const useChinaMirror = readUseChinaMirrorPref(locale)
     api.startSystemUpdateCheck(true, { useChinaMirror })
       .then(next => {
-        setUpdateState(next)
-        if (next.status !== 'checking' && updateManualPendingRef.current) {
+        const valid = extractSystemUpdateState(next)
+        if (!valid) return
+        setUpdateState(valid)
+        if (valid.status !== 'checking' && updateManualPendingRef.current) {
           updateManualPendingRef.current = false
-          if (next.status === 'update_available') {
+          if (valid.status === 'update_available') {
             setUpdateLaunchError('')
+            setUpdateActionError('')
             setUpdateModalOpen(true)
-          } else if (next.status === 'current') {
+          } else if (valid.status === 'current') {
             showUpdateDockNotice(t('You are up to date'))
-          } else if (next.status === 'unavailable') {
+          } else if (valid.status === 'unavailable') {
             showUpdateDockNotice(t('Update check unavailable offline'))
           }
         }
@@ -2429,62 +2456,122 @@ export default function App() {
         updateManualPendingRef.current = false
         showUpdateDockNotice(t('Update check unavailable offline'))
       })
-  }, [showUpdateDockNotice, t, updateState])
+  }, [locale, showUpdateDockNotice, t, updateState])
 
   const handleIgnoreUpdateVersion = useCallback((version: string) => {
-    setUpdateModalOpen(false)
+    setUpdateActionError('')
     api.updateSystemUpdatePreferences({ ignored_version: version })
-      .then(next => setUpdateState(next))
-      .catch(() => {})
-  }, [])
+      .then(next => {
+        applySystemUpdateState(next)
+        setUpdateModalOpen(false)
+      })
+      .catch(err => {
+        setUpdateActionError(err instanceof Error ? err.message : String(err))
+      })
+  }, [applySystemUpdateState])
 
   const handleStartUpdateDownload = useCallback(() => {
     setUpdateLaunchError('')
-    const useChinaMirror = safeStorageGet('bdf_studio_use_china_mirror') === '1'
+    setUpdateActionError('')
+    const useChinaMirror = readUseChinaMirrorPref(locale)
     api.startSystemUpdateDownload(useChinaMirror)
-      .then(next => setUpdateState(next))
+      .then(applySystemUpdateState)
       .catch(err => {
-        setUpdateLaunchError(err instanceof Error ? err.message : String(err))
+        setUpdateActionError(err instanceof Error ? err.message : String(err))
       })
-  }, [])
+  }, [applySystemUpdateState, locale])
 
   const handlePauseUpdateDownload = useCallback(() => {
-    api.pauseSystemUpdateDownload().then(next => setUpdateState(next)).catch(() => {})
-  }, [])
+    setUpdateActionError('')
+    api.pauseSystemUpdateDownload()
+      .then(applySystemUpdateState)
+      .catch(err => {
+        setUpdateActionError(err instanceof Error ? err.message : String(err))
+      })
+  }, [applySystemUpdateState])
 
   const handleCancelUpdateDownload = useCallback(() => {
     setUpdateLaunchError('')
-    api.cancelSystemUpdateDownload().then(next => setUpdateState(next)).catch(() => {})
-  }, [])
+    setUpdateActionError('')
+    api.cancelSystemUpdateDownload()
+      .then(applySystemUpdateState)
+      .catch(err => {
+        setUpdateActionError(err instanceof Error ? err.message : String(err))
+      })
+  }, [applySystemUpdateState])
 
   const handleRevealUpdateCacheDir = useCallback(() => {
     const dir = updateState?.cache_dir
     if (!dir) return
-    void revealDesktopPath(dir).catch(() => {})
-  }, [updateState?.cache_dir])
-
-  const handleInstallUpdateNow = useCallback(async (options: { saveFirst?: boolean; forceInterrupt?: boolean }) => {
-    setUpdateLaunchError('')
-    if (options.saveFirst && desktopHasUnsavedChanges()) {
-      const current = projectRef.current
-      if (current) {
-        const saved = await saveProjectNow(current)
-        if (!saved) {
-          setUpdateLaunchError(saveErrorRef.current || t('Failed to save project before updating.'))
-          return
+    void revealDesktopPath(dir)
+      .then(res => {
+        if (res && !res.ok) {
+          setUpdateActionError(res.error || t('Unable to reveal the file in the file manager'))
         }
+      })
+      .catch(err => {
+        setUpdateActionError(err instanceof Error ? err.message : t('Unable to reveal the file in the file manager'))
+      })
+  }, [t, updateState?.cache_dir])
+
+  const handleSaveBeforeUpdateInstall = useCallback(async (): Promise<boolean> => {
+    setUpdateLaunchError('')
+    setUpdateActionError('')
+    if (dirtySubWindowsRef.current.length > 0) {
+      const names = dirtySubWindowsRef.current.map(kind => t(SUBWINDOW_LABEL_KEYS[kind])).join(', ')
+      setUpdateActionError(t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', { windows: names }))
+      return false
+    }
+    if (flashDraftDirtyRef.current) {
+      setUpdateActionError(t('ACE Music Flash has unsaved score or lyrics edits. Return to the Flash panel to keep working, or exit without saving.'))
+      return false
+    }
+    if (transactionBase.current !== null) {
+      endTransactionRef.current()
+    }
+    const current = projectRef.current
+    if (current && desktopHasUnsavedChanges()) {
+      const saved = await saveProjectNow(current)
+      if (!saved) {
+        setUpdateActionError(saveErrorRef.current || t('Failed to save project before updating.'))
+        return false
       }
     }
+    return true
+  }, [desktopHasUnsavedChanges, saveProjectNow, t])
+
+  const handleInstallUpdateNow = useCallback(async (options: { forceInterrupt?: boolean; forceDiscardSubwindows?: boolean }): Promise<boolean> => {
+    setUpdateLaunchError('')
+    setUpdateActionError('')
+    let preparedOk = false
     try {
       const prepared = await api.prepareSystemUpdateInstall(projectRef.current?.id || null)
-      const launch = await launchDesktopUpdateInstaller(prepared.installer_path)
+      preparedOk = true
+      const launch = await launchDesktopUpdateInstaller(prepared.installer_path, {
+        forceDiscardSubwindows: Boolean(options.forceDiscardSubwindows),
+      })
       if (!launch.ok) {
-        setUpdateLaunchError(launch.error || t('Failed to start installer'))
+        void api.consumeUpdateReopenProject().catch(() => {})
+        const dirtySubs = normalizeDirtySubwindowKinds(launch.dirty_subwindows)
+        if (dirtySubs.length > 0) {
+          dirtySubWindowsRef.current = dirtySubs
+          setDirtySubWindows(dirtySubs)
+          const names = dirtySubs.map(kind => t(SUBWINDOW_LABEL_KEYS[kind])).join(', ')
+          setUpdateActionError(t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', { windows: names }))
+        } else {
+          setUpdateLaunchError(launch.error || t('Failed to start installer'))
+        }
+        return false
       }
+      return true
     } catch (err) {
+      if (preparedOk) {
+        void api.consumeUpdateReopenProject().catch(() => {})
+      }
       setUpdateLaunchError(err instanceof Error ? err.message : String(err))
+      return false
     }
-  }, [desktopHasUnsavedChanges, saveProjectNow, t])
+  }, [t])
 
   const reconcileIncomingSseProject = useCallback((incoming: Project) => {
     if (!projectRef.current || incoming.id !== projectRef.current.id) return
@@ -8011,8 +8098,12 @@ export default function App() {
               onUiZoomChange={applyUiZoom}
               showFlashEntry={showFlashEntry}
               loopRange={loopRange}
-              onOpenUpdateModal={() => {
+              updateState={updateState}
+              onUpdateStateChange={applySystemUpdateState}
+              onOpenUpdateModal={latest => {
+                if (latest) applySystemUpdateState(latest)
                 setUpdateLaunchError('')
+                setUpdateActionError('')
                 setUpdateModalOpen(true)
               }}
             />
@@ -8167,18 +8258,23 @@ export default function App() {
         <UpdateModal
           open={updateModalOpen}
           updateState={updateState}
-          hasUnsavedChanges={desktopHasUnsavedChanges()}
+          hasUnsavedChanges={desktopHasUnsavedChanges() || dirtySubWindows.length > 0}
           projectTitle={project.title}
           hasBusyTasks={
             jobs.some(j => j.status === 'queued' || j.status === 'running')
             || installState?.status === 'running'
           }
           launchError={updateLaunchError}
-          onClose={() => setUpdateModalOpen(false)}
+          actionError={updateActionError}
+          onClose={() => {
+            setUpdateActionError('')
+            setUpdateModalOpen(false)
+          }}
           onIgnoreVersion={handleIgnoreUpdateVersion}
           onStartDownload={handleStartUpdateDownload}
           onPauseDownload={handlePauseUpdateDownload}
           onCancelDownload={handleCancelUpdateDownload}
+          onSaveBeforeInstall={handleSaveBeforeUpdateInstall}
           onInstallNow={handleInstallUpdateNow}
           onRevealCacheDir={handleRevealUpdateCacheDir}
         />

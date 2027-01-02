@@ -3,11 +3,11 @@
 ; seamless in-place upgrades, and clean migration from older NSIS installs.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.0"
+  #define MyAppVersion "0.2.1"
 #endif
 
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "0.2.0.0"
+  #define MyAppNumericVersion "0.2.1.0"
 #endif
 
 #ifndef MyMainExe
@@ -316,7 +316,7 @@ begin
   // Apply the preserved desktop-shortcut default once here so interactive, passive, and silent
   // migrations from legacy NSIS all keep the user's prior shortcut state.
   if (not AppliedMigrationTaskDefault) and
-     ((CurPageID = wpSelectTasks) or (CurPageID = wpReady)) then
+     (((CurPageID = wpSelectTasks) or (CurPageID = wpReady)) or (CurPageID = wpPreparing)) then
   begin
     AppliedMigrationTaskDefault := True;
     if IsLegacyNsisMigration and (not LegacyDesktopShortcutExisted) and

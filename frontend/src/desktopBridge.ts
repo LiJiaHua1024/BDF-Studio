@@ -160,10 +160,14 @@ export interface DesktopUpdateLaunchResult {
   ok: boolean
   launched?: string
   cache_dir?: string
+  dirty_subwindows?: string[]
   error?: string
 }
 
-export async function launchDesktopUpdateInstaller(installerPath: string): Promise<DesktopUpdateLaunchResult> {
+export async function launchDesktopUpdateInstaller(
+  installerPath: string,
+  options?: { forceDiscardSubwindows?: boolean },
+): Promise<DesktopUpdateLaunchResult> {
   const invoke = readTauriInvoke()
   if (!invoke) {
     return { ok: false, error: 'Desktop installer launch is unavailable outside Tauri.' }
@@ -171,6 +175,7 @@ export async function launchDesktopUpdateInstaller(installerPath: string): Promi
   try {
     const res = await invoke<DesktopUpdateLaunchResult>('desktop_launch_update_installer', {
       installerPath,
+      forceDiscardSubwindows: Boolean(options?.forceDiscardSubwindows),
     })
     return res && typeof res === 'object' ? res : { ok: false, error: 'Unexpected installer response.' }
   } catch (err) {

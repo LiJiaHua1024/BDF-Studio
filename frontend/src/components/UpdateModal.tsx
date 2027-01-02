@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import type { SystemUpdateCheckState } from '../types'
@@ -12,12 +12,14 @@ interface Props {
   hasBusyTasks: boolean
   busyTaskLabel?: string
   launchError: string
+  actionError?: string
   onClose(): void
   onIgnoreVersion(version: string): void
   onStartDownload(): void
   onPauseDownload(): void
   onCancelDownload(): void
-  onInstallNow(options: { saveFirst?: boolean; forceInterrupt?: boolean }): Promise<void>
+  onSaveBeforeInstall(): Promise<boolean>
+  onInstallNow(options: { forceInterrupt?: boolean; forceDiscardSubwindows?: boolean }): Promise<boolean>
   onRevealCacheDir(): void
 }
 
@@ -47,13 +49,28 @@ export default function UpdateModal(props: Props) {
   const { t, locale } = useI18n()
   const [guardView, setGuardView] = useState<'none' | 'unsaved' | 'busy'>('none')
   const [installing, setInstalling] = useState(false)
+  const [pendingControl, setPendingControl] = useState<'pause' | 'cancel' | null>(null)
+  const discardUnsavedRef = useRef(false)
+  const dlStatusRaw = props.updateState.download?.status || 'idle'
 
   useEffect(() => {
     if (!props.open) {
       setGuardView('none')
       setInstalling(false)
+      setPendingControl(null)
+      discardUnsavedRef.current = false
     }
   }, [props.open])
+
+  useEffect(() => {
+    setPendingControl(null)
+  }, [dlStatusRaw])
+
+  useEffect(() => {
+    if ((props.launchError || props.actionError) && guardView !== 'none') {
+      setGuardView('none')
+    }
+  }, [props.launchError, props.actionError, guardView])
 
   useEffect(() => {
     if (!props.open) return
@@ -77,7 +94,7 @@ export default function UpdateModal(props: Props) {
   const dl = updateState.download
   const dlStatus = dl?.status || 'idle'
   const currentVer = `v${String(updateState.current_version || '').replace(/^v/i, '')}`
-  const latestRaw = String(updateState.latest_version || updateState.tag_name || '').replace(/^v/i, '')
+  const latestRaw = String(updateState.latest_version || updateState.tag_name || dl?.version || '').replace(/^v/i, '')
   const latestVer = latestRaw ? `v${latestRaw}` : ''
   const sizeLabel = formatBytesMb(dl?.total_bytes || updateState.asset_size)
   const dateLabel = formatDateOnly(updateState.published_at)
@@ -92,6 +109,7 @@ export default function UpdateModal(props: Props) {
 
   const handleRequestInstall = async () => {
     if (installing) return
+    discardUnsavedRef.current = false
     if (props.hasUnsavedChanges) {
       setGuardView('unsaved')
       return
@@ -102,7 +120,7 @@ export default function UpdateModal(props: Props) {
     }
     setInstalling(true)
     try {
-      await props.onInstallNow({})
+      await props.onInstallNow({ forceDiscardSubwindows: false })
     } finally {
       setInstalling(false)
     }
@@ -110,25 +128,54 @@ export default function UpdateModal(props: Props) {
 
   const handleGuardProceed = async (options: { saveFirst?: boolean; forceInterrupt?: boolean }) => {
     if (installing) return
-    if (guardView === 'unsaved' && props.hasBusyTasks) {
+    if (guardView === 'unsaved') {
       if (options.saveFirst) {
         setInstalling(true)
+        let saved = false
         try {
-          await props.onInstallNow({ saveFirst: true, forceInterrupt: false })
+          saved = await props.onSaveBeforeInstall()
         } finally {
           setInstalling(false)
         }
-        return
+        if (!saved) {
+          setGuardView('none')
+          return
+        }
+        discardUnsavedRef.current = false
+        if (props.hasBusyTasks) {
+          setGuardView('busy')
+          return
+        }
+      } else {
+        discardUnsavedRef.current = true
+        if (props.hasBusyTasks) {
+          setGuardView('busy')
+          return
+        }
       }
-      setGuardView('busy')
-      return
     }
     setInstalling(true)
     try {
-      await props.onInstallNow(options)
+      const ok = await props.onInstallNow({
+        forceInterrupt: Boolean(options.forceInterrupt),
+        forceDiscardSubwindows: discardUnsavedRef.current,
+      })
+      if (!ok) setGuardView('none')
     } finally {
       setInstalling(false)
     }
+  }
+
+  const handlePauseClick = () => {
+    if (pendingControl) return
+    setPendingControl('pause')
+    props.onPauseDownload()
+  }
+
+  const handleCancelClick = () => {
+    if (pendingControl) return
+    setPendingControl('cancel')
+    props.onCancelDownload()
   }
 
   const formatEta = (sec: number | null | undefined): string => {
@@ -236,6 +283,9 @@ export default function UpdateModal(props: Props) {
         </div>
 
         <div className="upd-modal-footer-area">
+          {props.actionError && !props.launchError && (
+            <p className="upd-dl-err-note upd-status-err" role="alert">{props.actionError}</p>
+          )}
           {props.launchError ? (
             <div className="upd-dl-stack">
               <div className="upd-dl-meta-row">
@@ -262,7 +312,7 @@ export default function UpdateModal(props: Props) {
                 <div className="upd-prog-fill is-indeterminate" />
               </div>
               <div className="upd-modal-footer">
-                <button type="button" className="upd-btn-ghost" onClick={props.onCancelDownload}>
+                <button type="button" className="upd-btn-ghost" disabled={pendingControl !== null} onClick={handleCancelClick}>
                   {t('Cancel')}
                 </button>
                 <div className="upd-btn-group">
@@ -296,14 +346,15 @@ export default function UpdateModal(props: Props) {
                 />
               </div>
               <div className="upd-modal-footer">
-                <button type="button" className="upd-btn-ghost" onClick={props.onCancelDownload}>
+                <button type="button" className="upd-btn-ghost" disabled={pendingControl !== null} onClick={handleCancelClick}>
                   {t('Cancel')}
                 </button>
                 <div className="upd-btn-group">
                   <button
                     type="button"
                     className="upd-btn-secondary"
-                    onClick={dlStatus === 'paused' ? props.onStartDownload : props.onPauseDownload}
+                    disabled={dlStatus !== 'paused' && pendingControl !== null}
+                    onClick={dlStatus === 'paused' ? props.onStartDownload : handlePauseClick}
                   >
                     {dlStatus === 'paused' ? t('Resume') : t('Pause')}
                   </button>
@@ -366,6 +417,28 @@ export default function UpdateModal(props: Props) {
                     <button type="button" className="upd-btn-primary" onClick={props.onStartDownload}>
                       {t('Retry')}
                     </button>
+                  </div>
+                </>
+              ) : dl?.error_code === 'io_error' ? (
+                <>
+                  <div className="upd-dl-meta-row">
+                    <span className="upd-status-err">{t('Failed to save installer file')}</span>
+                  </div>
+                  <p className="upd-dl-err-note">
+                    {t('Unable to write the installer to disk. Check permissions or disk space and try again.')}
+                  </p>
+                  <div className="upd-modal-footer">
+                    <button type="button" className="upd-btn-ghost" onClick={props.onRevealCacheDir}>
+                      {t('Open installer folder')}
+                    </button>
+                    <div className="upd-btn-group">
+                      <button type="button" className="upd-btn-secondary" onClick={props.onClose}>
+                        {t('Close')}
+                      </button>
+                      <button type="button" className="upd-btn-primary" onClick={props.onStartDownload}>
+                        {t('Retry')}
+                      </button>
+                    </div>
                   </div>
                 </>
               ) : dl?.error_code === 'checksum_mismatch' ? (

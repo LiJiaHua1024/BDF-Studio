@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -28,7 +29,15 @@ CANDIDATE_MIRRORS: tuple[dict[str, str], ...] = (
 )
 
 
-def resolve_latest_asset_url(repo: str, asset_name: str, token: str = "") -> str:
+def _validate_https_url(url: str) -> str | None:
+    parsed = urlparse(str(url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme.lower() != "https" or not host or host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}:
+        return None
+    return str(url).strip()
+
+
+def resolve_latest_asset_info(repo: str, asset_name: str, token: str = "") -> tuple[str, int]:
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "BDFStudio-MirrorCheck/1.0",
@@ -43,39 +52,78 @@ def resolve_latest_asset_url(repo: str, asset_name: str, token: str = "") -> str
     for asset in payload.get("assets") or []:
         if isinstance(asset, dict) and asset.get("name") == asset_name:
             dl = str(asset.get("browser_download_url") or "").strip()
+            raw_size = asset.get("size")
+            size = int(raw_size) if isinstance(raw_size, (int, float)) and int(raw_size) > 0 else 0
             if dl:
-                return dl
+                return dl, size
     raise RuntimeError(f"Asset {asset_name} not found in latest release of {repo}")
 
 
-def probe_mirror(template: str, official_url: str, timeout: float = 12.0) -> dict[str, Any]:
-    target = template.replace("{url}", official_url)
+def resolve_latest_asset_url(repo: str, asset_name: str, token: str = "") -> str:
+    url, _size = resolve_latest_asset_info(repo, asset_name, token=token)
+    return url
+
+
+def _parse_total_size(resp: httpx.Response) -> int | None:
+    if resp.status_code == 206:
+        cr = str(resp.headers.get("content-range") or "").strip()
+        if "/" in cr:
+            tail = cr.rsplit("/", 1)[-1].strip()
+            if tail.isdigit() and int(tail) > 0:
+                return int(tail)
+    elif resp.status_code == 200:
+        cl = str(resp.headers.get("content-length") or "").strip()
+        if cl.isdigit() and int(cl) > 0:
+            return int(cl)
+    return None
+
+
+def probe_mirror(template: str, official_url: str, timeout: float = 12.0, expected_size: int = 0) -> dict[str, Any]:
+    current_url = _validate_https_url(template.replace("{url}", official_url))
+    if not current_url:
+        return {"ok": False, "reason": "invalid_https_url"}
     started = time.monotonic()
     try:
         headers = {
             "User-Agent": "BDFStudio-MirrorCheck/1.0",
             "Range": f"bytes=0-{PROBE_BYTES - 1}",
         }
-        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-            with client.stream("GET", target, headers=headers) as resp:
-                if resp.status_code not in {200, 206}:
-                    return {"ok": False, "reason": f"http_{resp.status_code}"}
-                ctype = str(resp.headers.get("content-type") or "").lower()
-                if "text/html" in ctype or "application/json" in ctype:
-                    return {"ok": False, "reason": f"unexpected_content_type:{ctype}"}
-                buf = bytearray()
-                for chunk in resp.iter_bytes(chunk_size=16 * 1024):
-                    buf.extend(chunk)
-                    if len(buf) >= PROBE_BYTES:
-                        break
-                if len(buf) < 2 or bytes(buf[:2]) != b"MZ":
-                    return {"ok": False, "reason": "invalid_pe_header"}
-                elapsed = max(0.01, time.monotonic() - started)
-                return {
-                    "ok": True,
-                    "supports_range": resp.status_code == 206,
-                    "latency_ms": round(elapsed * 1000),
-                }
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            for _ in range(7):
+                with client.stream("GET", current_url, headers=headers) as resp:
+                    if resp.status_code in {301, 302, 303, 307, 308}:
+                        location = resp.headers.get("location")
+                        if not location:
+                            return {"ok": False, "reason": "redirect_missing_location"}
+                        next_url = _validate_https_url(urljoin(current_url, location))
+                        if not next_url:
+                            return {"ok": False, "reason": "untrusted_redirect"}
+                        current_url = next_url
+                        continue
+                    if resp.status_code not in {200, 206}:
+                        return {"ok": False, "reason": f"http_{resp.status_code}"}
+                    ctype = str(resp.headers.get("content-type") or "").lower()
+                    if "text/html" in ctype or "application/json" in ctype:
+                        return {"ok": False, "reason": f"unexpected_content_type:{ctype}"}
+                    total_size = _parse_total_size(resp)
+                    if expected_size > 0 and total_size is not None and total_size != expected_size:
+                        return {"ok": False, "reason": f"size_mismatch:{total_size}!={expected_size}"}
+                    buf = bytearray()
+                    for chunk in resp.iter_bytes(chunk_size=16 * 1024):
+                        buf.extend(chunk)
+                        if len(buf) >= PROBE_BYTES or (time.monotonic() - started) > timeout:
+                            break
+                    if (time.monotonic() - started) > timeout and len(buf) < PROBE_BYTES:
+                        return {"ok": False, "reason": "probe_timeout"}
+                    if len(buf) < 2 or bytes(buf[:2]) != b"MZ":
+                        return {"ok": False, "reason": "invalid_pe_header"}
+                    elapsed = max(0.01, time.monotonic() - started)
+                    return {
+                        "ok": True,
+                        "supports_range": resp.status_code == 206,
+                        "latency_ms": round(elapsed * 1000),
+                    }
+            return {"ok": False, "reason": "too_many_redirects"}
     except Exception as exc:
         return {"ok": False, "reason": str(exc)[:160]}
 
@@ -89,12 +137,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token", default="", help="Optional GitHub token for release lookup")
     args = parser.parse_args(argv)
 
-    asset_url = args.asset_url.strip() or resolve_latest_asset_url(args.repo, args.asset, token=args.token)
+    if args.asset_url.strip():
+        asset_url = args.asset_url.strip()
+        expected_size = 0
+    else:
+        asset_url, expected_size = resolve_latest_asset_info(args.repo, args.asset, token=args.token)
     alive: list[dict[str, Any]] = []
     dead: list[dict[str, Any]] = []
 
     for item in CANDIDATE_MIRRORS:
-        result = probe_mirror(item["template"], asset_url)
+        result = probe_mirror(item["template"], asset_url, expected_size=expected_size)
         if result["ok"]:
             alive.append({
                 "name": item["name"],

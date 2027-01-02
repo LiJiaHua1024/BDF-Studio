@@ -358,10 +358,182 @@ def test_desktop_setup_update_hint_is_bilingual_and_nonblocking(tmp_path):
                 text = page.locator(".sys-update-card").inner_text()
                 assert "BDF Studio 0.2.1" in text
                 assert "发现新版本 0.3.0" in text
-                link = page.locator(".sys-update-card a", has_text="0.3.0")
-                assert link.get_attribute("href") == "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.3.0"
-                assert link.get_attribute("target") == "_blank"
-                assert "重新检查" in text
+                primary_action = page.locator(".sys-update-card [data-testid='sys-update-primary-btn']")
+                assert primary_action.inner_text().strip() == "前往下载页"
+                assert primary_action.get_attribute("href") == "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.3.0"
+                assert primary_action.get_attribute("target") == "_blank"
+                recheck_btn = page.locator(".sys-update-card button[aria-label='重新检查']")
+                assert recheck_btn.count() == 1
+                page.close()
+            finally:
+                browser.close()
+    finally:
+        server.kill()
+        server.wait(timeout=5)
+
+
+@pytest.mark.skipif(not (ROOT / "frontend/dist/index.html").exists(), reason="frontend production build required")
+def test_desktop_update_modal_survives_sse_download_progress_envelope(tmp_path):
+    playwright = pytest.importorskip("playwright.sync_api")
+    chrome = Path((os.environ.get("BDF_STUDIO_CHROME") or os.environ.get("BDF_STUDIO_CHROME")) or default_browser_executable())
+    if not chrome.exists():
+        pytest.skip("system Chrome not available")
+    server, base = _start_server(tmp_path)
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, executable_path=str(chrome), args=["--no-sandbox", "--mute-audio"])
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 820})
+                sse_hook = TAURI_CONTROL_MOCK + """
+(() => {
+  try { localStorage.setItem('bdf_studio_first_run_template_welcome_dismissed', '1'); } catch {}
+  const OrigEventSource = window.EventSource;
+  window.__bdfTestEventSources = [];
+  window.EventSource = function(url, init) {
+    const es = new OrigEventSource(url, init);
+    window.__bdfTestEventSources.push(es);
+    return es;
+  };
+  window.EventSource.CONNECTING = OrigEventSource.CONNECTING;
+  window.EventSource.OPEN = OrigEventSource.OPEN;
+  window.EventSource.CLOSED = OrigEventSource.CLOSED;
+})();
+"""
+                page.add_init_script(sse_hook)
+                base_update = {
+                    "status": "update_available",
+                    "current_version": "0.1.3",
+                    "latest_version": "0.2.0",
+                    "tag_name": "v0.2.0",
+                    "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.0",
+                    "published_at": "2027-01-02T09:00:00Z",
+                    "release_notes": "## 0.2.0\n- Migrated Windows installer to Inno Setup 7",
+                    "asset_name": "BDFStudio-Setup-x64.exe",
+                    "asset_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.0/BDFStudio-Setup-x64.exe",
+                    "asset_size": 453747916,
+                    "asset_sha256": "0" * 64,
+                    "can_auto_install": True,
+                    "auto_check": True,
+                    "ignored_version": None,
+                    "is_ignored": False,
+                    "checked_at": 1,
+                    "error": None,
+                    "download": {
+                        "status": "idle",
+                        "version": None,
+                        "file_name": None,
+                        "file_path": None,
+                        "downloaded_bytes": 0,
+                        "total_bytes": 0,
+                        "speed_bps": 0,
+                        "eta_seconds": None,
+                        "threads": 0,
+                        "active_source": None,
+                        "error_code": None,
+                        "error": None,
+                        "required_bytes": None,
+                        "available_bytes": None,
+                        "has_cached_installer": False,
+                    },
+                }
+                probing_update = {
+                    **base_update,
+                    "download": {**base_update["download"], "status": "probing", "version": "0.2.0"},
+                }
+                downloading_update = {
+                    **base_update,
+                    "download": {
+                        **base_update["download"],
+                        "status": "downloading",
+                        "version": "0.2.0",
+                        "downloaded_bytes": 136124375,
+                        "total_bytes": 453747916,
+                        "speed_bps": 10485760,
+                        "eta_seconds": 30,
+                        "threads": 6,
+                        "active_source": "gh-proxy.org",
+                    },
+                }
+
+                page.route(
+                    "**/api/system/update-check*",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(base_update),
+                    ),
+                )
+                page.route(
+                    "**/api/system/update/download",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="application/json",
+                        body=json.dumps(probing_update),
+                    ),
+                )
+
+                page.goto(f"{base}/?desktop=1&chrome=frameless&lang=zh", wait_until="networkidle")
+                page.wait_for_selector("[data-testid='dock-version-trigger']", timeout=10000)
+
+                # Open Inspector drawer via Dock AI tab trigger and switch to the Setup ("环境") tab.
+                page.locator(".bdf-studio-dock-center button").nth(3).click()
+                page.locator("nav[role='tablist'] button[role='tab']", has_text="环境").click()
+                page.wait_for_selector("[data-testid='sys-update-primary-btn']", timeout=5000)
+                primary_btn = page.locator("[data-testid='sys-update-primary-btn']")
+                assert primary_btn.inner_text().strip() == "立即更新"
+                primary_btn.click()
+
+                modal = page.locator("[data-testid='update-modal']")
+                modal.wait_for(state="visible", timeout=5000)
+                assert "v0.1.3 → v0.2.0" in modal.inner_text()
+                modal.locator("button", has_text="下载更新").click()
+                page.wait_for_function(
+                    "document.querySelector(\"[data-testid='update-modal']\")?.textContent?.includes('正在选择最快下载源')",
+                    timeout=5000,
+                )
+
+                # Dispatch a real backend EventBus SSE envelope ({type, time, payload}) on the active EventSource.
+                envelope_json = json.dumps({
+                    "type": "system_update",
+                    "time": 1798882900.0,
+                    "payload": downloading_update,
+                })
+                dispatched = page.evaluate(
+                    """(raw) => {
+                      const sources = window.__bdfTestEventSources || [];
+                      if (!sources.length) return false;
+                      for (const es of sources) {
+                        es.dispatchEvent(new MessageEvent('system_update', { data: raw }));
+                      }
+                      return true;
+                    }""",
+                    envelope_json,
+                )
+                assert dispatched is True
+                page.wait_for_function(
+                    "document.querySelector(\"[data-testid='update-modal']\")?.textContent?.includes('10.0 MB/s')",
+                    timeout=5000,
+                )
+                modal_text = modal.inner_text()
+                assert "v0.1.3 → v0.2.0" in modal_text
+                assert "Inno Setup 7" in modal_text
+                assert "暂停" in modal_text
+                assert "后台下载" in modal_text
+
+                # Setup card stays synchronized with download progress and exposes a "查看进度" button.
+                card_text = page.locator(".sys-update-card").inner_text()
+                assert "正在下载 0.2.0 30%" in card_text
+                assert page.locator("[data-testid='sys-update-primary-btn']").inner_text().strip() == "查看进度"
+
+                # Even with the right Studio Drawer open, the version/progress trigger stays anchored at bottom-left.
+                modal.locator("button", has_text="后台下载").click()
+                ver_box = page.locator("[data-testid='dock-version-trigger']").bounding_box()
+                dock_box = page.locator(".bdf-studio-dock-center").bounding_box()
+                assert ver_box is not None and dock_box is not None
+                assert ver_box["x"] <= 28, f"expected version trigger anchored at bottom-left, got x={ver_box['x']}"
+                assert dock_box["x"] - (ver_box["x"] + ver_box["width"]) >= 40, (
+                    f"expected clear separation between bottom-left trigger and centered dock: {ver_box} vs {dock_box}"
+                )
                 page.close()
             finally:
                 browser.close()

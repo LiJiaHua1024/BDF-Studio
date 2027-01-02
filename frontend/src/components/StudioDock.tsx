@@ -61,8 +61,9 @@ function StudioDock(props: Props) {
   const currentVerText = upd?.current_version
     ? `v${String(upd.current_version).replace(/^v/i, '')}`
     : ''
-  const latestVerText = upd?.latest_version
-    ? `v${String(upd.latest_version).replace(/^v/i, '')}`
+  const latestRaw = upd?.latest_version || upd?.tag_name || dl?.version || ''
+  const latestVerText = latestRaw
+    ? `v${String(latestRaw).replace(/^v/i, '')}`
     : ''
   const dlPct = dl && dl.total_bytes > 0
     ? Math.min(100, Math.round((dl.downloaded_bytes / dl.total_bytes) * 100))

@@ -784,7 +784,7 @@
   pointer-events: none;
   z-index: 45;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
   column-gap: 10px;
   padding: 0 16px;
@@ -2950,12 +2950,17 @@
 .workspace-grid[data-studio-drawer="open"] .bdf-studio-dock-layer {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 8px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
   max-width: 100%;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.workspace-grid[data-studio-drawer="open"] .bdf-studio-dock-left {
+  flex: 0 0 auto;
+  margin-right: auto;
 }
 
 .workspace-grid[data-studio-drawer="open"] .bdf-studio-dock-center {
@@ -2965,6 +2970,7 @@
 
 .workspace-grid[data-studio-drawer="open"] .bdf-studio-dock-right {
   flex: 0 0 auto;
+  margin-left: auto;
 }
 
 @media (max-width: 1260px) {
@@ -3073,15 +3079,20 @@
     padding: 0;
     justify-content: center;
   }
+  .center-workspace > .bdf-studio-dock-layer,
   .bdf-studio-dock-layer {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 0 8px;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 12px;
     max-width: 100%;
     box-sizing: border-box;
-    overflow: hidden;
+    overflow: visible;
+  }
+  .bdf-studio-dock-left {
+    flex: 0 0 auto;
+    margin-right: auto;
   }
   .bdf-studio-dock-capsule {
     max-width: 100%;
@@ -3095,6 +3106,7 @@
   .bdf-studio-dock-right {
     position: static;
     flex: 0 0 auto;
+    margin-left: auto;
   }
 }
 
@@ -5090,35 +5102,86 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 7px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-  background: #17191e;
+  gap: 8px;
   color: #aeb5c2;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
-.sys-update-link {
-  color: #91c7ff;
+.sys-update-status {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.sys-update-status.is-available,
+.sys-update-status.is-active {
+  color: #7cd8ff;
+  font-weight: 500;
+}
+
+.sys-update-status.is-ready {
+  color: #5ee6a8;
+  font-weight: 500;
+}
+
+.sys-update-status.is-warn {
+  color: #f3c26b;
+  font-weight: 500;
+}
+
+.sys-update-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sys-update-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: #00c8ff;
+  color: #06131c;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
   text-decoration: none;
-  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease;
 }
 
-.sys-update-link:hover {
-  color: #c3dfff;
-  text-decoration: underline;
+.sys-update-primary-btn:hover {
+  background: #33d4ff;
+  color: #06131c;
 }
 
 .sys-update-check-btn {
-  margin-left: auto;
-  min-height: 20px;
-  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 9px;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 5px;
+  border-radius: 6px;
   background: #202329;
   color: #aeb5c2;
-  font-size: 9.5px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sys-update-check-btn.is-icon-only {
+  width: 24px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: #8b94a3;
 }
 
 .sys-update-check-btn:hover:not(:disabled) {
@@ -5128,6 +5191,7 @@
 
 .sys-update-check-btn:disabled {
   opacity: 0.55;
+  cursor: default;
 }
 
 /* === First-run original template welcome card === */
@@ -6763,15 +6827,20 @@ html[data-zoom-w~="1180"] .bdf-dock-pill {
   padding: 0;
   justify-content: center;
 }
+html[data-zoom-w~="1180"] .center-workspace > .bdf-studio-dock-layer,
 html[data-zoom-w~="1180"] .bdf-studio-dock-layer {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 8px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
   max-width: 100%;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: visible;
+}
+html[data-zoom-w~="1180"] .bdf-studio-dock-left {
+  flex: 0 0 auto;
+  margin-right: auto;
 }
 html[data-zoom-w~="1180"] .bdf-studio-dock-center {
   flex: 0 1 auto;
@@ -6779,6 +6848,7 @@ html[data-zoom-w~="1180"] .bdf-studio-dock-center {
 }
 html[data-zoom-w~="1180"] .bdf-studio-dock-right {
   flex: 0 0 auto;
+  margin-left: auto;
 }
 html[data-zoom-w~="1260"] .v2-clip-editor-window .piano-roll-shell .editor-toolbar,
 html[data-zoom-w~="1260"] .v2-clip-editor-window .general-midi-toolbar {
@@ -7844,7 +7914,7 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   min-height: 0;
   padding: 0 16px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
   column-gap: 10px;
   background: transparent;

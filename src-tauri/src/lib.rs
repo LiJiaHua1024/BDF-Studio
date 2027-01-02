@@ -1944,6 +1944,11 @@ fn force_exit_app(app: &AppHandle, shared: &Arc<SharedState>) {
     persist_desktop_state_now(shared);
     shared.allow_main_close.store(true, Ordering::SeqCst);
     kill_child_process(shared);
+    // Release the single-instance lock only after the Python sidecar is stopped so a relaunched
+    // instance cannot overlap with the exiting sidecar on the same BDFStudioData directory.
+    if let Ok(mut lock_guard) = shared.instance_lock.lock() {
+        let _ = lock_guard.take();
+    }
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         for (label, win) in app_handle.webview_windows() {
@@ -3359,12 +3364,23 @@ async fn desktop_launch_update_installer(
     window: tauri::WebviewWindow,
     state: State<'_, Arc<SharedState>>,
     installer_path: String,
+    force_discard_subwindows: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if window.label() != "main" {
         return Ok(serde_json::json!({
             "ok": false,
             "error": "update installer launch is restricted to the main window",
         }));
+    }
+    if !force_discard_subwindows.unwrap_or(false) {
+        let dirty_subs = active_dirty_subwindows(&app, state.inner());
+        if !dirty_subs.is_empty() {
+            return Ok(serde_json::json!({
+                "ok": false,
+                "dirty_subwindows": dirty_subs,
+                "error": "Subwindow(s) have unsaved changes. Save or close them before updating.",
+            }));
+        }
     }
     let data_dir = state
         .data_dir
@@ -3394,10 +3410,6 @@ async fn desktop_launch_update_installer(
     let shared_clone = Arc::clone(state.inner());
     let app_clone = app.clone();
     thread::spawn(move || {
-        // Release single-instance lock before exiting so the relaunched new version opens cleanly.
-        if let Ok(mut lock_guard) = shared_clone.instance_lock.lock() {
-            let _ = lock_guard.take();
-        }
         thread::sleep(Duration::from_millis(80));
         force_exit_app(&app_clone, &shared_clone);
     });

@@ -421,5 +421,14 @@ jobs:
           git add latest.json
           if ! git diff --cached --quiet; then
             git commit -m "chore: update release metadata for ${TAG}"
-            git push origin release-meta
+            for attempt in 1 2 3; do
+              if git push origin release-meta; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                exit 1
+              fi
+              git fetch origin release-meta
+              git rebase origin/release-meta
+            done
           fi

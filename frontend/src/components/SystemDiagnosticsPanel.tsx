@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, FolderOpen, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
-import { subscribeServerEvent } from '../eventStream'
+import { subscribeServerEvent, subscribeServerReconnect } from '../eventStream'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
+import { CHINA_MIRROR_STORAGE_KEY, extractSystemUpdateState, hasExplicitChinaMirrorPref, parseSystemUpdateEventData, readUseChinaMirrorPref } from '../updateEvents'
 import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure } from './daw'
 import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLogTail, RuntimeModelStatus, SoulxWorkerStatus, SystemUpdateCheckState } from '../types'
@@ -15,7 +16,9 @@ interface Props {
   onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
   uiZoom?: number
   onUiZoomChange?(zoom: number): void
-  onOpenUpdateModal?(): void
+  updateState?: SystemUpdateCheckState | null
+  onUpdateStateChange?(state: SystemUpdateCheckState): void
+  onOpenUpdateModal?(latestState?: SystemUpdateCheckState | null): void
 }
 
 function shortLicenseBadge(license: string, locale: string): string {
@@ -63,7 +66,17 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [runtimeLogOpen, setRuntimeLogOpen] = useState(false)
   const [runtimeLogLoading, setRuntimeLogLoading] = useState(false)
   const [runtimeLogError, setRuntimeLogError] = useState('')
-  const [updateState, setUpdateState] = useState<SystemUpdateCheckState | null>(null)
+  const [localUpdateState, setLocalUpdateState] = useState<SystemUpdateCheckState | null>(null)
+  const [updateError, setUpdateError] = useState('')
+  const updateState = props.updateState !== undefined ? props.updateState : localUpdateState
+  const updateStateRef = useRef<SystemUpdateCheckState | null>(updateState)
+  updateStateRef.current = updateState
+  const commitUpdateState = useCallback((raw: SystemUpdateCheckState | null | undefined) => {
+    const valid = extractSystemUpdateState(raw)
+    if (!valid) return
+    setLocalUpdateState(valid)
+    props.onUpdateStateChange?.(valid)
+  }, [props.onUpdateStateChange])
   const [flashStatus, setFlashStatus] = useState<FlashStatus | null>(null)
   const [flashBusy, setFlashBusy] = useState(false)
   const [soulxWorker, setSoulxWorker] = useState<SoulxWorkerStatus | null>(null)
@@ -75,19 +88,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [dsBusyIds, setDsBusyIds] = useState<string[]>([])
   const [dsError, setDsError] = useState('')
   const [flashExperimental, setFlashExperimental] = useState<boolean>(() => safeStorageGet('bdf_studio_enable_flash') === 'on')
-  const mirrorExplicitRef = useRef(false)
-  const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => {
-    const saved = safeStorageGet('bdf_studio.chinaMirror')
-    if (saved === '1') {
-      mirrorExplicitRef.current = true
-      return true
-    }
-    if (saved === '0') {
-      mirrorExplicitRef.current = true
-      return false
-    }
-    return locale === 'zh-CN' || (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh'))
-  })
+  const mirrorExplicitRef = useRef(hasExplicitChinaMirrorPref())
+  const [useChinaMirror, setUseChinaMirror] = useState<boolean>(() => readUseChinaMirrorPref(locale))
   const logRef = useRef<HTMLPreElement | null>(null)
   const mountedRef = useRef(true)
   const pollTimersRef = useRef<number[]>([])
@@ -435,7 +437,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const handleToggleChinaMirror = useCallback((next: boolean) => {
     mirrorExplicitRef.current = true
     setUseChinaMirror(next)
-    safeStorageSet('bdf_studio.chinaMirror', next ? '1' : '0')
+    safeStorageSet(CHINA_MIRROR_STORAGE_KEY, next ? '1' : '0')
   }, [])
 
   const handleToggleFlashExperimental = useCallback((next: boolean) => {
@@ -505,20 +507,23 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         if (!alive()) return
         if (state.status === 'checking') {
           if (attempt < 12) {
-            setUpdateState(state)
+            commitUpdateState(state)
             scheduleUpdatePoll(generation, attempt + 1)
           } else {
-            setUpdateState({ ...state, status: 'idle' })
+            commitUpdateState({ ...state, status: 'idle' })
           }
           return
         }
-        setUpdateState(state)
+        commitUpdateState(state)
       }).catch(() => {
         if (!alive()) return
-        setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
+        const prev = updateStateRef.current
+        if (prev && prev.status === 'checking') {
+          commitUpdateState({ ...prev, status: 'idle' })
+        }
       })
     }, attempt === 0 ? 1200 : 1000)
-  }, [])
+  }, [commitUpdateState])
 
   useEffect(() => {
     updateCheckActiveRef.current = true
@@ -535,50 +540,66 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const runUpdateCheck = useCallback(async (force = false) => {
     const generation = ++updateCheckGenerationRef.current
     const alive = () => updateCheckActiveRef.current && updateCheckGenerationRef.current === generation
+    setUpdateError('')
     try {
       const started = await api.startSystemUpdateCheck(force, { useChinaMirror })
       if (!alive()) return
-      setUpdateState(started)
+      commitUpdateState(started)
       if (started.status === 'checking') scheduleUpdatePoll(generation, 0)
     } catch (err) {
       if (alive()) {
-        setError(err instanceof Error ? err.message : String(err))
-        setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
+        setUpdateError(err instanceof Error ? err.message : String(err))
+        const prev = updateStateRef.current
+        if (prev && prev.status === 'checking') {
+          commitUpdateState({ ...prev, status: 'idle' })
+        }
       }
     }
-  }, [scheduleUpdatePoll, useChinaMirror])
+  }, [commitUpdateState, scheduleUpdatePoll, useChinaMirror])
 
   const handleToggleAutoCheck = useCallback(async (checked: boolean) => {
-    setUpdateState(prev => (prev ? { ...prev, auto_check: checked } : prev))
+    const prev = updateStateRef.current
+    setUpdateError('')
+    if (prev) commitUpdateState({ ...prev, auto_check: checked })
     try {
       const next = await api.updateSystemUpdatePreferences({ auto_check: checked })
-      if (updateCheckActiveRef.current) setUpdateState(next)
+      if (updateCheckActiveRef.current) commitUpdateState(next)
     } catch (err) {
-      if (updateCheckActiveRef.current) setError(err instanceof Error ? err.message : String(err))
+      if (updateCheckActiveRef.current) {
+        if (prev) commitUpdateState(prev)
+        setUpdateError(err instanceof Error ? err.message : String(err))
+      }
     }
-  }, [])
+  }, [commitUpdateState])
 
   useEffect(() => {
+    if (props.updateState !== undefined) return
     const unsub = subscribeServerEvent('system_update', event => {
       if (!updateCheckActiveRef.current) return
-      try {
-        const parsed = JSON.parse(event.data) as SystemUpdateCheckState
-        if (parsed && typeof parsed === 'object' && parsed.current_version) {
-          setUpdateState(parsed)
-        }
-      } catch {
-        // Ignore malformed SSE event payload.
+      const parsed = parseSystemUpdateEventData(event.data)
+      if (parsed) {
+        commitUpdateState(parsed)
       }
     })
-    return unsub
-  }, [])
+    const unsubReconnect = subscribeServerReconnect(() => {
+      if (!updateCheckActiveRef.current) return
+      api.systemUpdateCheckStatus().then(state => {
+        if (updateCheckActiveRef.current) commitUpdateState(state)
+      }).catch(() => {})
+    })
+    return () => {
+      unsub()
+      unsubReconnect()
+    }
+  }, [commitUpdateState, props.updateState])
 
   useEffect(() => {
+    if (props.updateState !== undefined) return
     let cancelled = false
     const generation = updateCheckGenerationRef.current
     api.systemUpdateCheckStatus().then(state => {
       if (cancelled || !updateCheckActiveRef.current || updateCheckGenerationRef.current !== generation) return
-      setUpdateState(state)
+      commitUpdateState(state)
       if (state.status === 'checking') {
         scheduleUpdatePoll(generation, 0)
       }
@@ -586,7 +607,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     return () => {
       cancelled = true
     }
-  }, [scheduleUpdatePoll])
+  }, [commitUpdateState, props.updateState, scheduleUpdatePoll])
 
   const startInstall = async (profile: 'vocal' | 'full' | 'directml') => {
     setInstallActionError('')
@@ -794,39 +815,125 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           </div>
         )}
 
-        {updateState && (
-          <div className="sys-pref-row sys-update-card" aria-live="polite">
-            <span className="sys-pref-version-wrap">
-              <strong>{t('BDF Studio {version}', { version: updateState.current_version })}</strong>
-              {updateState.status === 'checking' && <span className="sys-diag-muted">{t('Checking for updates…')}</span>}
-              {updateState.status === 'current' && <span className="sys-diag-muted">{t('You are up to date')}</span>}
-              {updateState.status === 'unavailable' && (
-                <span className="sys-diag-muted">
-                  {updateState.error ? formatRuntimeMessage(updateState.error, locale) : t('Update check unavailable offline')}
-                </span>
-              )}
-              {updateState.status === 'update_available' && updateState.html_url && /^https:\/\//i.test(updateState.html_url.trim()) && (
-                <a
-                  className="sys-update-link"
-                  href={updateState.html_url.trim()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={event => {
-                    if (props.onOpenUpdateModal) {
-                      event.preventDefault()
-                      props.onOpenUpdateModal()
-                    }
-                  }}
-                >
-                  {t('Version {version} is available', { version: updateState.latest_version || updateState.tag_name || '' })}
-                </a>
-              )}
-            </span>
-            <button type="button" className="sys-update-check-btn" disabled={updateState.status === 'checking'} onClick={() => void runUpdateCheck(true)}>
-              {updateState.status === 'idle' ? t('Check for updates') : t('Check again')}
-            </button>
-          </div>
-        )}
+        {updateState && (() => {
+          const dl = updateState.download
+          const dlStatus = dl?.status || 'idle'
+          const latestVer = updateState.latest_version || updateState.tag_name || dl?.version || ''
+          const dlPct = dl && dl.total_bytes > 0
+            ? Math.min(100, Math.round((dl.downloaded_bytes / dl.total_bytes) * 100))
+            : 0
+          const safeHtmlUrl = updateState.html_url && /^https:\/\//i.test(updateState.html_url.trim())
+            ? updateState.html_url.trim()
+            : null
+          const isUpdateAvailable = updateState.status === 'update_available' || dlStatus !== 'idle'
+          const updateActionLabel = dlStatus === 'ready'
+            ? t('Restart and install')
+            : dlStatus === 'probing' || dlStatus === 'downloading' || dlStatus === 'verifying'
+              ? t('View progress')
+              : dlStatus === 'paused'
+                ? t('Continue download')
+                : dlStatus === 'error'
+                  ? t('View details')
+                  : t('Update now')
+          const showRecheckIcon = isUpdateAvailable && (dlStatus === 'idle' || dlStatus === 'error')
+
+          return (
+            <div className="sys-pref-row sys-update-card" aria-live="polite">
+              <span className="sys-pref-version-wrap">
+                <strong>{t('BDF Studio {version}', { version: updateState.current_version })}</strong>
+                {updateError ? (
+                  <span className="sys-update-status is-warn">{formatRuntimeMessage(updateError, locale)}</span>
+                ) : updateState.status === 'checking' && dlStatus === 'idle' ? (
+                  <span className="sys-diag-muted">{t('Checking for updates…')}</span>
+                ) : updateState.status === 'current' && dlStatus === 'idle' ? (
+                  <span className="sys-diag-muted">{t('You are up to date')}</span>
+                ) : updateState.status === 'unavailable' && dlStatus === 'idle' ? (
+                  <span className="sys-diag-muted">
+                    {updateState.error ? formatRuntimeMessage(updateState.error, locale) : t('Update check unavailable offline')}
+                  </span>
+                ) : isUpdateAvailable ? (
+                  dlStatus === 'ready' ? (
+                    <span className="sys-update-status is-ready">
+                      {t('{version} is ready to install', { version: latestVer })}
+                    </span>
+                  ) : dlStatus === 'probing' ? (
+                    <span className="sys-update-status is-active">{t('Selecting fastest download source')}</span>
+                  ) : dlStatus === 'downloading' ? (
+                    <span className="sys-update-status is-active">
+                      {t('Downloading {version} {percent}%', { version: latestVer, percent: dlPct })}
+                    </span>
+                  ) : dlStatus === 'paused' ? (
+                    <span className="sys-update-status is-warn">
+                      {t('Paused {percent}%', { percent: dlPct })}
+                    </span>
+                  ) : dlStatus === 'verifying' ? (
+                    <span className="sys-update-status is-active">{t('Verifying installer integrity')}</span>
+                  ) : dlStatus === 'error' ? (
+                    <span className="sys-update-status is-warn">
+                      {dl?.error_code === 'checksum_mismatch'
+                        ? t('Installer verification failed')
+                        : dl?.error_code === 'insufficient_disk_space'
+                          ? t('Insufficient disk space')
+                          : dl?.error_code === 'io_error'
+                            ? t('Failed to save installer file')
+                            : t('Download interrupted')}
+                    </span>
+                  ) : (
+                    <span className="sys-update-status is-available">
+                      {t('Version {version} is available', { version: latestVer })}
+                    </span>
+                  )
+                ) : null}
+              </span>
+              <div className="sys-update-actions">
+                {isUpdateAvailable ? (
+                  <>
+                    {showRecheckIcon && (
+                      <button
+                        type="button"
+                        className="sys-update-check-btn is-icon-only"
+                        title={t('Check again')}
+                        aria-label={t('Check again')}
+                        onClick={() => void runUpdateCheck(true)}
+                      >
+                        <RefreshCw size={12} aria-hidden="true" />
+                      </button>
+                    )}
+                    {props.onOpenUpdateModal ? (
+                      <button
+                        type="button"
+                        className="sys-update-primary-btn"
+                        data-testid="sys-update-primary-btn"
+                        onClick={() => props.onOpenUpdateModal?.(updateState)}
+                      >
+                        {updateActionLabel}
+                      </button>
+                    ) : dlStatus === 'idle' && safeHtmlUrl ? (
+                      <a
+                        className="sys-update-primary-btn"
+                        data-testid="sys-update-primary-btn"
+                        href={safeHtmlUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t('Open download page')}
+                      </a>
+                    ) : null}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="sys-update-check-btn"
+                    disabled={updateState.status === 'checking'}
+                    onClick={() => void runUpdateCheck(true)}
+                  >
+                    {updateState.status === 'idle' || updateState.status === 'checking' ? t('Check for updates') : t('Check again')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        })()}
       </div>
 
       {/* Section 2: Models & Diagnostics (PD-25) */}

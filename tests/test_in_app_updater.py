@@ -401,3 +401,284 @@ def test_latest_json_supports_both_windows_inno_and_legacy_nsis(monkeypatch, tmp
             assert _detect_can_auto_install() is True
         monkeypatch.setenv("BDF_STUDIO_INSTALL_MODE", "portable")
         assert _detect_can_auto_install() is False
+
+
+def test_race_download_sources_keeps_fast_sources_when_one_mirror_times_out():
+    from bdf_studio.core.update_check import race_download_sources
+
+    release_slow = threading.Event()
+    candidates = [
+        {"url": "https://fast.example/setup.exe", "label": "fast", "kind": "mirror"},
+        {"url": "https://stalled.example/setup.exe", "label": "stalled", "kind": "mirror"},
+    ]
+
+    def fake_probe(candidate: dict[str, str]):
+        if candidate["label"] == "fast":
+            return {
+                "url": candidate["url"],
+                "origin_url": candidate["url"],
+                "label": "fast",
+                "kind": "mirror",
+                "supports_range": True,
+                "total_size": 1024,
+                "speed_bps": 5_000_000.0,
+                "latency_s": 0.02,
+            }
+        release_slow.wait(timeout=5.0)
+        return None
+
+    started = time.monotonic()
+    try:
+        ranked = race_download_sources(candidates, timeout=0.1, probe_fn=fake_probe)
+    finally:
+        release_slow.set()
+    elapsed = time.monotonic() - started
+
+    assert [item["label"] for item in ranked] == ["fast"]
+    assert elapsed < 3.0
+
+
+def test_event_bus_system_update_envelope_wraps_status_under_payload(tmp_path: Path):
+    import asyncio
+
+    from bdf_studio.server.events import EventBus
+
+    async def _exercise():
+        bus = EventBus()
+        queue = bus.subscribe()
+        checker = GitHubUpdateChecker(current_version="0.1.3", data_dir=tmp_path, event_bus=bus)
+        checker._publish_update_event()
+        event = await asyncio.wait_for(queue.get(), timeout=2.0)
+        bus.unsubscribe(queue)
+        return event
+
+    event = asyncio.run(_exercise())
+    assert event["type"] == "system_update"
+    assert isinstance(event["payload"], dict)
+    assert event["payload"]["current_version"] == "0.1.3"
+    assert event["payload"]["status"] == "idle"
+
+
+def test_github_api_304_etag_cache_preserves_sha256sums(monkeypatch):
+    import json
+
+    from bdf_studio.core import update_check as uc
+
+    sha = "a" * 64
+    calls: list[tuple[str, dict[str, str] | None]] = []
+
+    def fake_fetch(url: str, timeout: float, *, max_bytes: int, headers=None, validate_fn=uc._validate_release_url):
+        calls.append((url, headers))
+        if url.endswith("/latest.json"):
+            raise RuntimeError("latest.json unreachable")
+        if url.endswith("/SHA256SUMS.txt"):
+            return (200, {}, f"{sha}  BDFStudio-Setup-x64.exe\n".encode())
+        if headers and headers.get("If-None-Match") == '"etag-1"':
+            return (304, {}, b"")
+        body = {
+            "tag_name": "v0.2.1",
+            "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.1",
+            "body": "notes",
+            "assets": [
+                {
+                    "name": "BDFStudio-Setup-x64.exe",
+                    "browser_download_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.1/BDFStudio-Setup-x64.exe",
+                    "size": 1024,
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.1/SHA256SUMS.txt",
+                    "size": 128,
+                },
+            ],
+        }
+        return (200, {"etag": '"etag-1"'}, json.dumps(body).encode())
+
+    monkeypatch.setattr(uc, "_fetch_bounded_bytes", fake_fetch)
+    etag_cache: dict[str, tuple[str, dict]] = {}
+
+    first = uc._fetch_latest_metadata_multi(
+        api_url=uc.GITHUB_RELEASES_API,
+        timeout=3.0,
+        use_china_mirror=False,
+        etag_cache=etag_cache,
+    )
+    second = uc._fetch_latest_metadata_multi(
+        api_url=uc.GITHUB_RELEASES_API,
+        timeout=3.0,
+        use_china_mirror=False,
+        etag_cache=etag_cache,
+    )
+    assert uc._extract_release_record(first)["asset_sha256"] == sha
+    assert uc._extract_release_record(second)["asset_sha256"] == sha
+
+
+def test_offline_check_preserves_ready_installer_and_prepare_requires_sha256(tmp_path: Path):
+    payload, sha = _make_fake_installer(16 * 1024)
+    cache_dir = tmp_path / "updates" / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached_exe = cache_dir / "BDFStudio-0.2.0-Setup-x64.exe"
+    cached_exe.write_bytes(payload)
+
+    fail_next = [False]
+
+    def fetcher(_url: str, _timeout: float) -> dict:
+        if fail_next[0]:
+            raise RuntimeError("offline")
+        return {
+            "version": "0.2.0",
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.0",
+            "notes": "v0.2.0",
+            "assets": {
+                "windows_inno": {
+                    "name": "BDFStudio-Setup-x64.exe",
+                    "url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.0/BDFStudio-Setup-x64.exe",
+                    "size": len(payload),
+                    "sha256": sha,
+                }
+            },
+        }
+
+    checker = GitHubUpdateChecker(
+        current_version="0.1.3",
+        fetcher=fetcher,
+        data_dir=tmp_path,
+        can_auto_install=True,
+    )
+    checker.start(force=True)
+    _wait_for(lambda: checker.status()["download"]["status"] == "ready")
+
+    fail_next[0] = True
+    checker.start(force=True)
+    _wait_for(lambda: checker.status()["status"] == "update_available" and checker.status()["error"] == "offline")
+    snap = checker.status()
+    assert snap["latest_version"] == "0.2.0"
+    assert snap["download"]["status"] == "ready"
+    prepared = checker.prepare_install(reopen_project_id="proj-1")
+    assert prepared["ok"] is True
+
+    # Clearing reopen_project_id with None removes previously persisted ID.
+    checker.prepare_install(reopen_project_id=None)
+    assert checker.consume_pending_reopen_project() is None
+
+    # Missing SHA-256 must never promote an unverified file or bypass prepare_install.
+    checker_no_sha = GitHubUpdateChecker(
+        current_version="0.1.3",
+        fetcher=lambda _u, _t: {
+            "version": "0.2.0",
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.0",
+            "assets": {"windows_inno": {"name": "BDFStudio-Setup-x64.exe", "url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.0/BDFStudio-Setup-x64.exe", "size": len(payload)}},
+        },
+        data_dir=tmp_path,
+        can_auto_install=True,
+    )
+    checker_no_sha.start(force=True)
+    _wait_for(lambda: checker_no_sha.status()["status"] == "update_available")
+    assert checker_no_sha.status()["download"]["status"] == "idle"
+
+
+def test_newer_release_resets_older_ready_download_instead_of_deleting_it(tmp_path: Path):
+    payload_a, sha_a = _make_fake_installer(16 * 1024)
+    payload_b, sha_b = _make_fake_installer(20 * 1024)
+    cache_dir = tmp_path / "updates" / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    exe_a = cache_dir / "BDFStudio-0.2.0-Setup-x64.exe"
+    exe_a.write_bytes(payload_a)
+
+    current_release = [
+        {
+            "version": "0.2.0",
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.0",
+            "assets": {"windows_inno": {"name": "BDFStudio-Setup-x64.exe", "url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.0/BDFStudio-Setup-x64.exe", "size": len(payload_a), "sha256": sha_a}},
+        }
+    ]
+    checker = GitHubUpdateChecker(
+        current_version="0.1.3",
+        fetcher=lambda _u, _t: current_release[0],
+        data_dir=tmp_path,
+        can_auto_install=True,
+    )
+    checker.start(force=True)
+    _wait_for(lambda: checker.status()["download"]["status"] == "ready")
+
+    current_release[0] = {
+        "version": "0.2.1",
+        "tag_name": "v0.2.1",
+        "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.1",
+        "assets": {"windows_inno": {"name": "BDFStudio-Setup-x64.exe", "url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.1/BDFStudio-Setup-x64.exe", "size": len(payload_b), "sha256": sha_b}},
+    }
+    checker.start(force=True)
+    _wait_for(lambda: checker.status()["latest_version"] == "0.2.1")
+    assert checker.status()["download"]["status"] == "idle"
+    assert exe_a.is_file()
+
+
+def test_cancel_during_probing_returns_idle_not_network_error(tmp_path: Path):
+    payload, sha = _make_fake_installer(16 * 1024)
+    probing_started = threading.Event()
+    release_probe = threading.Event()
+
+    def slow_fail_probe(_cand: dict[str, str]):
+        probing_started.set()
+        release_probe.wait(timeout=3.0)
+        return None
+
+    checker = GitHubUpdateChecker(
+        current_version="0.1.3",
+        fetcher=lambda _u, _t: {
+            "version": "0.2.0",
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/tag/v0.2.0",
+            "assets": {"windows_inno": {"name": "BDFStudio-Setup-x64.exe", "url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.0/BDFStudio-Setup-x64.exe", "size": len(payload), "sha256": sha}},
+        },
+        data_dir=tmp_path,
+        can_auto_install=True,
+        mirror_fetcher=lambda _t: [],
+        source_prober=slow_fail_probe,
+    )
+    checker.start(force=True)
+    _wait_for(lambda: checker.status()["status"] == "update_available")
+    checker.start_download()
+    assert probing_started.wait(timeout=2.0)
+    checker.cancel_download()
+    release_probe.set()
+    _wait_for(lambda: checker.status()["download"]["status"] == "idle")
+    assert checker.status()["download"]["error_code"] is None
+
+
+def test_remote_mode_blocks_all_mutating_update_endpoints_and_hides_cache_dir(monkeypatch, tmp_path: Path):
+    checker = GitHubUpdateChecker(current_version="0.2.0", data_dir=tmp_path, can_auto_install=True)
+    monkeypatch.setattr(server_app, "update_checker", checker)
+    monkeypatch.setattr(server_app, "_REMOTE_MODE_OVERRIDE", True)
+    client = TestClient(server_app.app)
+    try:
+        status_resp = client.get("/api/system/update-check")
+        assert status_resp.status_code == 200
+        assert status_resp.json()["cache_dir"] is None
+
+        assert client.post("/api/system/update-check").status_code == 403
+        assert client.put("/api/system/update/preferences", json={"auto_check": False}).status_code == 403
+        assert client.post("/api/system/update/download/pause").status_code == 403
+        assert client.post("/api/system/update/download/cancel").status_code == 403
+        assert client.get("/api/system/update/reopen-project").status_code == 403
+    finally:
+        monkeypatch.setattr(server_app, "_REMOTE_MODE_OVERRIDE", None)
+
+
+def test_stream_validated_get_rejects_http_downgrade_and_loopback_redirect():
+    import httpx
+    import pytest
+
+    from bdf_studio.core.update_check import _stream_validated_get
+
+    for bad_location in ("http://mirror.example/setup.exe", "https://127.0.0.1/internal"):
+        def handler(request: httpx.Request, target: str = bad_location) -> httpx.Response:
+            return httpx.Response(302, headers={"Location": target})
+
+        with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False) as client:
+            with pytest.raises(ValueError, match="Untrusted redirect"):
+                with _stream_validated_get(client, "https://mirror.example/start", headers={}):
+                    pass

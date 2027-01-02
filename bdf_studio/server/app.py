@@ -2476,7 +2476,10 @@ class UpdatePrepareInstallRequest(StrictRequestModel):
 
 @app.get("/api/system/update-check")
 def system_update_check_status() -> dict[str, Any]:
-    return update_checker.status()
+    snap = update_checker.status()
+    if is_remote_mode():
+        snap["cache_dir"] = None
+    return snap
 
 
 @app.post("/api/system/update-check")
@@ -2485,6 +2488,8 @@ def system_update_check_start(
     auto: bool = False,
     use_china_mirror: bool = False,
 ) -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "update checks are disabled in remote mode")
     if not auto and not use_china_mirror:
         return update_checker.start(force=force)
     return update_checker.start(force=force, auto=auto, use_china_mirror=use_china_mirror)
@@ -2492,6 +2497,8 @@ def system_update_check_start(
 
 @app.put("/api/system/update/preferences")
 def system_update_preferences(payload: UpdatePreferencesRequest) -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "update preferences are disabled in remote mode")
     kwargs: dict[str, Any] = {}
     if payload.auto_check is not None:
         kwargs["auto_check"] = payload.auto_check
@@ -2515,16 +2522,22 @@ def system_update_download_start(payload: UpdateDownloadRequest | None = None) -
 
 @app.post("/api/system/update/download/pause")
 def system_update_download_pause() -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "in-app update download is disabled in remote mode")
     return update_checker.pause_download()
 
 
 @app.post("/api/system/update/download/cancel")
 def system_update_download_cancel() -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "in-app update download is disabled in remote mode")
     return update_checker.cancel_download()
 
 
 @app.get("/api/system/update/reopen-project")
 def system_update_reopen_project() -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "reopen project state is disabled in remote mode")
     return {"project_id": update_checker.consume_pending_reopen_project()}
 
 

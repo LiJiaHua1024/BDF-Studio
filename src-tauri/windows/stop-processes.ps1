@@ -12,12 +12,23 @@ $root = [System.IO.Path]::GetFullPath($raw).TrimEnd([char]92) + [char]92
 $shellExe = $root + 'bdf-studio.exe'
 $runtimeRoot = $root + 'resources\runtime\'
 
-# Never stop this script or the installer processes that started it.
+# Never stop this script or the installer processes that started it, but stop walking the
+# ancestor chain once we reach the old bdf-studio.exe or bundled runtime so an in-app update
+# launcher parent process still exiting does not get skipped.
 $byId = @{}
 foreach ($item in @(Get-CimInstance Win32_Process)) { $byId[[int]$item.ProcessId] = $item }
 $skip = New-Object System.Collections.Generic.HashSet[int]
 $cur = [int]$PID
-while ($cur -gt 0 -and $skip.Add($cur)) {
+while ($cur -gt 0) {
+    if ($cur -ne [int]$PID -and $byId.ContainsKey($cur)) {
+        $ancExe = $byId[$cur].ExecutablePath
+        if ($ancExe -and (
+            $ancExe.Equals($shellExe, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $ancExe.StartsWith($runtimeRoot, [System.StringComparison]::OrdinalIgnoreCase))) {
+            break
+        }
+    }
+    if (-not $skip.Add($cur)) { break }
     if ($byId.ContainsKey($cur)) { $cur = [int]$byId[$cur].ParentProcessId } else { break }
 }
 
