@@ -3,11 +3,11 @@
 ; seamless in-place upgrades, and clean migration from older NSIS installs.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.3"
+  #define MyAppVersion "0.2.0"
 #endif
 
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "0.1.3.0"
+  #define MyAppNumericVersion "0.2.0.0"
 #endif
 
 #ifndef MyMainExe

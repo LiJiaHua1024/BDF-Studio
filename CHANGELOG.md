@@ -2,6 +2,29 @@
 
 本文件记录 **BDF Studio** 的主要版本变更。
 
+## [0.2.0] - 2027-01-02
+
+Windows 安装程序迁移至 Inno Setup 7，并新增 Windows AMD 显卡识别、开箱 DirectML 加速与实验性 AMD ROCm 7.2.1 一键配置。
+
+### 新增与改进
+
+- **Windows 安装包迁移至 Inno Setup 7**：将桌面安装程序由旧版 NSIS 切换为 Inno Setup 7（`BDFStudio-Setup-x64.exe`），提供现代 Windows 11 动态浅色/深色向导与简体中文/英文界面，保持单用户免提权安装。
+- **更安全的覆盖升级、卸载与旧版 NSIS 原地迁移**：升级与卸载时自动停止运行中的桌面端与内嵌 Python 侧车进程，仅清理 `resources\runtime` 运行时目录并保留同目录用户附加文件，卸载时自动备份并恢复 `.ustx` / `.svp` / `.bdfproj` 的第三方关联；旧版 `v0.1.0` 至 `v0.1.3` 客户端通过应用内更新传入 `/P /UPDATE` 时，由 Inno Setup 在进程内以无向导进度模式完成原地迁移、清理旧版卸载项并保留原有的桌面快捷方式状态。
+- **Windows AMD GPU 检测与开箱 DirectML 加速**：新增原生 Windows DXGI 显卡与显存枚举及 AMD Adrenalin 驱动版本检测，接入诊断面板与 `VRAMManager` 显存调度；Windows 安装包内置 `onnxruntime-directml`，使 DiffSinger ONNX 在 AMD、Intel 及非 CUDA 显卡上开箱启用 DirectX 12 加速（自动过滤 WARP 等软件适配器，遇单模型驱动异常时按模型回退 CPU）。
+- **实验性 AMD ROCm 7.2.1 Windows PyTorch 安装与自检工具**：在「工作室 → 环境」中识别官方 ROCm 7.2.1 Windows 支持矩阵内的 Radeon RX 9000、主流 RX 7000 及 Ryzen AI Max / 300 核显，提供依赖一键配置、Adrenalin 26.2.2 最低驱动版本检查与官方驱动入口、MIOpen 快速内核选择及 Windows `torch.distributed` 兼容垫片，并对老旧显卡隐藏不支持的重型 PyTorch 模型安装项；同步新增独立免配置自检脚本 `scripts/bdf_amd_selfcheck.bat`。
+
+<details>
+<summary>English Summary</summary>
+
+**BDF Studio v0.2.0** migrates the Windows desktop installer from NSIS to Inno Setup 7 and adds Windows AMD GPU detection, out-of-the-box DirectML acceleration, and experimental AMD ROCm 7.2.1 bootstrap support:
+
+- **Inno Setup 7 Windows Installer**: Replaces Tauri's legacy NSIS bundle with a per-user Inno Setup 7 installer (`BDFStudio-Setup-x64.exe`) featuring modern dynamic Windows 11 light/dark styling and Simplified Chinese / English UI.
+- **Safer Upgrades, Uninstall & Legacy NSIS Migration**: Stops running app and bundled Python sidecar processes before overwrite-upgrade or uninstall, cleans only `resources\runtime` while preserving user side-files, and backs up/restores third-party `.ustx` / `.svp` / `.bdfproj` associations on uninstall. Legacy `v0.1.0`–`v0.1.3` NSIS clients passing `/P /UPDATE` migrate in-place inside the Inno Setup wizard while removing legacy NSIS entries and preserving desktop shortcut preferences.
+- **Windows AMD GPU Detection & Bundled DirectML**: Adds native Windows DXGI adapter/VRAM enumeration and AMD Adrenalin driver probing wired into runtime diagnostics and `VRAMManager`. The Windows installer now bundles `onnxruntime-directml` so DiffSinger ONNX uses DirectX 12 acceleration out of the box on AMD, Intel, and non-CUDA GPUs, skipping software adapters and falling back per-model to CPU on driver errors.
+- **Experimental AMD ROCm 7.2.1 Bootstrap & Self-Check**: Adds official AMD ROCm 7.2.1 Windows PyTorch bootstrap support for supported Radeon RX 9000, select RX 7000, and Ryzen AI Max / 300 GPUs (Windows 11, Adrenalin 26.2.2+), including MIOpen fast kernel selection, a Windows `torch.distributed` shim for ACE-Step/SoulX workers, driver gating with official download links, legacy GPU hiding for unsupported heavy PyTorch models, and the standalone `scripts/bdf_amd_selfcheck.bat` diagnostic script.
+
+</details>
+
 ## [0.1.3] - 2027-01-02
 
 关窗与未保存状态保护修复、顶栏 MIDI Clock 布局修复及更新日志控件清理。
