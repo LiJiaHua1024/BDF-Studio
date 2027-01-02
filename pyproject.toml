@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "bdf-studio"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local-first open AI singing & vocal production DAW workstation"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowRightToLine,
@@ -48,7 +49,8 @@ import {
   toggleMaximizeCurrentDesktopWindow,
 } from '../desktopBridge'
 import { tr, useI18n } from '../i18n'
-import type { DesktopLocalFile, LoudnessReading, Project } from '../types'
+import type { BuiltinProjectTemplate, DesktopLocalFile, LoudnessReading, Project } from '../types'
+import { builtinTemplateDescription, builtinTemplateName } from '../welcomeTemplates'
 import type { StudioDrawerTab } from './StudioDock'
 import { beatUnitTicks, measurePosition, normalizedTempoMap, tickDurationSeconds, ticksToSeconds } from '../tempo'
 import { formatChord, isImeComposing, isShortcutCaptureEvent, matchesShortcut, shortcutBindings } from '../shortcuts'
@@ -82,7 +84,9 @@ interface Props {
   onFollowToggle?(): void
   onMetronomeToggle?(): void
   onTitleChange(title: string): void
-  onOpenStudioDemo?(): void
+  onCreateBuiltinTemplate?(templateId: string): void
+  builtinTemplates?: BuiltinProjectTemplate[]
+  projectTransitionBusy?: boolean
   onBpmChange(bpm: number): void
   onTimeSignatureChange(numerator: number, denominator: number): void
   onUndo(): void
@@ -121,7 +125,7 @@ interface Props {
   saveError: string
   onRetrySave(): void
   onOpenProject(projectId: string): void
-  onNewProject(): void
+  onNewProject(): Promise<boolean>
   onDuplicateProject(projectId?: string): void
   onDeleteProject(projectId?: string): void
   onUpdateProjectOrganization(projectId: string, patch: { pinned?: boolean; tags?: string[]; folders?: string[] }): void
@@ -329,6 +333,7 @@ export default function TransportBar(props: Props) {
   const [projectSort, setProjectSort] = useState<'updated' | 'title'>('updated')
   const [pinnedOnly, setPinnedOnly] = useState(false)
   const [projectRowMenuId, setProjectRowMenuId] = useState<string | null>(null)
+  const [projectRowMenuPos, setProjectRowMenuPos] = useState<{ top: number; left: number } | null>(null)
   const [templates, setTemplates] = useState<any[]>([])
   const [templateName, setTemplateName] = useState('')
   const [templateDescription, setTemplateDescription] = useState('')
@@ -377,6 +382,9 @@ export default function TransportBar(props: Props) {
   recordingRef.current = recording
   const managerTriggerRef = useRef<HTMLButtonElement | null>(null)
   const managerPopoverRef = useRef<HTMLDivElement | null>(null)
+  const projectRowMenuRef = useRef<HTMLDivElement | null>(null)
+  const projectRowMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const projectRowMenuLayerRef = useRef<{ contains(node: unknown): boolean }>({ contains: () => false })
   const importTriggerRef = useRef<HTMLButtonElement | null>(null)
   const importMenuRef = useRef<HTMLDivElement | null>(null)
   const recordPrefsTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -410,6 +418,55 @@ export default function TransportBar(props: Props) {
     setManagerOpen(false)
   }
   useDismissibleLayer(managerOpen, () => closeManager(), [managerTriggerRef, managerPopoverRef])
+  projectRowMenuLayerRef.current = {
+    contains: (node: unknown) => {
+      if (typeof Node === 'undefined' || !(node instanceof Node)) return false
+      if (projectRowMenuRef.current?.contains(node)) return true
+      return Boolean(projectRowMenuTriggerRef.current?.contains(node))
+    },
+  }
+  // Registered after the popover layer so Escape closes the row menu first, then the library.
+  useDismissibleLayer(
+    Boolean(projectRowMenuId),
+    () => setProjectRowMenuId(null),
+    [projectRowMenuLayerRef as unknown as RefObject<HTMLElement | null>],
+    { ignoreSelectors: [] },
+  )
+  useLayoutEffect(() => {
+    if (!projectRowMenuId) {
+      setProjectRowMenuPos(null)
+      return
+    }
+    const menu = projectRowMenuRef.current
+    const trigger = projectRowMenuTriggerRef.current
+    if (!menu || !trigger) return
+    const reposition = () => {
+      const currentMenu = projectRowMenuRef.current
+      const currentTrigger = projectRowMenuTriggerRef.current
+      if (!currentMenu || !currentTrigger) return
+      const triggerRect = currentTrigger.getBoundingClientRect()
+      const menuRect = currentMenu.getBoundingClientRect()
+      const margin = 8
+      const gap = 4
+      const spaceBelow = window.innerHeight - triggerRect.bottom - margin
+      const spaceAbove = triggerRect.top - margin
+      const openAbove = spaceBelow < menuRect.height && spaceAbove > spaceBelow
+      const rawTop = openAbove ? triggerRect.top - gap - menuRect.height : triggerRect.bottom + gap
+      const top = Math.max(margin, Math.min(rawTop, Math.max(margin, window.innerHeight - menuRect.height - margin)))
+      const rawLeft = triggerRect.right - menuRect.width
+      const left = Math.max(margin, Math.min(rawLeft, Math.max(margin, window.innerWidth - menuRect.width - margin)))
+      setProjectRowMenuPos(current => (
+        current && Math.abs(current.top - top) < 0.5 && Math.abs(current.left - left) < 0.5 ? current : { top, left }
+      ))
+    }
+    reposition()
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, true)
+    return () => {
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+    }
+  }, [projectRowMenuId])
   useDismissibleLayer(importMenuOpen, () => setImportMenuOpen(false), [importTriggerRef, importMenuRef])
   useDismissibleLayer(recordPrefsOpen, () => setRecordPrefsOpen(false), [recordPrefsTriggerRef, recordPrefsPopoverRef])
   useDismissibleLayer(recordChoiceOpen, () => setRecordChoiceOpen(false), [recordChoiceTriggerRef, recordChoicePopoverRef])
@@ -1400,7 +1457,13 @@ export default function TransportBar(props: Props) {
         >
           <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
-        <button type="button" className="new-project" data-short="+" disabled={anyRecording || recordBusy} onClick={props.onNewProject} title={t('New project')} aria-label={t('New project')}>
+        {props.projectTransitionBusy && (
+          <span className="project-transition-busy" role="status" aria-live="polite" data-testid="project-transition-busy">
+            <span className="project-transition-spinner" aria-hidden="true" />
+            <span>{t('Switching project…')}</span>
+          </span>
+        )}
+        <button type="button" className="new-project" data-short="+" disabled={anyRecording || recordBusy || Boolean(props.projectTransitionBusy)} aria-busy={Boolean(props.projectTransitionBusy)} onClick={() => { void props.onNewProject() }} title={t('New project')} aria-label={t('New project')}>
           <Plus size={14} strokeWidth={2} aria-hidden="true" />
         </button>
         <input
@@ -1434,22 +1497,22 @@ export default function TransportBar(props: Props) {
                   type="button"
                   className="project-manager-new-btn"
                   title={t('New project')}
-                  onClick={() => { props.onNewProject(); closeManager() }}
+                  disabled={Boolean(props.projectTransitionBusy)}
+                  aria-busy={Boolean(props.projectTransitionBusy)}
+                  onClick={() => { void props.onNewProject().then(created => { if (created) closeManager() }) }}
                 >
                   <Plus size={12} aria-hidden="true" />
                   <span>{t('New project')}</span>
                 </button>
-                {props.onOpenStudioDemo && (
-                  <button
-                    type="button"
-                    className="studio-demo-button"
-                    data-testid="open-studio-demo-button"
-                    title={t('Create the built-in F-major Mandarin ballad demo project')}
-                    onClick={() => { props.onOpenStudioDemo?.(); closeManager() }}
-                  >
-                    <span>{t('Open Studio Demo')}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="studio-demo-button"
+                  data-testid="open-studio-demo-button"
+                  title={t('Browse built-in multi-track starter templates')}
+                  onClick={() => { setProjectRowMenuId(null); setManagerTab('templates') }}
+                >
+                  <span>{t('Open Studio Demo')}</span>
+                </button>
                 <button type="button" className="popover-close" aria-label={t('Close project manager')} onClick={() => closeManager()}>
                   <X size={13} aria-hidden="true" />
                 </button>
@@ -1474,7 +1537,7 @@ export default function TransportBar(props: Props) {
                 onClick={() => setManagerTab('templates')}
               >
                 {t('Templates')}
-                <span className="project-manager-tab-count">{templates.length}</span>
+                <span className="project-manager-tab-count">{templates.length + (props.builtinTemplates?.length ?? 0)}</span>
               </button>
             </div>
             {managerTab === 'projects' ? (
@@ -1519,8 +1582,8 @@ export default function TransportBar(props: Props) {
                 </div>
                 <div className="project-manager-list">
                   {visibleProjects.map(item => (
-                    <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''} ${item.corrupt ? 'corrupt' : ''}`.trim()} key={item.id}>
-                      <button type="button" className="project-open-button" disabled={Boolean(item.corrupt)} title={item.corrupt ? item.error : undefined} onClick={() => { if (!item.corrupt) { props.onOpenProject(item.id); closeManager() } }}>
+                    <div className={`project-manager-row ${item.id === props.project.id ? 'current' : ''} ${item.corrupt ? 'corrupt' : ''}`.trim()} key={item.id} data-project-id={item.id}>
+                      <button type="button" className="project-open-button" disabled={Boolean(item.corrupt) || Boolean(props.projectTransitionBusy)} title={item.corrupt ? item.error : undefined} onClick={() => { if (!item.corrupt) { props.onOpenProject(item.id); closeManager() } }}>
                         <strong>{item.title}</strong>
                         <span className="project-row-meta">
                           {item.corrupt ? (
@@ -1556,13 +1619,29 @@ export default function TransportBar(props: Props) {
                             type="button"
                             className={`project-more-btn ${projectRowMenuId === item.id ? 'active' : ''}`}
                             aria-label={t('More actions')}
+                            aria-haspopup="menu"
+                            aria-expanded={projectRowMenuId === item.id}
                             title={t('More actions')}
-                            onClick={() => setProjectRowMenuId(cur => cur === item.id ? null : item.id)}
+                            onClick={event => {
+                              const opening = projectRowMenuId !== item.id
+                              projectRowMenuTriggerRef.current = opening ? event.currentTarget : null
+                              setProjectRowMenuId(opening ? item.id : null)
+                            }}
                           >
                             <MoreHorizontal size={14} aria-hidden="true" />
                           </button>
                           {projectRowMenuId === item.id && (
-                            <div className="project-row-menu" role="menu">
+                            <div
+                              ref={projectRowMenuRef}
+                              className="project-row-menu"
+                              role="menu"
+                              aria-label={t('More actions')}
+                              style={{
+                                top: projectRowMenuPos?.top ?? 0,
+                                left: projectRowMenuPos?.left ?? 0,
+                                visibility: projectRowMenuPos ? 'visible' : 'hidden',
+                              }}
+                            >
                               {!item.corrupt && (
                                 <button type="button" role="menuitem" onClick={() => { setTagEditor({ projectId: item.id, value: (item.tags || []).join(', ') }); setFolderEditor(null); setProjectRowMenuId(null) }}>
                                   <Tag size={12} aria-hidden="true" />
@@ -1576,7 +1655,7 @@ export default function TransportBar(props: Props) {
                                 </button>
                               )}
                               {!item.corrupt && (
-                                <button type="button" role="menuitem" onClick={() => { props.onDuplicateProject(item.id); setProjectRowMenuId(null); closeManager() }}>
+                                <button type="button" role="menuitem" disabled={Boolean(props.projectTransitionBusy)} onClick={() => { props.onDuplicateProject(item.id); setProjectRowMenuId(null); closeManager() }}>
                                   <Copy size={12} aria-hidden="true" />
                                   <span>{t('Duplicate project')}</span>
                                 </button>
@@ -1649,6 +1728,39 @@ export default function TransportBar(props: Props) {
               </>
             ) : (
               <div className="template-library-panel">
+                {(props.builtinTemplates?.length ?? 0) > 0 && (
+                  <div className="template-builtin-section">
+                    <div className="template-library-title">
+                      {t('Built-in starter templates')}
+                      <span>{t('Original multi-track starting points bundled with BDF Studio')}</span>
+                    </div>
+                    <div className="template-builtin-list">
+                      {props.builtinTemplates!.map(template => (
+                        <div className="template-builtin-row" key={template.id} data-builtin-template-id={template.id}>
+                          <div className="template-summary">
+                            <strong>{builtinTemplateName(template, locale)}</strong>
+                            <span className="project-row-meta">
+                              <span>{template.track_count} {t('tracks')}</span>
+                              <span>{template.duration_bars} {t('bars')}</span>
+                              <span className="mono">{Math.round(template.bpm)} BPM</span>
+                            </span>
+                            <span className="template-desc">{builtinTemplateDescription(template, locale)}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="template-instantiate-button"
+                            disabled={Boolean(props.projectTransitionBusy)}
+                            onClick={() => { props.onCreateBuiltinTemplate?.(template.id); closeManager() }}
+                          >{t('Use')}</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="template-library-title">
+                  {t('Local templates')}
+                  <span>{t('Save the current project or import a template package')}</span>
+                </div>
                 <div className="template-library-form">
                   <input className="template-name-input" placeholder={t('Template name')} value={templateName} onChange={event => setTemplateName(event.target.value)} />
                   <input className="template-description-input" placeholder={t('Description (optional)')} value={templateDescription} onChange={event => setTemplateDescription(event.target.value)} />
@@ -1672,7 +1784,7 @@ export default function TransportBar(props: Props) {
                         {item.description && <span className="template-desc">{item.description}</span>}
                       </div>
                       <button type="button" className="template-export-button" disabled={Boolean(templatePackageBusy)} title={t('Export as .bdf-template.zip')} onClick={() => void exportTemplatePackage(item)}>{templatePackageBusy === item.id ? t('Working…') : t('Export')}</button>
-                      <button type="button" className="template-instantiate-button" onClick={() => { props.onInstantiateTemplate(item.id); closeManager() }}>{t('Use')}</button>
+                      <button type="button" className="template-instantiate-button" disabled={Boolean(props.projectTransitionBusy)} onClick={() => { props.onInstantiateTemplate(item.id); closeManager() }}>{t('Use')}</button>
                       <button type="button" className="danger template-delete-button" onClick={() => void deleteTemplate(item.id)}>{t('Delete')}</button>
                     </div>
                   ))}

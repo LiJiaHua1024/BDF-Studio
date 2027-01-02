@@ -671,7 +671,7 @@ def cmd_list_builtin_templates(args) -> None:
 
 def cmd_create_builtin_template(args) -> None:
     store, _ = services()
-    project = build_builtin_project_template(args.template, args.title)
+    project = build_builtin_project_template(args.template, args.title, args.locale)
     store.save(project)
     notify_web(project)
     emit(project.model_dump(mode="json"))
@@ -3029,6 +3029,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("create-builtin-template")
     p.add_argument("template")
     p.add_argument("--title")
+    p.add_argument("--locale", default=None)
     p.set_defaults(func=cmd_create_builtin_template)
 
     p = sub.add_parser("duplicate-project")

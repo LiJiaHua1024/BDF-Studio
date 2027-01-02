@@ -395,7 +395,7 @@ export const api = {
   duplicateProject: (projectId: string) => request<Project>(apiPath`/api/projects/${projectId}/duplicate`, json({ method: 'POST' })),
   deleteProject: (projectId: string) => request<any>(apiPath`/api/projects/${projectId}`, { method: 'DELETE' }),
   listBuiltinProjectTemplates: () => request<BuiltinProjectTemplate[]>('/api/builtin-project-templates'),
-  createBuiltinTemplateProject: (templateId: string, title?: string) => request<Project>(apiPath`/api/projects/builtin-templates/${encodeURIComponent(templateId)}`, json({ method: 'POST', body: JSON.stringify({ title: title || null }) })),
+  createBuiltinTemplateProject: (templateId: string, title?: string, locale?: string) => request<Project>(apiPath`/api/projects/builtin-templates/${encodeURIComponent(templateId)}`, json({ method: 'POST', body: JSON.stringify({ title: title || null, locale: locale || null }) })),
   listTemplates: (query = '') => request<any[]>(`/api/templates${query ? `?query=${encodeURIComponent(query)}` : ''}`),
   saveTemplate: (projectId: string, payload: { name: string; description?: string; tags?: string[] }) => request<any>(apiPath`/api/projects/${projectId}/templates`, json({ method: 'POST', body: JSON.stringify(payload) })),
   instantiateTemplate: (templateId: string, title?: string) => request<Project>(apiPath`/api/templates/${encodeURIComponent(templateId)}/instantiate`, json({ method: 'POST', body: JSON.stringify({ title: title || null }) })),

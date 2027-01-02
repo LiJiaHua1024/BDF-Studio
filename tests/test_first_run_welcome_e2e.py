@@ -48,13 +48,20 @@ def test_first_run_template_wizard_browser(tmp_path):
             page = browser.new_page(viewport={"width": 1400, "height": 900})
             errors = []
             page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
-            page.goto(base + "/?qa=first-run-welcome", wait_until="networkidle")
+            # Pin the English locale explicitly so the English copy assertions do not depend on the
+            # host OS language (a zh-CN desktop otherwise resolves to zh-CN through navigator.languages).
+            page.goto(base + "/?qa=first-run-welcome&lang=en", wait_until="networkidle")
             card = page.locator(".first-run-welcome")
             card.wait_for(timeout=8000)
             assert page.locator(".first-run-template-card").count() == 4
             text = card.inner_text()
-            assert "Open Studio Demo" in text
+            primary_buttons = [item.strip() for item in page.locator(".first-run-primary-actions button").all_inner_texts()]
+            assert "Open Studio Demo" not in text, "welcome card must not repeat the Open Studio Demo entry"
+            assert "Open Studio Demo" not in primary_buttons, primary_buttons
             assert "Start blank project" in text
+            assert primary_buttons.count("Start blank project") == 1
+            assert page.locator(".first-run-primary-actions button", has_text="Start blank project").first.is_enabled()
+            assert all(page.locator(".first-run-template-card").nth(i).is_enabled() for i in range(4))
             assert "Pop Ballad 4/4" in text
             assert "Chinese Pentatonic Arrangement" in text
             assert "Electronic Four-on-the-Floor" in text
@@ -92,6 +99,8 @@ def test_first_run_template_wizard_browser(tmp_path):
             card.wait_for(timeout=8000)
             zh_text = card.inner_text()
             assert "开始你的第一个 BDF Studio 工程" in zh_text
+            assert "打开示例工程" not in zh_text, "welcome card must not repeat the Open Studio Demo entry in zh-CN"
+            assert [item.strip() for item in page.locator(".first-run-primary-actions button").all_inner_texts()] == ["从空白工程开始"]
             assert "流行抒情 4/4" in zh_text
             assert "国风五声编配" in zh_text
             assert "电子四拍" in zh_text
@@ -109,6 +118,7 @@ def test_first_run_template_wizard_browser(tmp_path):
             assert created["metadata"]["template_provenance"] == "bdf-builtin-original"
             assert created["metadata"]["community_template"] is False
             assert sum(len(track.get("notes", [])) for track in created["tracks"]) == 18
+            assert [track["name"] for track in created["tracks"]] == ["引导人声", "钢琴和声", "低音"]
             assert len(created["chord_track"]["clips"]) == 1
             assert any(item["title"] == "Untitled BDF Studio Project" for item in projects), "the untouched blank project must not be destructively replaced"
             page.screenshot(path=str(ARTIFACTS / "03_builtin_template_project.png"), full_page=True)

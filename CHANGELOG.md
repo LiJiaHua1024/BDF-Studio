@@ -2,6 +2,31 @@
 
 本文件记录 **BDF Studio** 的主要版本变更。
 
+## [0.1.1] - 2027-01-02
+
+面向 `v0.1.0` 发布后首轮实机反馈的界面修复与交互打磨版本。
+
+### 修复与改进
+
+- **工程库菜单与收藏高亮**：修复工程行 `...` 更多操作菜单缺少浮层样式导致挤扁卡片的问题，支持最底行视口防裁切与 `Esc` 逐层关闭，并修复收藏星标高亮状态。
+- **全局轨主音与调式选择器**：放开全部 12 种调式并补齐中文译名（修复打开五声音阶等工程时裸露 `minor_pentatonic` 原始键值的问题），同时为主音下拉框保留充足宽度，避免 `A` / `C#` 等音名被裁切。
+- **示例工程与多轨模板入口统一**：工程库「模板」页常驻展示 4 套内置原创多轨模板，点击「打开示例工程」直接切换到模板页自主选择；首次欢迎引导卡移除重复按钮；内置模板的轨道名与片段名按当前中/英文界面纯化，不再中英混写截断。
+- **新建与切换工程防连点、防串台**：为新建、复制与切换工程增加单飞互斥与防误双击冷却，修复快速连点生成多余空工程或交替切换串台的问题；当前已是空白默认工程时再点新建给出轻量提示，重名未命名工程自动递增编号。
+- **启动画面、后端日志与界面细节**：清理启动 Splash 副标题与日志按钮冗余文案并修复英文日志硬拆词；后端启动/关闭钩子迁移至 FastAPI 标准 `lifespan` 消除启动弃用警告；优化 `/api/health` 冷探测避免阻塞启动；全仓清理中文界面残余中点分隔符并加入自动化防回退检查。
+
+<details>
+<summary>English Summary</summary>
+
+**BDF Studio v0.1.1** is a focused polish and bugfix release following `v0.1.0`:
+
+- **Project Library Menu & Pinning**: Fixed missing popover styles on the project row overflow menu (`...`) with viewport-safe bottom-row positioning and layered `Escape` dismissal, and restored starred highlight styling.
+- **Global Key & Scale Selectors**: Exposed all 12 localized scales (fixing raw `minor_pentatonic` fallback) and prevented narrow-header clipping on key root labels (`A`, `C#`, etc.).
+- **Starter Templates & Demo Flow**: Surfaced all 4 built-in multi-track starter templates permanently in the Project Library Templates tab, routed "Open Studio Demo" to that selector, removed the duplicate button from the first-run welcome card, and localized template track/clip names purely per UI language.
+- **Project Creation & Switching Stability**: Added single-flight locking, rapid-click cooldown, blank-project no-op feedback, auto-numbered untitled names, and save/SSE race protection.
+- **Splash, Backend Lifespan & Copy Polish**: Cleaned Splash copy and log word-wrapping, migrated FastAPI `@app.on_event` hooks to `lifespan`, added bounded non-blocking VRAM probing on `/api/health`, cleaned middle-dot separators across Chinese UI copy with a regression test, and upgraded GitHub Actions to native Node.js 24 action majors.
+
+</details>
+
 ## [0.1.0] - 2027-01-01
 
 **BDF Studio** 首个正式公开发布版本——面向创作者的本地优先开源 AI 歌声合成与多轨音频工作站。

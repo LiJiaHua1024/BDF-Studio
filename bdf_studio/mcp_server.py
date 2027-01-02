@@ -803,9 +803,9 @@ def list_builtin_project_templates() -> str:
     return json.dumps(builtin_project_template_catalog(), ensure_ascii=False)
 
 
-def create_builtin_project_template(template_id: str, title: str | None = None) -> str:
-    """Create a normal editable project from an original built-in starter template."""
-    project = build_builtin_project_template(template_id, title)
+def create_builtin_project_template(template_id: str, title: str | None = None, locale: str | None = None) -> str:
+    """Create a normal editable project from an original built-in starter template; locale selects pure zh/en names."""
+    project = build_builtin_project_template(template_id, title, locale)
     _store().save(project)
     notify_web(project)
     return json.dumps(project.model_dump(mode="json"), ensure_ascii=False)

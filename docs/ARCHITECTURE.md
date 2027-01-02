@@ -1,6 +1,6 @@
 # BDF Studio Architecture & Engineering Guide
 
-**BDF Studio** (`bdf_studio`, package `bdf-studio`, `v0.1.0`) is a local-first, open-source AI singing synthesis and multi-track music production workstation. It combines a high-frame-rate browser DAW canvas (`frontend/`), an atomic local FastAPI backend (`bdf_studio/server/`), isolated GPU/CPU neural synthesis adapters (`bdf_studio/engines/`), and a zero-console native Windows desktop shell (`src-tauri/` + Tauri v2) alongside browser `--web` mode.
+**BDF Studio** (`bdf_studio`, package `bdf-studio`, `v0.1.1`) is a local-first, open-source AI singing synthesis and multi-track music production workstation. It combines a high-frame-rate browser DAW canvas (`frontend/`), an atomic local FastAPI backend (`bdf_studio/server/`), isolated GPU/CPU neural synthesis adapters (`bdf_studio/engines/`), and a zero-console native Windows desktop shell (`src-tauri/` + Tauri v2) alongside browser `--web` mode.
 
 ---
 

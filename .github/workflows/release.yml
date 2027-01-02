@@ -21,8 +21,8 @@ jobs:
     outputs:
       tag: ${{ steps.stage.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -95,7 +95,7 @@ jobs:
           )
           Path("release_assets/release_notes.md").write_text(notes, encoding="utf-8")
           EOF
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-prebuilt-bundles
           path: release_assets/*
@@ -104,13 +104,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
@@ -244,12 +244,12 @@ jobs:
           Write-Host "Live overwrite-upgrade verified: exit code 0 with zero locked .pyd errors."
       - name: Upload Real Windows Smoke Screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: BDFStudio-Windows-Smoke-Screenshots
           path: ${{ runner.temp }}/bdf-win-screenshots
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-tauri-windows
           path: release_tauri/BDFStudio-Setup-x64.exe
@@ -258,8 +258,8 @@ jobs:
     needs: [release-bundles, build-tauri-windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: all_release_assets
           merge-multiple: true

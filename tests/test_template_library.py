@@ -1,4 +1,8 @@
 import json
+import os
+import re
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -456,3 +460,97 @@ def test_builtin_project_template_api_catalog_and_creation(tmp_path, monkeypatch
         assert store.get(project["id"]).title == item["name"]
     missing = client.post("/api/projects/builtin-templates/not-a-template", json={})
     assert missing.status_code == 404
+
+
+def test_builtin_template_locale_purifies_track_and_clip_names(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import bdf_studio.server.app as app_module
+    from bdf_studio.core.builtin_templates import (
+        build_builtin_project_template,
+        builtin_project_template_catalog,
+    )
+
+    template_ids = ("pop-ballad-4x4", "guofeng-pentatonic", "electronic-four-floor", "satb-a-cappella")
+    expected_zh_tracks = {
+        "pop-ballad-4x4": ["引导人声", "钢琴和声", "低音"],
+        "guofeng-pentatonic": ["人声引导", "笛声旋律", "低音弦"],
+        "electronic-four-floor": ["四踩鼓组", "合成低音", "和弦切分"],
+        "satb-a-cappella": ["高音声部", "中音声部", "次中音声部", "低音声部"],
+    }
+    expected_en_tracks = {
+        "pop-ballad-4x4": ["Lead Vocal", "Piano Chords", "Round Bass"],
+        "guofeng-pentatonic": ["Vocal Guide", "Dizi Lead", "Low Strings"],
+        "electronic-four-floor": ["Four-floor Drums", "Synth Bass", "Chord Stabs"],
+        "satb-a-cappella": ["Soprano", "Alto", "Tenor", "Bass"],
+    }
+
+    def clip_names(project) -> list[str]:
+        names = []
+        for track in project.tracks:
+            for clip in list(track.vocal_clips) + list(track.midi_clips):
+                names.append(clip.name)
+        return names
+
+    def assert_pure_zh(project) -> None:
+        for track in project.tracks:
+            assert not re.search(r"[A-Za-z]", track.name), track.name
+        for name in clip_names(project):
+            assert not re.search(r"[A-Za-z]", name), name
+
+    def assert_pure_en(project) -> None:
+        for track in project.tracks:
+            assert not re.search(r"[\u4e00-\u9fff]", track.name), track.name
+        for name in clip_names(project):
+            assert not re.search(r"[\u4e00-\u9fff]", name), name
+
+    catalog = {item["id"]: item for item in builtin_project_template_catalog()}
+    for template_id in template_ids:
+        zh_project = build_builtin_project_template(template_id, None, "zh-CN")
+        assert zh_project.title == catalog[template_id]["name_zh"]
+        assert [track.name for track in zh_project.tracks] == expected_zh_tracks[template_id]
+        assert zh_project.metadata["builtin_template_id"] == template_id
+        assert_pure_zh(zh_project)
+
+        en_project = build_builtin_project_template(template_id, None, "en")
+        default_project = build_builtin_project_template(template_id, None)
+        for candidate in (en_project, default_project):
+            assert candidate.title == catalog[template_id]["name"]
+            assert [track.name for track in candidate.tracks] == expected_en_tracks[template_id]
+            assert_pure_en(candidate)
+
+    # Explicit titles still win regardless of locale.
+    assert build_builtin_project_template("guofeng-pentatonic", "自定义标题", "zh-CN").title == "自定义标题"
+
+    # HTTP API: optional locale field, strict extra-field rejection and backward compatibility.
+    store = ProjectStore(tmp_path / "locale-projects")
+    monkeypatch.setattr(app_module, "store", store)
+    client = TestClient(app_module.app)
+    zh_response = client.post("/api/projects/builtin-templates/guofeng-pentatonic", json={"title": None, "locale": "zh-CN"})
+    assert zh_response.status_code == 200, zh_response.text
+    zh_payload = zh_response.json()
+    assert zh_payload["title"] == "国风五声编配"
+    assert [track["name"] for track in zh_payload["tracks"]] == expected_zh_tracks["guofeng-pentatonic"]
+    assert [clip["name"] for clip in zh_payload["tracks"][0]["vocal_clips"]] == ["五声引导"]
+    en_response = client.post("/api/projects/builtin-templates/guofeng-pentatonic", json={})
+    assert en_response.status_code == 200, en_response.text
+    en_payload = en_response.json()
+    assert en_payload["title"] == "Chinese Pentatonic Arrangement"
+    assert [track["name"] for track in en_payload["tracks"]] == expected_en_tracks["guofeng-pentatonic"]
+    rejected = client.post("/api/projects/builtin-templates/guofeng-pentatonic", json={"locale": "zh-CN", "unknown": True})
+    assert rejected.status_code == 422
+
+    # CLI accepts the optional --locale flag and emits localized names.
+    env = os.environ.copy()
+    env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "cli-locale-data")
+    created = subprocess.run(
+        [sys.executable, "-m", "bdf_studio.cli", "create-builtin-template", "guofeng-pentatonic", "--locale", "zh-CN"],
+        cwd=Path(__file__).resolve().parent.parent,
+        env=env,
+        encoding="utf-8",
+        capture_output=True,
+    )
+    assert created.returncode == 0, created.stderr
+    cli_payload = json.loads(created.stdout)
+    assert cli_payload["title"] == "国风五声编配"
+    assert [track["name"] for track in cli_payload["tracks"]] == expected_zh_tracks["guofeng-pentatonic"]

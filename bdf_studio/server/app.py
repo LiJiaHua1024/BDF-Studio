@@ -23,6 +23,7 @@ import webbrowser
 import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
@@ -589,7 +590,22 @@ def set_desktop_window_manager(manager: Any | None) -> None:
     global _desktop_window_manager
     _desktop_window_manager = manager
 
-app = FastAPI(title="BDF Studio", version=__version__)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Single startup/shutdown entry point (replaces deprecated @app.on_event).
+
+    The hooks themselves keep their historical names so tests and scripts can
+    still await recover_interrupted_render_jobs() / shutdown_render_queue()
+    directly; they are resolved lazily here, after the module finishes importing.
+    """
+    await recover_interrupted_render_jobs()
+    try:
+        yield
+    finally:
+        await shutdown_render_queue()
+
+
+app = FastAPI(title="BDF Studio", version=__version__, lifespan=lifespan)
 app.mount("/renders", StaticFiles(directory=str(RENDERS)), name="renders")
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
 
@@ -1112,7 +1128,6 @@ def _shutdown_bounded_io_executor() -> None:
         executor.shutdown(wait=False, cancel_futures=False)
 
 
-@app.on_event("startup")
 async def recover_interrupted_render_jobs():
     await _install_bounded_io_executor()
     if _RUNTIME_BIND_TARGET is not None:
@@ -1122,7 +1137,6 @@ async def recover_interrupted_render_jobs():
         render_service.enqueue_job(recovered_job.id)
 
 
-@app.on_event("shutdown")
 async def shutdown_render_queue():
     global handoff_mirror_executor
     handoff_service.stop_watcher()
@@ -1308,6 +1322,7 @@ class BuiltinTemplateProjectCreateRequest(StrictRequestModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = None
+    locale: str | None = None
 
 
 class CreateProjectRequest(StrictRequestModel):
@@ -2169,7 +2184,7 @@ def health() -> dict[str, Any]:
         "ok": True,
         "service": "bdf-studio",
         "fixture_mode": env_get("BDF_STUDIO_CI_SYNTH_FIXTURE") == "1",
-        "vram": vram_manager.status(allow_cached=True),
+        "vram": vram_manager.status(allow_cached=True, probe_timeout_seconds=0.03),
     }
     health_nonce = str(env_get("BDF_STUDIO_HEALTH_NONCE", "") or "").strip()
     if health_nonce:
@@ -3855,7 +3870,7 @@ def list_builtin_project_templates() -> list[dict[str, Any]]:
 @app.post("/api/projects/builtin-templates/{template_id}")
 def create_builtin_template_project(template_id: str, request: BuiltinTemplateProjectCreateRequest):
     try:
-        project = build_builtin_project_template(template_id, request.title)
+        project = build_builtin_project_template(template_id, request.title, request.locale)
     except KeyError as exc:
         raise HTTPException(404, "built-in project template not found") from exc
     except ValueError as exc:

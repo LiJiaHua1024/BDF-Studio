@@ -14,7 +14,6 @@ interface Props {
   error: string
   showFlashEntry?: boolean
   onBlank(): void
-  onDemo(): void
   onFlashScore?: () => void
   onTemplate(templateId: string): void
   onDismiss(): void
@@ -51,8 +50,7 @@ export default function FirstRunWelcomeCard(props: Props) {
         <h2 id="first-run-welcome-title">{t('Start your first BDF Studio project')}</h2>
         <p>{t('Choose a clean starting point to begin arranging.')}</p>
         <div className="first-run-primary-actions">
-          <button type="button" className="bdf-btn primary" disabled={busy} onClick={props.onDemo}>{props.busy === 'demo' ? t('Working…') : t('Open Studio Demo')}</button>
-          <button type="button" className="bdf-btn" disabled={busy} onClick={props.onBlank}>{props.busy === 'blank' ? t('Working…') : t('Start blank project')}</button>
+          <button type="button" className="bdf-btn primary" disabled={busy} onClick={props.onBlank}>{props.busy === 'blank' ? t('Working…') : t('Start blank project')}</button>
           {showFlash && (
             <button type="button" className="bdf-btn" disabled={busy} onClick={props.onFlashScore}>{props.busy === 'flash' ? t('Working…') : t('Flash Score')}</button>
           )}

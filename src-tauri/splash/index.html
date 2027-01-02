@@ -195,7 +195,8 @@
       color: #9fb7d0;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       white-space: pre-wrap;
-      word-break: break-all;
+      overflow-wrap: break-word;
+      word-break: normal;
       user-select: text;
     }
     button:focus-visible,
@@ -325,7 +326,7 @@
       </svg>
       <div>
         <h1>BDF Studio</h1>
-        <div class="subtitle">AI 歌声合成与编曲工作站 · AI Singing &amp; Vocal Workstation</div>
+        <div class="subtitle">AI 歌声合成与多轨音乐工作站<br />AI Singing &amp; Multi-track Music Workstation</div>
       </div>
     </div>
 
@@ -343,7 +344,7 @@
     <div id="logs-disclosure" class="logs-disclosure" data-open="false">
       <button id="logs-toggle" class="logs-toggle" type="button" aria-expanded="false">
         <span class="logs-chevron" aria-hidden="true">▸</span>
-        <span>查看技术日志 / View Technical Logs（默认静默折叠）</span>
+        <span>查看技术日志 / View Technical Logs</span>
       </button>
       <pre id="tech-logs" hidden>Initializing BDF Studio runtime…</pre>
     </div>

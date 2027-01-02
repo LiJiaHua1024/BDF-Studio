@@ -210,6 +210,7 @@ class VRAMManager:
         self._last_engine: str | None = None
         self._cached_available_gb: float | None = None
         self._cached_available_at: float = 0.0
+        self._probe_event: threading.Event | None = None
         self._eviction_hooks: dict[
             str,
             list[tuple[str | None, Callable[[], None], weakref.ReferenceType[Any] | None]],
@@ -355,6 +356,47 @@ class VRAMManager:
             if self._cached_available_gb is not None and (now - self._cached_available_at) <= max(0.0, float(max_age_seconds)):
                 return self._cached_available_gb
         return self.available_gb()
+
+    def bounded_cached_available_gb(self, max_wait_seconds: float, max_age_seconds: float = 5.0) -> float:
+        """Return cached free VRAM, waiting at most ``max_wait_seconds`` for a probe.
+
+        Latency-sensitive callers (/api/health during cold start, polled by the
+        desktop splash with a 2 s read timeout) must never block on a slow
+        ``nvidia-smi`` subprocess. A single background probe is shared by all
+        concurrent callers; when it does not land in time the configured budget is
+        reported and the cache is filled as soon as the probe finishes.
+        """
+        now = time.monotonic()
+        with self._lock:
+            if self._cached_available_gb is not None and (now - self._cached_available_at) <= max(0.0, float(max_age_seconds)):
+                return self._cached_available_gb
+            budget = self.budget_gb
+            event = self._probe_event
+            start_probe = event is None
+            if start_probe:
+                event = threading.Event()
+                self._probe_event = event
+        assert event is not None
+        if start_probe:
+            def _run_probe() -> None:
+                try:
+                    probed = self.available_gb()
+                    if probed is not None:
+                        with self._lock:
+                            self._cached_available_gb = float(probed)
+                            self._cached_available_at = time.monotonic()
+                except Exception:
+                    pass
+                finally:
+                    with self._lock:
+                        if self._probe_event is event:
+                            self._probe_event = None
+                    event.set()
+
+            threading.Thread(target=_run_probe, name="bdf-studio-vram-probe", daemon=True).start()
+        event.wait(max(0.0, float(max_wait_seconds)))
+        with self._lock:
+            return self._cached_available_gb if self._cached_available_gb is not None else budget
 
     @contextmanager
     def acquire(
@@ -514,12 +556,23 @@ class VRAMManager:
         except Exception:
             pass
 
-    def status(self, *, allow_cached: bool = False, cache_ttl_seconds: float = 5.0) -> dict[str, object]:
+    def status(
+        self,
+        *,
+        allow_cached: bool = False,
+        cache_ttl_seconds: float = 5.0,
+        probe_timeout_seconds: float | None = None,
+    ) -> dict[str, object]:
         with self._lock:
             hooks = sorted(self._eviction_hooks.keys())
             active_engine = self._active.engine if self._active is not None else None
             last_engine = self._last_engine
-        avail = self.cached_available_gb(cache_ttl_seconds) if allow_cached else self.available_gb()
+        if probe_timeout_seconds is not None:
+            avail = self.bounded_cached_available_gb(probe_timeout_seconds, cache_ttl_seconds)
+        elif allow_cached:
+            avail = self.cached_available_gb(cache_ttl_seconds)
+        else:
+            avail = self.available_gb()
         return {
             "budget_gb": self.budget_gb,
             "available_gb": avail,

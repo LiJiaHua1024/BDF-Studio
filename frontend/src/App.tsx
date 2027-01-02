@@ -1593,6 +1593,8 @@ export default function App() {
     setAddLayerAuditionState(value)
   }, [])
   const [projectList, setProjectList] = useState<{ id: string; title: string; bpm?: number | null; track_count?: number; updated_at?: number; pinned?: boolean; tags?: string[]; folders?: string[]; corrupt?: boolean; openable?: boolean; file_name?: string; error?: string }[]>([])
+  const projectListRef = useRef(projectList)
+  projectListRef.current = projectList
   const [past, setPastState] = useState<Project[]>([])
   const [future, setFutureState] = useState<Project[]>([])
   const pastRef = useRef<Project[]>([])
@@ -1632,6 +1634,16 @@ export default function App() {
   uiZoomRef.current = uiZoom
   const [uiZoomNotice, setUiZoomNotice] = useState('')
   const uiZoomTimerRef = useRef<number | null>(null)
+  const [projectNotice, setProjectNotice] = useState('')
+  const projectNoticeTimerRef = useRef<number | null>(null)
+  const showProjectNotice = useCallback((message: string) => {
+    setProjectNotice(message)
+    if (projectNoticeTimerRef.current !== null) window.clearTimeout(projectNoticeTimerRef.current)
+    projectNoticeTimerRef.current = window.setTimeout(() => {
+      projectNoticeTimerRef.current = null
+      setProjectNotice('')
+    }, 2600)
+  }, [])
   const applyUiZoom = useCallback((nextRaw: number) => {
     const clamped = clampUiZoom(nextRaw)
     uiZoomRef.current = clamped
@@ -1692,6 +1704,22 @@ export default function App() {
   const saveTimer = useRef<number | null>(null)
   const activeProjectEpochRef = useRef(0)
   const projectTransitionSeqRef = useRef(0)
+  const [projectTransitionBusy, setProjectTransitionBusy] = useState(false)
+  const projectTransitionBusyRef = useRef(false)
+  const createCooldownUntilRef = useRef(0)
+  // Single-flight guard for every project create/switch path. Without it a rapid
+  // double click increments projectTransitionSeqRef twice: the first request still
+  // creates a project on the server and is then discarded, leaving an orphan.
+  const beginProjectTransition = useCallback((): boolean => {
+    if (projectTransitionBusyRef.current) return false
+    projectTransitionBusyRef.current = true
+    setProjectTransitionBusy(true)
+    return true
+  }, [])
+  const endProjectTransition = useCallback(() => {
+    projectTransitionBusyRef.current = false
+    setProjectTransitionBusy(false)
+  }, [])
   const stopPlaybackAudioRef = useRef<() => void>(() => {})
   const flushPendingSaveRef = useRef<(() => Promise<boolean>) | null>(null)
   const transportRecordingControllerRef = useRef<{ cancelActiveRecording: () => void; onLoopBoundary: (endTicks: number) => void } | null>(null)
@@ -2086,6 +2114,7 @@ export default function App() {
     }
     return () => {
       if (uiZoomTimerRef.current) window.clearTimeout(uiZoomTimerRef.current)
+      if (projectNoticeTimerRef.current !== null) window.clearTimeout(projectNoticeTimerRef.current)
     }
   }, [])
 
@@ -2255,9 +2284,7 @@ export default function App() {
           setSelectedTrackId(current.tracks[0]?.id)
           setFirstRunWelcomeOpen(welcomeVisible)
         }
-        if (welcomeVisible) {
-          api.listBuiltinProjectTemplates().then(items => { if (!cancelled) setBuiltinTemplates(items) }).catch(() => { if (!cancelled) setBuiltinTemplates([]) })
-        }
+        api.listBuiltinProjectTemplates().then(items => { if (!cancelled) setBuiltinTemplates(items) }).catch(() => { if (!cancelled) setBuiltinTemplates([]) })
         const initialJobs = await api.jobs()
         for (const job of initialJobs) {
           if (job.status === 'failed') seenFailedJobIdsRef.current.add(job.id)
@@ -3238,6 +3265,7 @@ export default function App() {
   }, [])
 
   const openProject = useCallback(async (projectId: string) => {
+    if (!beginProjectTransition()) return
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
@@ -3263,10 +3291,13 @@ export default function App() {
       setPast([]); setFuture([])
     } catch (e: any) {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    } finally {
+      endProjectTransition()
     }
-  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot, beginProjectTransition, endProjectTransition])
 
   const activateNewProject = useCallback(async (loader: () => Promise<Project>): Promise<Project | null> => {
+    if (!beginProjectTransition()) return null
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return null
@@ -3297,18 +3328,47 @@ export default function App() {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
       locallyDeletingProjectId.current = null
       return null
+    } finally {
+      endProjectTransition()
     }
-  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot, beginProjectTransition, endProjectTransition])
 
-  const createNewProject = useCallback(
-    () => activateNewProject(() => api.createProject(tr('Untitled BDF Studio Project'))),
-    [activateNewProject],
+  // Local forwarding helper: keeps the two-argument call shape asserted by
+  // frontend/scripts/test-template-welcome.mjs while forwarding the active UI locale so
+  // the backend builds pure zh/en track and clip names.
+  const createBuiltinTemplateProject = useCallback(
+    (templateId: string, title?: string) => api.createBuiltinTemplateProject(templateId, title, locale),
+    [locale],
   )
 
-  const openStudioDemo = useCallback(
-    () => activateNewProject(() => api.createStudioDemo()),
-    [activateNewProject],
-  )
+  const createNewProject = useCallback(async (): Promise<boolean> => {
+    const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+    if (createCooldownUntilRef.current > nowMs()) return false
+    const current = projectRef.current
+    if (current && isBlankDefaultProject(current) && !desktopHasUnsavedChanges()) {
+      showProjectNotice(t('Already on a blank project'))
+      return false
+    }
+    const baseTitle = tr('Untitled BDF Studio Project')
+    const takenTitles = new Set((projectListRef.current || []).map(item => String(item.title || '').trim()))
+    let nextTitle = baseTitle
+    if (takenTitles.has(nextTitle)) {
+      let suffix = 2
+      while (takenTitles.has(`${baseTitle} ${suffix}`)) suffix += 1
+      nextTitle = `${baseTitle} ${suffix}`
+    }
+    const created = await activateNewProject(() => api.createProject(nextTitle))
+    createCooldownUntilRef.current = nowMs() + 400
+    if (!created) return false
+    showProjectNotice(t('Created project: {title}', { title: created.title }))
+    return true
+  }, [activateNewProject, desktopHasUnsavedChanges, showProjectNotice, t])
+
+  const createBuiltinTemplateById = useCallback((templateId: string) => {
+    const template = builtinTemplates.find(item => item.id === templateId)
+    const title = template ? builtinTemplateName(template, locale) : undefined
+    return activateNewProject(() => createBuiltinTemplateProject(templateId, title))
+  }, [activateNewProject, builtinTemplates, createBuiltinTemplateProject, locale])
 
   const completeFirstRunWelcome = useCallback(() => {
     safeStorageSet(FIRST_RUN_WELCOME_DISMISSED_KEY, '1')
@@ -3337,10 +3397,6 @@ export default function App() {
     })
   }, [activateNewProject, finishFirstRunAction])
 
-  const startFirstRunDemo = useCallback(() => {
-    void finishFirstRunAction('demo', () => activateNewProject(() => api.createStudioDemo()))
-  }, [activateNewProject, finishFirstRunAction])
-
   const startFirstRunFlash = useCallback(() => {
     void (async () => {
       let ok = false
@@ -3358,13 +3414,14 @@ export default function App() {
   const startFirstRunTemplate = useCallback((templateId: string) => {
     const template = builtinTemplates.find(item => item.id === templateId)
     const title = template ? builtinTemplateName(template, locale) : undefined
-    void finishFirstRunAction(templateId, () => activateNewProject(() => api.createBuiltinTemplateProject(templateId, title)))
-  }, [activateNewProject, builtinTemplates, finishFirstRunAction, locale])
+    void finishFirstRunAction(templateId, () => activateNewProject(() => createBuiltinTemplateProject(templateId, title)))
+  }, [activateNewProject, builtinTemplates, createBuiltinTemplateProject, finishFirstRunAction, locale])
 
 
   const duplicateProjectById = useCallback(async (projectId?: string) => {
     const sourceId = projectId || projectRef.current?.id
     if (!sourceId) return
+    if (!beginProjectTransition()) return
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
@@ -3388,10 +3445,13 @@ export default function App() {
       setPast([]); setFuture([])
     } catch (e: any) {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    } finally {
+      endProjectTransition()
     }
-  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [ensureSavedBeforeProjectTransition, stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot, beginProjectTransition, endProjectTransition])
 
   const instantiateTemplateById = useCallback(async (templateId: string) => {
+    if (!beginProjectTransition()) return
     const transitionSeq = ++projectTransitionSeqRef.current
     try {
       if (!(await ensureSavedBeforeProjectTransition(transitionSeq))) return
@@ -3418,8 +3478,10 @@ export default function App() {
       setSourceClipId(undefined)
     } catch (e: any) {
       if (projectTransitionSeqRef.current === transitionSeq) setError(e.message || String(e))
+    } finally {
+      endProjectTransition()
     }
-  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+  }, [stopPlaybackForProjectSwitch, setProjectRef, applyLoopFromProject, markCleanServerSnapshot, beginProjectTransition, endProjectTransition])
 
   const deleteProjectById = useCallback(async (projectId?: string) => {
     const current = projectRef.current
@@ -6988,7 +7050,9 @@ export default function App() {
         onRedo={redo}
         onOpenProject={openProject}
         onNewProject={createNewProject}
-        onOpenStudioDemo={openStudioDemo}
+        onCreateBuiltinTemplate={createBuiltinTemplateById}
+        builtinTemplates={builtinTemplates}
+        projectTransitionBusy={projectTransitionBusy}
         onDuplicateProject={duplicateProjectById}
         onDeleteProject={deleteProjectById}
         onUpdateProjectOrganization={updateProjectOrganization}
@@ -7081,6 +7145,7 @@ export default function App() {
                     <span className="global-key-label">{t('Key')}</span>
                     <DawSelect
                       compact
+                      className="global-key-root-select"
                       ariaLabel={t('Project key root')}
                       value={String(keySig.root)}
                       onChange={value => {
@@ -7093,13 +7158,14 @@ export default function App() {
                     />
                     <DawSelect
                       compact
+                      className="global-key-scale-select"
                       ariaLabel={t('Project scale')}
                       value={keySig.scale}
                       onChange={value => {
                         safeStorageSet('bdf_studio_scale_type', value)
                         updateProject(proj => { setProjectKeySignature(proj, keySig.root, value) }, false, false, 'project-key-signature')
                       }}
-                      options={SCALE_TYPES.slice(0, 2).map(([id, label]) => ({ value: id, label: t(label) }))}
+                      options={SCALE_TYPES.map(([id, label]) => ({ value: id, label: t(label) }))}
                     />
                   </div>
                   <div className="global-lanes-bar-pills">
@@ -7868,6 +7934,11 @@ export default function App() {
             {t('Scale {zoom}', { zoom: uiZoomNotice })}
           </div>
         )}
+        {projectNotice && (
+          <div className="project-notice-toast" role="status" aria-live="polite" data-testid="project-notice-toast">
+            {projectNotice}
+          </div>
+        )}
       </div>
       {videoMonitorOpen && project.video_track?.clip && (
         <VideoMonitor
@@ -7894,7 +7965,6 @@ export default function App() {
         error={firstRunError}
         showFlashEntry={showFlashEntry}
         onBlank={startFirstRunBlank}
-        onDemo={startFirstRunDemo}
         onFlashScore={startFirstRunFlash}
         onTemplate={startFirstRunTemplate}
         onDismiss={completeFirstRunWelcome}

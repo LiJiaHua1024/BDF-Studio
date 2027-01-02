@@ -4826,6 +4826,7 @@
 }
 
 .bdf-top-toast-stack > .ui-zoom-toast,
+.bdf-top-toast-stack > .project-notice-toast,
 .bdf-top-toast-stack > .record-error,
 .bdf-bottom-toast-stack > .error-banner.global {
   position: static;
@@ -5900,6 +5901,19 @@
   background: rgba(14, 22, 35, 0.94);
   border: 1px solid rgba(0, 200, 255, 0.45);
   color: #e8f3ff;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+/* Lightweight project-library feedback ("当前已是空白工程" / "已新建工程：…") shown in the top toast stack. */
+.project-notice-toast {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(14, 22, 35, 0.94);
+  border: 1px solid var(--bdf-border-strong);
+  color: var(--bdf-text-primary);
   font-size: 11px;
   font-weight: 600;
   pointer-events: none;
@@ -7026,7 +7040,21 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   height: 20px;
   min-height: 20px;
   padding: 0 6px;
+  gap: 6px;
   font-size: 11px;
+}
+
+/* The root pill must never be squeezed by the scale label: keep it content-sized
+   with a floor wide enough for "C#"/"Db" plus the chevron, and let only the scale
+   label ellipsize. */
+.global-lanes-bar-key .global-key-root-select {
+  flex: 0 0 auto;
+  min-width: 54px;
+}
+
+.global-lanes-bar-key .global-key-scale-select {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .global-lanes-bar-pills {

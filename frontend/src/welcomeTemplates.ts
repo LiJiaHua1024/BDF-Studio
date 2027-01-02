@@ -11,10 +11,13 @@ function automationHasPoints(automation: unknown): boolean {
   return Object.values(automation as Record<string, unknown>).some(arrayHasItems)
 }
 
-const BLANK_STARTER_TITLES = new Set([
-  'Untitled BDF Studio Project',
-  '未命名 BDF Studio 工程',
-])
+// Default blank titles, plus the auto-numbered variants ("未命名 BDF Studio 工程 2") created
+// when a second blank project is requested while one already exists.
+const BLANK_STARTER_TITLE_RE = /^(?:Untitled BDF Studio Project|未命名 BDF Studio 工程)(?: (?:[2-9]|[1-9][0-9]+))?$/
+
+function isBlankStarterTitle(title: string | undefined | null): boolean {
+  return BLANK_STARTER_TITLE_RE.test(String(title ?? '').trim())
+}
 
 function isDefaultTempoAndMeter(project: Project): boolean {
   if (typeof project.bpm === 'number' && Math.abs(project.bpm - 120) > 1e-6) return false
@@ -38,7 +41,7 @@ function isDefaultTempoAndMeter(project: Project): boolean {
 }
 
 export function isBlankDefaultProject(project: Project | null | undefined): boolean {
-  if (!project || !BLANK_STARTER_TITLES.has(project.title)) return false
+  if (!project || !isBlankStarterTitle(project.title)) return false
   if (
     arrayHasItems(project.chord_track?.clips)
     || project.video_track?.clip

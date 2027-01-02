@@ -25,7 +25,7 @@ from bdf_studio.core.voice_library import premade_voice_profiles
 
 BAR = PPQ * 4
 BEAT = PPQ
-TEMPLATE_LICENSE = "BDF Studio original starter template · CC0-1.0"
+TEMPLATE_LICENSE = "BDF Studio original starter template (CC0-1.0)"
 TEMPLATE_PROVENANCE = "bdf-builtin-original"
 
 
@@ -115,10 +115,15 @@ def _definition(template_id: str) -> dict[str, Any]:
     raise KeyError(f"built-in project template not found: {template_id}")
 
 
-def _base_project(template_id: str, title: str | None = None) -> Project:
+def _is_zh_locale(locale: str | None) -> bool:
+    return str(locale or "").strip().lower().startswith("zh")
+
+
+def _base_project(template_id: str, title: str | None = None, locale: str | None = None) -> Project:
     definition = _definition(template_id)
+    default_title = definition["name_zh"] if _is_zh_locale(locale) else definition["name"]
     project = Project(
-        title=(title or "").strip() or str(definition["name"]),
+        title=(title or "").strip() or str(default_title),
         bpm=float(definition["bpm"]),
         tempo_map=[TempoPoint(ticks=0, bpm=float(definition["bpm"]))],
     )
@@ -219,44 +224,46 @@ def _whole_bar_bass_clip(name: str, roots: list[int], loops: int = 1, octave: in
     return _midi_clip(name, 0, BAR * len(roots) * loops, specs)
 
 
-def _build_pop_ballad(title: str | None = None) -> Project:
-    project = _base_project("pop-ballad-4x4", title)
+def _build_pop_ballad(title: str | None = None, locale: str | None = None) -> Project:
+    zh = _is_zh_locale(locale)
+    project = _base_project("pop-ballad-4x4", title, locale)
     project.metadata["key_signature"] = {"root": 0, "scale": "major"}
     progression = [(0, "major"), (7, "major"), (9, "minor"), (5, "major")]
     _add_chord_progression(project, progression, loops=2)
 
-    vocal = _vocal_track("Lead Vocal 引导人声", "#7c5cff", 0.84)
-    _add_vocal_phrase(vocal, "Verse guide", BAR, [
+    vocal = _vocal_track("引导人声" if zh else "Lead Vocal", "#7c5cff", 0.84)
+    _add_vocal_phrase(vocal, "主歌引导" if zh else "Verse guide", BAR, [
         (0, BEAT, 64, "星"), (BEAT, BEAT, 67, "光"), (BEAT * 2, BEAT, 69, "落"),
         (BEAT * 3, BEAT, 67, "下"), (BAR, BEAT, 64, "晚"), (BAR + BEAT, BEAT, 62, "风"),
         (BAR + BEAT * 2, BEAT * 2, 60, "轻"), (BAR * 2, BEAT, 62, "把"),
         (BAR * 2 + BEAT, BEAT, 64, "心"), (BAR * 2 + BEAT * 2, BEAT * 2, 67, "事"),
     ])
-    _add_vocal_phrase(vocal, "Chorus guide", BAR * 5, [
+    _add_vocal_phrase(vocal, "副歌引导" if zh else "Chorus guide", BAR * 5, [
         (0, BEAT, 72, "唱"), (BEAT, BEAT, 71, "给"), (BEAT * 2, BEAT, 69, "明"),
         (BEAT * 3, BEAT, 67, "天"), (BAR, BEAT, 69, "微"), (BAR + BEAT, BEAT, 67, "亮"),
         (BAR + BEAT * 2, BEAT, 64, "的"), (BAR + BEAT * 3, BEAT, 62, "光"),
     ])
     project.tracks.append(vocal)
 
-    piano = _midi_track("Piano Chords 钢琴和声", "#5aa7ff", 0, volume=0.68)
-    piano.midi_clips.append(_chord_pad_clip("Ballad piano", progression, loops=2, velocity=56))
+    piano = _midi_track("钢琴和声" if zh else "Piano Chords", "#5aa7ff", 0, volume=0.68)
+    piano.midi_clips.append(_chord_pad_clip("抒情钢琴" if zh else "Ballad piano", progression, loops=2, velocity=56))
     project.tracks.append(piano)
 
-    bass = _midi_track("Round Bass 低音", "#2fb996", 33, volume=0.72)
-    bass.midi_clips.append(_whole_bar_bass_clip("Ballad bass", [0, 7, 9, 5], loops=2, octave=2, velocity=72))
+    bass = _midi_track("低音" if zh else "Round Bass", "#2fb996", 33, volume=0.72)
+    bass.midi_clips.append(_whole_bar_bass_clip("抒情低音" if zh else "Ballad bass", [0, 7, 9, 5], loops=2, octave=2, velocity=72))
     project.tracks.append(bass)
     return project
 
 
-def _build_guofeng(title: str | None = None) -> Project:
-    project = _base_project("guofeng-pentatonic", title)
+def _build_guofeng(title: str | None = None, locale: str | None = None) -> Project:
+    zh = _is_zh_locale(locale)
+    project = _base_project("guofeng-pentatonic", title, locale)
     project.metadata["key_signature"] = {"root": 9, "scale": "minor_pentatonic"}
     progression = [(9, "minor"), (5, "major"), (0, "major"), (7, "major")]
     _add_chord_progression(project, progression, loops=2)
 
-    vocal = _vocal_track("Vocal Guide 人声引导", "#d8a24a", 0.82)
-    _add_vocal_phrase(vocal, "Pentatonic guide", BAR, [
+    vocal = _vocal_track("人声引导" if zh else "Vocal Guide", "#d8a24a", 0.82)
+    _add_vocal_phrase(vocal, "五声引导" if zh else "Pentatonic guide", BAR, [
         (0, BEAT, 69, "青"), (BEAT, BEAT, 72, "山"), (BEAT * 2, BEAT, 74, "云"),
         (BEAT * 3, BEAT, 72, "起"), (BAR, BEAT, 76, "月"), (BAR + BEAT, BEAT, 74, "照"),
         (BAR + BEAT * 2, BEAT * 2, 72, "溪"), (BAR * 2, BEAT, 74, "竹"),
@@ -264,28 +271,29 @@ def _build_guofeng(title: str | None = None) -> Project:
     ])
     project.tracks.append(vocal)
 
-    flute = _midi_track("Dizi Lead 笛声旋律", "#e0b35c", 75, volume=0.7)
+    flute = _midi_track("笛声旋律" if zh else "Dizi Lead", "#e0b35c", 75, volume=0.7)
     melody: list[tuple[int, int, int, int]] = []
     contour = [81, 79, 76, 74, 76, 79, 81, 84]
     for bar, pitch in enumerate(contour):
         melody.append((bar * BAR, BEAT * 3, pitch, 66))
         melody.append((bar * BAR + BEAT * 3, BEAT // 2, pitch - 2, 52))
-    flute.midi_clips.append(_midi_clip("Pentatonic flute", 0, BAR * 8, melody))
+    flute.midi_clips.append(_midi_clip("五声笛声" if zh else "Pentatonic flute", 0, BAR * 8, melody))
     project.tracks.append(flute)
 
-    bass = _midi_track("Low Strings 低音弦", "#8f6fd8", 43, volume=0.64)
-    bass.midi_clips.append(_whole_bar_bass_clip("Pentatonic bass", [9, 5, 0, 7], loops=2, octave=2, velocity=66))
+    bass = _midi_track("低音弦" if zh else "Low Strings", "#8f6fd8", 43, volume=0.64)
+    bass.midi_clips.append(_whole_bar_bass_clip("五声低音" if zh else "Pentatonic bass", [9, 5, 0, 7], loops=2, octave=2, velocity=66))
     project.tracks.append(bass)
     return project
 
 
-def _build_electronic(title: str | None = None) -> Project:
-    project = _base_project("electronic-four-floor", title)
+def _build_electronic(title: str | None = None, locale: str | None = None) -> Project:
+    zh = _is_zh_locale(locale)
+    project = _base_project("electronic-four-floor", title, locale)
     project.metadata["key_signature"] = {"root": 9, "scale": "minor"}
     progression = [(9, "minor"), (5, "major"), (0, "major"), (7, "major")]
     _add_chord_progression(project, progression, loops=2)
 
-    drums = _midi_track("Four-floor Drums 四踩鼓组", "#ff8f5a", 0, channel=9, volume=0.86)
+    drums = _midi_track("四踩鼓组" if zh else "Four-floor Drums", "#ff8f5a", 0, channel=9, volume=0.86)
     drum_specs: list[tuple[int, int, int, int]] = []
     for bar in range(8):
         for beat in range(4):
@@ -294,10 +302,10 @@ def _build_electronic(title: str | None = None) -> Project:
             drum_specs.append((bar * BAR + beat * BEAT + BEAT // 2, BEAT // 4, 42, 42))
         drum_specs.append((bar * BAR + BEAT, BEAT // 3, 38, 88))
         drum_specs.append((bar * BAR + BEAT * 3, BEAT // 3, 38, 88))
-    drums.midi_clips.append(_midi_clip("Four-floor groove", 0, BAR * 8, drum_specs))
+    drums.midi_clips.append(_midi_clip("四踩律动" if zh else "Four-floor groove", 0, BAR * 8, drum_specs))
     project.tracks.append(drums)
 
-    bass = _midi_track("Synth Bass 合成低音", "#2fb996", 38, volume=0.78)
+    bass = _midi_track("合成低音" if zh else "Synth Bass", "#2fb996", 38, volume=0.78)
     bass_specs: list[tuple[int, int, int, int]] = []
     roots = [9, 5, 0, 7]
     for bar in range(8):
@@ -305,10 +313,10 @@ def _build_electronic(title: str | None = None) -> Project:
         for eighth in range(8):
             pitch = root + (12 if eighth in {3, 6} else 0)
             bass_specs.append((bar * BAR + eighth * BEAT // 2, BEAT // 2 - 12, pitch, 82))
-    bass.midi_clips.append(_midi_clip("Driving synth bass", 0, BAR * 8, bass_specs))
+    bass.midi_clips.append(_midi_clip("推进低音" if zh else "Driving synth bass", 0, BAR * 8, bass_specs))
     project.tracks.append(bass)
 
-    chords = _midi_track("Chord Stabs 和弦切分", "#5aa7ff", 88, volume=0.66)
+    chords = _midi_track("和弦切分" if zh else "Chord Stabs", "#5aa7ff", 88, volume=0.66)
     stab_specs: list[tuple[int, int, int, int]] = []
     for bar in range(8):
         root_pc, quality = progression[bar % 4]
@@ -317,26 +325,27 @@ def _build_electronic(title: str | None = None) -> Project:
             for pitch in chord_voicing(chord):
                 if pitch >= 55:
                     stab_specs.append((bar * BAR + offset, BEAT // 2, pitch, 62))
-    chords.midi_clips.append(_midi_clip("Offbeat chord stabs", 0, BAR * 8, stab_specs))
+    chords.midi_clips.append(_midi_clip("反拍和弦" if zh else "Offbeat chord stabs", 0, BAR * 8, stab_specs))
     project.tracks.append(chords)
     return project
 
 
-def _build_satb(title: str | None = None) -> Project:
-    project = _base_project("satb-a-cappella", title)
+def _build_satb(title: str | None = None, locale: str | None = None) -> Project:
+    zh = _is_zh_locale(locale)
+    project = _base_project("satb-a-cappella", title, locale)
     project.metadata["key_signature"] = {"root": 0, "scale": "major"}
     progression = [(0, "major"), (5, "major"), (7, "dominant7"), (0, "major")]
     _add_chord_progression(project, progression, loops=1)
     parts = [
-        ("Soprano 高音声部", "#ff8fb3", [72, 72, 71, 72], 0.82),
-        ("Alto 中音声部", "#d8a24a", [67, 69, 67, 67], 0.78),
-        ("Tenor 次中音声部", "#5aa7ff", [64, 65, 62, 64], 0.78),
-        ("Bass 低音声部", "#2fb996", [48, 53, 55, 48], 0.84),
+        ("高音声部" if zh else "Soprano", "#ff8fb3", [72, 72, 71, 72], 0.82),
+        ("中音声部" if zh else "Alto", "#d8a24a", [67, 69, 67, 67], 0.78),
+        ("次中音声部" if zh else "Tenor", "#5aa7ff", [64, 65, 62, 64], 0.78),
+        ("低音声部" if zh else "Bass", "#2fb996", [48, 53, 55, 48], 0.84),
     ]
     for name, color, pitches, volume in parts:
         track = _vocal_track(name, color, volume)
         specs = [(bar * BAR, BAR - 24, pitch, "啊") for bar, pitch in enumerate(pitches)]
-        _add_vocal_phrase(track, "SATB cadence", 0, specs)
+        _add_vocal_phrase(track, "四部终止式" if zh else "SATB cadence", 0, specs)
         project.tracks.append(track)
     return project
 
@@ -349,8 +358,9 @@ _BUILDERS = {
 }
 
 
-def build_builtin_project_template(template_id: str, title: str | None = None) -> Project:
+def build_builtin_project_template(template_id: str, title: str | None = None, locale: str | None = None) -> Project:
+    """Build an original starter project; locale selects pure zh or en track/clip names."""
     builder = _BUILDERS.get(template_id)
     if builder is None:
         raise KeyError(f"built-in project template not found: {template_id}")
-    return builder(title)
+    return builder(title, locale)

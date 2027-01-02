@@ -16,7 +16,7 @@ type DynamicRule = readonly [RegExp, (...args: string[]) => string]
 
 const DYNAMIC_ZH_RULES: readonly DynamicRule[] = [
   [/^(\d+) selected$/, (_m, n) => `已选 ${n} 项`],
-  [/^(\d+) selected · (\d+)\/(\d+) tracks$/, (_m, s, a, t) => `已选 ${s} 项 · ${a}/${t} 轨`],
+  [/^(\d+) selected · (\d+)\/(\d+) tracks$/, (_m, s, a, t) => `已选 ${s} 项，${a}/${t} 轨`],
   [/^(\d+) selected clip(?:s)?$/, (_m, n) => `已选 ${n} 个片段`],
   [/^(\d+) note(?:s)?$/, (_m, n) => `${n} 个音符`],
   [/^(\d+) track(?:s)?$/, (_m, n) => `${n} 条轨道`],
@@ -59,7 +59,7 @@ const DYNAMIC_ZH_RULES: readonly DynamicRule[] = [
     const inner = translateDynamicZh(msg) ?? ZH_CN_MESSAGES[msg]
     return inner ? inner : `参数校验未通过：${msg}`
   }],
-  [/^Queued · ([0-9.]+)s waiting$/i, (_m, seconds) => `排队中 · 已等待 ${seconds} 秒`],
+  [/^Queued · ([0-9.]+)s waiting$/i, (_m, seconds) => `排队中，已等待 ${seconds} 秒`],
 ]
 
 export function translateDynamicZh(text: string): string | null {
