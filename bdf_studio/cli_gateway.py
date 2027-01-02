@@ -551,10 +551,20 @@ def _run_domain_command(domain_id: str, rest: list[str]) -> None:
     print(out)
 
 
-def maybe_run_grouped_cli(argv: list[str] | None, *, data_dir: Path) -> bool:
+def maybe_run_grouped_cli(
+    argv: list[str] | None,
+    *,
+    data_dir: Path,
+    handle_empty: bool = True,
+) -> bool:
     """Handle hierarchical progressive-disclosure CLI invocations; return False for legacy flat commands."""
     tokens = list(sys.argv[1:] if argv is None else argv)
-    if not tokens or tokens[0] in {"-h", "--help"}:
+    if not tokens:
+        if not handle_empty:
+            return False
+        print(_format_top_help())
+        return True
+    if tokens[0] in {"-h", "--help"}:
         print(_format_top_help())
         return True
 

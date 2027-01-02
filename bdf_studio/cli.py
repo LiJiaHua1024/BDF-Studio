@@ -4225,11 +4225,14 @@ def _cli_command_requires_project_lock(args: argparse.Namespace) -> bool:
     return True
 
 
+_DEFAULT_BUILD_PARSER = build_parser
+
+
 def main(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
     from bdf_studio.cli_gateway import maybe_run_grouped_cli
 
-    if maybe_run_grouped_cli(argv, data_dir=DATA):
+    if maybe_run_grouped_cli(argv, data_dir=DATA, handle_empty=(build_parser is _DEFAULT_BUILD_PARSER)):
         return
     parser = build_parser()
     args = parser.parse_args(argv)

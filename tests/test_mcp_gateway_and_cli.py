@@ -740,6 +740,20 @@ def test_cli_review_regressions_edge_flag_values_and_snake_case_actions(tmp_path
     snake_help = json.loads(capsys.readouterr().out)
     assert snake_help["tools"][0]["name"] == "batch_add_notes"
 
+    # Empty argv shows grouped help normally, but falls through when build_parser is monkeypatched
+    cli_module.main([])
+    assert "Domains (" in capsys.readouterr().out
+
+    called: list[bool] = []
+
+    class _FakeParser:
+        def parse_args(self, _argv=None):
+            return type("Args", (), {"func": staticmethod(lambda _a: called.append(True))})()
+
+    monkeypatch.setattr(cli_module, "build_parser", lambda: _FakeParser())
+    cli_module.main([])
+    assert called == [True]
+
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
