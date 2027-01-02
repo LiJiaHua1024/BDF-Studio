@@ -49,7 +49,7 @@ interface Props {
   diagnostics?: RuntimeDiagnostics | null
   vocalEngineReady?: boolean
   installState?: BootstrapInstallState | null
-  onStartInstall?(options: { profile: 'vocal' | 'full'; useChinaMirror: boolean }): Promise<void> | void
+  onStartInstall?(options: { profile: 'vocal' | 'full' | 'directml'; useChinaMirror: boolean }): Promise<void> | void
   onCancelInstall?(): Promise<void> | void
   onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
   onTriggerVocalRender?(trackId: string): Promise<RenderJob | null>
@@ -2136,6 +2136,17 @@ function RenderPanel(props: Props) {
     props.onTabChange?.(tab)
   }
 
+  const gpuComputeUnsupported = Boolean(
+    props.diagnostics?.gpu?.name
+    && props.diagnostics?.gpu?.vendor
+    && props.diagnostics?.gpu?.vendor !== 'nvidia'
+    && props.diagnostics?.gpu?.compute_supported === false
+  )
+  const gpuAmdDriverOutdated = Boolean(
+    props.diagnostics?.gpu?.vendor === 'amd'
+    && props.diagnostics?.gpu?.rocm_supported
+    && props.diagnostics?.gpu?.driver_ok === false
+  )
   const isGlobalTab = currentTab === 'library' || currentTab === 'jobs' || currentTab === 'export' || currentTab === 'system'
   const visibleTrackVoiceEngine = (() => {
     if (!props.track || props.track.type !== 'vocal') return 'diffsinger'
@@ -2514,6 +2525,13 @@ function RenderPanel(props: Props) {
                   ]}
                 />
               </label>
+              {(props.track.vocal_engine === 'soulx') && (gpuComputeUnsupported || gpuAmdDriverOutdated) && (
+                <div className="inspector-gpu-warn-bar" role="status">
+                  {gpuComputeUnsupported
+                    ? t('Current GPU does not support SoulX-Singer; use DiffSinger instead.')
+                    : t('Update AMD driver in Setup before installing SoulX-Singer.')}
+                </div>
+              )}
               {(() => {
                 const configuredEngine = props.track!.vocal_engine || 'auto'
                 const effectiveLang = (props.track!.diffsinger_language || props.track!.language || 'zh').toLowerCase()
@@ -2761,9 +2779,16 @@ function RenderPanel(props: Props) {
                     </label>
                   )}
                 </div>
+                {(gpuComputeUnsupported || gpuAmdDriverOutdated) && (
+                  <div className="inspector-gpu-warn-bar" role="status">
+                    {gpuComputeUnsupported
+                      ? t('Current GPU does not support SoulX-Singer SVC.')
+                      : t('Update AMD driver in Setup before installing SoulX-Singer.')}
+                  </div>
+                )}
                 <button
                   type="button"
-                  disabled={!effectiveSourceAudio || !props.track?.reference_voice_path || selectedVocalRenderBlocked || busy === 'svc'}
+                  disabled={!effectiveSourceAudio || !props.track?.reference_voice_path || selectedVocalRenderBlocked || busy === 'svc' || gpuComputeUnsupported || gpuAmdDriverOutdated}
                   className="wide-action secondary"
                   title={!effectiveSourceAudio
                     ? t('Upload a source audio clip or render the selected vocal track first')
@@ -3094,8 +3119,16 @@ function RenderPanel(props: Props) {
         {!musicEngineReady && (
           <div className="inspector-missing-model-banner" role="status">
             <AlertTriangle size={13} aria-hidden="true" />
-            <span>{t('ACE-Step 1.5 music engine is not installed yet.')}</span>
-            <button type="button" className="inspector-banner-action" onClick={() => setTab('system')}>{t('Open Setup')}</button>
+            <span>
+              {gpuComputeUnsupported
+                ? t('Current GPU does not support ACE-Step 1.5.')
+                : gpuAmdDriverOutdated
+                  ? t('Update AMD driver before installing ACE-Step 1.5.')
+                  : t('ACE-Step 1.5 music engine is not installed yet.')}
+            </span>
+            {!gpuComputeUnsupported && (
+              <button type="button" className="inspector-banner-action" onClick={() => setTab('system')}>{t('Open Setup')}</button>
+            )}
           </div>
         )}
 

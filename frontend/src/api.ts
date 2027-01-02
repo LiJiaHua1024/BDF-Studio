@@ -358,7 +358,7 @@ export const api = {
   applyFxChain: (projectId: string, chainId: string, target: string) =>
     request<{ project: Project; effects: EffectInstance[] }>(apiPath`/api/projects/${projectId}/apply-fx-chain/${encodeURIComponent(chainId)}`, json({ method: 'POST', body: JSON.stringify({ target }) })),
   systemInstallStatus: () => request<BootstrapInstallState>('/api/system/install/status'),
-  startSystemInstall: (payload: { profile?: 'vocal' | 'full'; use_china_mirror?: boolean; install_deps?: boolean; hf_endpoint?: string; pypi_mirror?: string }) => request<BootstrapInstallState>('/api/system/install/start', json({ method: 'POST', body: JSON.stringify(payload) })),
+  startSystemInstall: (payload: { profile?: 'vocal' | 'full' | 'directml'; use_china_mirror?: boolean; install_deps?: boolean; hf_endpoint?: string; pypi_mirror?: string }) => request<BootstrapInstallState>('/api/system/install/start', json({ method: 'POST', body: JSON.stringify(payload) })),
   cancelSystemInstall: () => request<BootstrapInstallState>('/api/system/install/cancel', json({ method: 'POST', body: JSON.stringify({}) })),
   systemRuntimeLog: () => request<RuntimeLogTail>('/api/system/log'),
   openSystemLogDirectory: () => request<{ ok: boolean; path: string }>('/api/system/log/open-directory', json({ method: 'POST', body: JSON.stringify({}) })),

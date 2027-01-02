@@ -106,12 +106,12 @@ Unit-test counts executed under mocked fixtures do not prove that a desktop musi
 
 | Engine / Feature | CPU Only (Out of the Box) | GPU Accelerated | Notes |
 | --- | --- | --- | --- |
-| **DiffSinger ONNX** (default vocals) | Supported (ONNX Runtime CPU) | NVIDIA CUDA / Windows DirectML | Install open voicebanks (such as Qixuan or CHiAKi) via Setup or import local `.ouvb` / `.zip` |
+| **DiffSinger ONNX** (default vocals) | Supported (ONNX Runtime CPU) | NVIDIA CUDA / Windows DirectML (bundled) | Install open voicebanks (such as Qixuan or CHiAKi) via Setup or import local `.ouvb` / `.zip`; Windows installer ships DirectML acceleration out of the box |
 | **FluidSynth** (General MIDI) | Supported | — | Install `GeneralUser GS` / `FluidR3 GM` via Setup; falls back to modeled preview if absent |
 | **DSP / Audio Warp / Master Export** | Supported (48 kHz pipeline) | — | Requires FFmpeg with `librubberband` (bundled in the Windows installer) |
 | **Piper Local Speech** | Supported | — | English works out of the box; Chinese voices require optional `[speech-zh]` extra |
-| **SoulX-Singer** (Zero-shot / SVC) | Not recommended | NVIDIA CUDA (8–12 GB VRAM) | Persistent warm worker with automatic idle VRAM unload |
-| **ACE-Step 1.5 & Demucs** | Not recommended | NVIDIA CUDA (10–12 GB VRAM) | Isolated subprocess scheduling with adaptive offload on 12 GB GPUs |
+| **SoulX-Singer** (Zero-shot / SVC) | Not recommended | NVIDIA CUDA (8–12 GB VRAM); Windows AMD ROCm 7.2.1 (RX 9000 / select RX 7000 / Ryzen AI Max, experimental) | Persistent warm worker with automatic idle VRAM unload; AMD requires Adrenalin 26.2.2+ |
+| **ACE-Step 1.5 & Demucs** | Not recommended | NVIDIA CUDA (10–12 GB VRAM); Windows AMD ROCm 7.2.1 (experimental) | Isolated subprocess scheduling with adaptive offload on 12 GB GPUs |
 | **ACE Music v1 Flash** | — | Local `acemusic` HTTP daemon (8–16 GB VRAM) | Loopback client by default; `acemusic service start --staged` recommended on 12–16 GB GPUs |
 
 ---
@@ -120,8 +120,8 @@ Unit-test counts executed under mocked fixtures do not prove that a desktop musi
 
 ### Windows Desktop Installer (Recommended)
 
-1. Download **`BDFStudio-Setup-x64.exe`** from [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases). The installer packages Tauri v2 + WebView2 with an embedded Python 3.12 CPU runtime and portable FFmpeg with zero console windows (the installer is currently unsigned, so Windows SmartScreen prompts are expected on first run).
-2. Install and launch from the Start Menu. Open the built-in demo project or open **Studio → Setup** to install open DiffSinger voicebanks, GM SoundFonts, or optional CUDA GPU components.
+1. Download **`BDFStudio-Setup-x64.exe`** from [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases). The installer packages Tauri v2 + WebView2 with an embedded Python 3.12 runtime (including Windows DirectML acceleration) and portable FFmpeg with zero console windows (the installer is currently unsigned, so Windows SmartScreen prompts are expected on first run).
+2. Install and launch from the Start Menu. Open the built-in demo project or open **Studio → Setup** to install open DiffSinger voicebanks, GM SoundFonts, or optional GPU engine components (auto-detects NVIDIA CUDA and supported Windows AMD ROCm GPUs).
 
 ### From Source (Linux / macOS / Remote GPU)
 

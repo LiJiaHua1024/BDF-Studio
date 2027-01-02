@@ -24,6 +24,7 @@ from scipy import signal as scipy_signal
 from bdf_studio.core.audio import check_audio_file_budget, read_audio
 from bdf_studio.core.desktop_logging import redact_log_text
 from bdf_studio.core.expression import _seconds_to_ticks_array, _ticks_to_seconds_array
+from bdf_studio.core.gpu_detection import apply_rocm_subprocess_env
 from bdf_studio.core.models import Note, Phoneme, Project, Track, effective_note_language
 from bdf_studio.core.phonemes import (
     _ENGLISH_WORD_PATTERN,
@@ -91,7 +92,7 @@ def _soulx_subprocess_env(repo: Path) -> dict[str, str]:
     if existing_pp:
         parts.append(existing_pp)
     env["PYTHONPATH"] = os.pathsep.join(parts)
-    return env
+    return apply_rocm_subprocess_env(env)
 
 
 def _run_checked(cmd, cancellation, cwd, env, label: str, *, timeout: float = DEFAULT_SOULX_CLI_TIMEOUT_S) -> None:

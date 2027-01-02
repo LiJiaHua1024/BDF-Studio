@@ -16,6 +16,7 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.audio import check_audio_file_budget, read_audio, resample_audio
+from bdf_studio.core.gpu_detection import apply_rocm_subprocess_env, is_torch_rocm_runtime
 from bdf_studio.core.platform_utils import (
     atomic_copy_file,
     atomic_replace,
@@ -425,13 +426,18 @@ def _validate_acestep_wav(path: Path, *, check_silence: bool = True, silent_thre
 
 
 def uses_pre_ampere_cuda(device: str) -> bool:
-    """Return whether an auto/CUDA request resolves to a pre-Ampere NVIDIA GPU."""
+    """Return whether an auto/CUDA request resolves to a pre-Ampere NVIDIA or pre-RDNA3 ROCm GPU."""
     if device not in {"auto", "cuda"}:
         return False
     try:
         import torch
 
-        return bool(torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] < 8)
+        if not torch.cuda.is_available():
+            return False
+        cap_major = int(torch.cuda.get_device_capability(0)[0])
+        if is_torch_rocm_runtime():
+            return cap_major < 11
+        return cap_major < 8
     except Exception as exc:
         logger.debug("Pre-Ampere CUDA probe skipped in parent process (%s); runner subprocess will verify", exc)
         return False
@@ -710,6 +716,7 @@ class ACEStepEngine:
                 part for part in (clean_repo, compat_site, clean_repo_root, env.get("PYTHONPATH", "")) if part
             )
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", clean_checkpoints)
+            apply_rocm_subprocess_env(env)
             forced_dtype, _prec_label = resolve_acestep_precision(self.device, config.get("precision"))
             if forced_dtype:
                 env.setdefault("ACESTEP_DTYPE", forced_dtype)

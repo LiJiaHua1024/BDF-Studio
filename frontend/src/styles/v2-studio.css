@@ -4344,8 +4344,53 @@
 
 .sys-install-progress > div {
   height: 100%;
-  background: linear-gradient(90deg, #00c8ff, #268bff);
+  background: #00c8ff;
   transition: width 0.25s ease;
+}
+
+.sys-driver-warn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.1);
+  color: #fcd34d;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.sys-driver-warn-link {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(251, 191, 36, 0.18);
+  color: #e8f3ff;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.sys-driver-warn-link:hover {
+  background: rgba(251, 191, 36, 0.28);
+}
+
+.sys-legacy-gpu-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+}
+
+.inspector-gpu-warn-bar {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.1);
+  color: #fcd34d;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .sys-install-cancel-btn,

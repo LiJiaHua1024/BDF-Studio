@@ -25,7 +25,12 @@ def resolve_runner_cuda_dtype(device: str, requested_precision: str | None = Non
         import torch
 
         cuda_ok = bool(torch.cuda.is_available())
-        sm_major = int(torch.cuda.get_device_capability(0)[0]) if cuda_ok else None
+        if cuda_ok:
+            cap_major = int(torch.cuda.get_device_capability(0)[0])
+            is_rocm = bool(getattr(getattr(torch, "version", None), "hip", None))
+            sm_major = (cap_major if cap_major >= 11 else 7) if is_rocm else cap_major
+        else:
+            sm_major = None
     except Exception:
         cuda_ok = False
         sm_major = None
@@ -213,9 +218,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    from bdf_studio.core.gpu_detection import (
+        ensure_windows_rocm_distributed_shim,
+        is_torch_rocm_runtime,
+    )
     from bdf_studio.engines.downloader import ensure_huggingface_hub_compat
 
     ensure_huggingface_hub_compat()
+    ensure_windows_rocm_distributed_shim()
     from acestep.constants import TASK_INSTRUCTIONS
     from acestep.handler import AceStepHandler
     from acestep.inference import GenerationConfig, GenerationParams, generate_music
@@ -229,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
     enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=False)
     if cfg.get("use_flash_attention") is not None:
         use_flash_attention = bool(cfg["use_flash_attention"])
+    elif os.name == "nt" and is_torch_rocm_runtime():
+        use_flash_attention = False
     else:
         try:
             use_flash_attention = bool(dit_handler.is_flash_attention_available(device))
@@ -238,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     compile_model = str(os.environ.get("BDF_STUDIO_ACESTEP_COMPILE") or "0").strip().lower() in {
         "1", "true", "yes", "on",
     }
+    if os.name == "nt" and is_torch_rocm_runtime():
+        compile_model = False
     if compile_model:
         try:
             from bdf_studio.core.platform_utils import configure_torch_compile_cache
@@ -264,13 +278,16 @@ def main(argv: list[str] | None = None) -> int:
         import torch  # type: ignore
 
         if torch.cuda.is_available() and device in {"auto", "cuda"}:
-            if hasattr(torch.backends, "cudnn") and hasattr(torch.backends.cudnn, "benchmark"):
-                torch.backends.cudnn.benchmark = True
-            if torch.cuda.get_device_capability(0)[0] >= 8:
-                if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
-                    torch.backends.cuda.matmul.allow_tf32 = True
-                if hasattr(torch.backends, "cudnn"):
-                    torch.backends.cudnn.allow_tf32 = True
+            if is_torch_rocm_runtime():
+                os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
+            else:
+                if hasattr(torch.backends, "cudnn") and hasattr(torch.backends.cudnn, "benchmark"):
+                    torch.backends.cudnn.benchmark = True
+                if torch.cuda.get_device_capability(0)[0] >= 8:
+                    if hasattr(torch.backends, "cuda") and hasattr(torch.backends.cuda, "matmul"):
+                        torch.backends.cuda.matmul.allow_tf32 = True
+                    if hasattr(torch.backends, "cudnn"):
+                        torch.backends.cudnn.allow_tf32 = True
         infer_ctx = torch.inference_mode() if hasattr(torch, "inference_mode") else nullcontext()
     except Exception:
         infer_ctx = nullcontext()

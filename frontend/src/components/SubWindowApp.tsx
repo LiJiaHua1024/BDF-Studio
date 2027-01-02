@@ -1186,7 +1186,7 @@ export default function SubWindowApp(props: Props) {
     })
   }, [mutateProject])
 
-  const handleStartInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full'; useChinaMirror: boolean }) => {
+  const handleStartInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full' | 'directml'; useChinaMirror: boolean }) => {
     const seq = ++installPollSeqRef.current
     try {
       const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })

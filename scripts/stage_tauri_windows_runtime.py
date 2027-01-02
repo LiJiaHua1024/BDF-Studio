@@ -104,6 +104,27 @@ def stage_runtime() -> None:
         check=True,
         env=env,
     )
+    # Scheme A: bundle onnxruntime-directml in the Windows installer so DiffSinger ONNX
+    # gets out-of-the-box DirectX 12 GPU acceleration on AMD, Intel, and pre-CUDA NVIDIA GPUs
+    # (and falls back cleanly to CPU on software/headless adapters).
+    subprocess.run(
+        [str(py_exe), "-m", "pip", "uninstall", "-y", "onnxruntime"],
+        check=False,
+        env=env,
+    )
+    subprocess.run(
+        [
+            str(py_exe),
+            "-m",
+            "pip",
+            "install",
+            "--no-cache-dir",
+            "--no-warn-script-location",
+            "onnxruntime-directml>=1.20,<1.27",
+        ],
+        check=True,
+        env=env,
+    )
 
     # 3. Copy application modules & prebuilt frontend UI dist
     app_dir = RUNTIME_DIR / "app"
@@ -163,7 +184,9 @@ def stage_runtime() -> None:
         [
             str(py_exe),
             "-c",
-            "import fastapi, uvicorn, numpy, scipy, soundfile, onnxruntime, bdf_studio.server.app; print('STAGED_RUNTIME_OK')",
+            "import fastapi, uvicorn, numpy, scipy, soundfile, onnxruntime as ort, bdf_studio.server.app; "
+            "assert 'DmlExecutionProvider' in ort.get_available_providers(), ort.get_available_providers(); "
+            "print('STAGED_RUNTIME_OK')",
         ],
         cwd=str(app_dir),
         env=verify_env,

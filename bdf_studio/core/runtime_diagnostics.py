@@ -15,6 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from bdf_studio.core.diffsinger_library import DiffSingerLibrary, is_vocoder_compatible
+from bdf_studio.core.gpu_detection import (
+    detect_windows_non_nvidia_gpu,
+    query_linux_rocm_gpu,
+)
 from bdf_studio.core.platform_utils import (
     env_get,
     ffmpeg_install_hint,
@@ -40,15 +44,17 @@ def _has_nonempty_dir(path: Path) -> bool:
 
 
 def _inspect_torch_metadata() -> dict[str, Any]:
-    """Inspect installed PyTorch metadata without importing torch or initializing CUDA."""
+    """Inspect installed PyTorch metadata without importing torch or initializing CUDA/ROCm."""
     loaded = sys.modules.get("torch")
     if loaded is not None:
         version = getattr(loaded, "__version__", None)
         cuda_ver = getattr(getattr(loaded, "version", None), "cuda", None)
+        hip_ver = getattr(getattr(loaded, "version", None), "hip", None)
         return {
             "torch_installed": True,
             "torch_version": str(version) if version else None,
             "torch_cuda_version": str(cuda_ver) if cuda_ver else None,
+            "torch_hip_version": str(hip_ver) if hip_ver else None,
         }
 
     if importlib.util.find_spec("torch") is None:
@@ -56,6 +62,7 @@ def _inspect_torch_metadata() -> dict[str, Any]:
             "torch_installed": False,
             "torch_version": None,
             "torch_cuda_version": None,
+            "torch_hip_version": None,
         }
 
     try:
@@ -63,10 +70,11 @@ def _inspect_torch_metadata() -> dict[str, Any]:
     except importlib.metadata.PackageNotFoundError:
         version = None
     cuda_ver: str | None = None
-    # PyTorch wheels may strip the local +cuXY tag from distribution metadata even
+    hip_ver: str | None = None
+    # PyTorch wheels may strip the local +cuXY/+rocmX.Y tag from distribution metadata even
     # though torch/version.py inside the package retains both the full version and
-    # CUDA runtime. Read that small metadata file directly; do not import torch or
-    # initialize CUDA merely to render a diagnostics panel.
+    # CUDA/HIP runtime. Read that small metadata file directly; do not import torch or
+    # initialize GPU contexts merely to render a diagnostics panel.
     spec = importlib.util.find_spec("torch")
     origin = getattr(spec, "origin", None)
     if origin:
@@ -77,19 +85,27 @@ def _inspect_torch_metadata() -> dict[str, Any]:
             version_text = ""
         package_version = re.search(r"^__version__\s*=\s*['\"]([^'\"]+)", version_text, re.M)
         package_cuda = re.search(r"^cuda(?::[^=]+)?=\s*['\"]([^'\"]+)", version_text, re.M)
+        package_hip = re.search(r"^hip(?::[^=]+)?=\s*['\"]([^'\"]+)", version_text, re.M)
         if package_version:
             version = package_version.group(1)
         if package_cuda:
             cuda_ver = package_cuda.group(1)
+        if package_hip:
+            hip_ver = package_hip.group(1)
     if version and not cuda_ver:
         match = re.search(r"\+cu(\d+)", version)
         if match:
             digits = match.group(1)
             cuda_ver = f"{digits[:-1]}.{digits[-1]}" if len(digits) >= 2 else digits
+    if version and not hip_ver:
+        match = re.search(r"\+rocm([\d.]+)", version, re.IGNORECASE)
+        if match:
+            hip_ver = match.group(1)
     return {
         "torch_installed": True,
         "torch_version": version,
         "torch_cuda_version": cuda_ver,
+        "torch_hip_version": hip_ver,
     }
 
 
@@ -198,8 +214,29 @@ def _collect_gpu_status() -> dict[str, Any]:
     gpu = query_cuda_visible_nvidia_gpu()
     vram_status = _lightweight_vram_status()
     torch_info = _inspect_torch_metadata()
+    win = is_windows()
+
+    vendor: str | None = None
+    backend = "cpu"
+    name: str | None = None
+    total_gb: float | None = None
+    free_gb: float | None = None
+    driver_version: str | None = None
+    min_driver_version: str | None = None
+    driver_ok: bool | None = True
+    rocm_supported = False
+    directml_supported = False
+    compute_supported = False
+    driver_download_url: str | None = None
 
     if gpu is not None:
+        vendor = "nvidia"
+        backend = "cuda"
+        name = str(gpu["name"])
+        total_gb = round(float(gpu["total_gb"]), 2)
+        free_gb = round(float(gpu["free_gb"]), 2)
+        directml_supported = win
+        compute_supported = True
         if torch_info["torch_installed"] and torch_info["torch_cuda_version"]:
             status = "ok"
             detail = (
@@ -216,23 +253,83 @@ def _collect_gpu_status() -> dict[str, Any]:
                 "has no CUDA build."
             )
     elif nvidia_smi:
+        vendor = "nvidia"
         status = "unavailable"
         detail = "NVIDIA driver found, but no CUDA-visible GPU is exposed."
     else:
-        status = "unavailable"
-        detail = "No NVIDIA GPU detected; CPU authoring and local preview work normally."
+        alt_gpu = detect_windows_non_nvidia_gpu() if win else query_linux_rocm_gpu()
+        if alt_gpu is not None:
+            vendor = str(alt_gpu.get("vendor") or "other")
+            name = str(alt_gpu.get("name") or "") or None
+            raw_total = alt_gpu.get("total_gb")
+            raw_free = alt_gpu.get("free_gb")
+            total_gb = round(float(raw_total), 2) if raw_total is not None else None
+            free_gb = round(float(raw_free), 2) if raw_free is not None else None
+            driver_version = alt_gpu.get("driver_version")
+            min_driver_version = alt_gpu.get("min_driver_version")
+            driver_ok = alt_gpu.get("driver_ok")
+            rocm_supported = bool(alt_gpu.get("rocm_supported"))
+            directml_supported = bool(alt_gpu.get("directml_supported"))
+            compute_supported = bool(alt_gpu.get("compute_supported"))
+            driver_download_url = alt_gpu.get("driver_download_url")
+
+            if vendor == "amd" and rocm_supported:
+                backend = "rocm"
+                if driver_ok is False:
+                    status = "warning"
+                    detail = (
+                        f"{name} detected, but AMD driver {driver_version} is below "
+                        f"{min_driver_version}; update AMD Adrenalin before installing AI engines."
+                    )
+                elif torch_info["torch_installed"] and torch_info["torch_hip_version"]:
+                    status = "ok"
+                    mem_text = (
+                        f"{free_gb:.1f}/{total_gb:.1f} GB free, "
+                        if free_gb is not None and total_gb is not None
+                        else ""
+                    )
+                    detail = f"{name} ({mem_text}ROCm {torch_info['torch_hip_version']})"
+                elif not torch_info["torch_installed"]:
+                    status = "warning"
+                    detail = f"{name} detected, but PyTorch (ROCm) is not installed."
+                else:
+                    status = "warning"
+                    detail = (
+                        f"{name} detected, but PyTorch ({torch_info['torch_version'] or 'CPU'}) "
+                        "has no ROCm build."
+                    )
+            else:
+                backend = "directml" if directml_supported else "cpu"
+                status = "warning"
+                detail = (
+                    f"{name} supports DiffSinger GPU acceleration; "
+                    "SoulX-Singer and ACE-Step 1.5 are not supported on this GPU."
+                )
+        else:
+            status = "unavailable"
+            detail = "No supported GPU detected; CPU authoring and local preview work normally."
 
     return {
         "status": status,
+        "vendor": vendor,
+        "backend": backend,
         "nvidia_smi": nvidia_smi,
-        "name": str(gpu["name"]) if gpu is not None else None,
-        "total_gb": round(float(gpu["total_gb"]), 2) if gpu is not None else None,
-        "free_gb": round(float(gpu["free_gb"]), 2) if gpu is not None else None,
+        "name": name,
+        "total_gb": total_gb,
+        "free_gb": free_gb,
         "vram_budget_gb": float(vram_status["budget_gb"]),
         "active_engine": vram_status["active"],
         "torch_installed": torch_info["torch_installed"],
         "torch_version": torch_info["torch_version"],
         "torch_cuda_version": torch_info["torch_cuda_version"],
+        "torch_hip_version": torch_info["torch_hip_version"],
+        "driver_version": driver_version,
+        "min_driver_version": min_driver_version,
+        "driver_ok": driver_ok,
+        "rocm_supported": rocm_supported,
+        "directml_supported": directml_supported,
+        "compute_supported": compute_supported,
+        "driver_download_url": driver_download_url,
         "detail": detail,
     }
 
@@ -486,7 +583,13 @@ def _display_model_path(path: Path, root: Path) -> str:
         return str(path)
 
 
-def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -> list[dict[str, Any]]:
+def _collect_models_status(
+    root: Path,
+    data: Path,
+    cuda_capable: bool = False,
+    *,
+    rocm_windows: bool = False,
+) -> list[dict[str, Any]]:
     external = root / "external"
     soulx_env = (env_get("BDF_STUDIO_SOULX_REPO", "") or "").strip()
     soulx_dir = Path(soulx_env).expanduser().resolve() if soulx_env else (external / "SoulX-Singer")
@@ -554,8 +657,9 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
     )
     # BDF Studio launches ACE-Step with the PyTorch LM backend, so nano-vllm,
     # FlashAttention and training-only packages are intentionally not readiness
-    # requirements here. The modules below are needed by the real inference CLI.
-    acestep_dependency_missing = _missing_python_modules([
+    # requirements here. On Windows ROCm, torchao and torchcodec are incompatible
+    # with AMD ROCm PyTorch wheels and are excluded intentionally.
+    acestep_required_modules = [
         "toml",
         "transformers",
         "diffusers",
@@ -563,13 +667,13 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
         "accelerate",
         "diskcache",
         "vector_quantize_pytorch",
-        "torchao",
-        "torchcodec",
+        *([] if rocm_windows else ["torchao", "torchcodec"]),
         "typer",
         "pytorch_wavelets",
         "pywt",
         "safetensors",
-    ])
+    ]
+    acestep_dependency_missing = _missing_python_modules(acestep_required_modules)
     if acestep_status == "ready" and acestep_dependency_missing:
         acestep_status = "partial"
     acestep_missing.extend(f"python module {module}" for module in acestep_dependency_missing)
@@ -710,7 +814,7 @@ def _collect_models_status(root: Path, data: Path, cuda_capable: bool = False) -
 
 
 def _inspect_ort_providers_lightweight() -> dict[str, Any]:
-    """Check installed ONNX Runtime providers and CPU/GPU package collision without importing torch."""
+    """Check installed ONNX Runtime providers and package collisions without importing torch."""
     def _has_dist(name: str) -> bool:
         try:
             importlib.metadata.version(name)
@@ -720,6 +824,7 @@ def _inspect_ort_providers_lightweight() -> dict[str, Any]:
 
     has_cpu_dist = _has_dist("onnxruntime")
     has_gpu_dist = _has_dist("onnxruntime-gpu")
+    has_dml_dist = _has_dist("onnxruntime-directml")
     providers: list[str] = []
     if importlib.util.find_spec("onnxruntime") is not None:
         try:
@@ -728,29 +833,59 @@ def _inspect_ort_providers_lightweight() -> dict[str, Any]:
             providers = [str(p) for p in ort.get_available_providers()]
         except Exception:
             providers = []
+    if "CUDAExecutionProvider" in providers:
+        active_backend = "cuda"
+    elif "DmlExecutionProvider" in providers:
+        active_backend = "directml"
+    elif "ROCMExecutionProvider" in providers:
+        active_backend = "rocm"
+    else:
+        active_backend = "cpu"
+    dist_count = int(has_cpu_dist) + int(has_gpu_dist) + int(has_dml_dist)
     return {
         "providers": providers,
         "has_cpu_dist": has_cpu_dist,
         "has_gpu_dist": has_gpu_dist,
-        "package_conflict": has_cpu_dist and has_gpu_dist,
-        "gpu_ready": any(p in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider"} for p in providers),
+        "has_dml_dist": has_dml_dist,
+        "package_conflict": dist_count > 1,
+        "active_backend": active_backend,
+        "gpu_ready": any(
+            p in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider", "ROCMExecutionProvider"}
+            for p in providers
+        ),
     }
 
 
-def _collect_diffsinger_status(data: Path, *, cuda_capable: bool = False) -> dict[str, Any]:
+def _collect_diffsinger_status(
+    data: Path,
+    *,
+    cuda_capable: bool = False,
+    directml_capable: bool = False,
+) -> dict[str, Any]:
     ort_info = _inspect_ort_providers_lightweight()
     ort_warning = ""
-    if cuda_capable and not ort_info["gpu_ready"]:
+    if cuda_capable and "CUDAExecutionProvider" not in ort_info["providers"]:
         if ort_info["package_conflict"]:
             ort_warning = (
                 "NVIDIA CUDA GPU detected, but CPU onnxruntime is co-installed with onnxruntime-gpu "
                 "and shadowed CUDAExecutionProvider (DiffSinger will fall back to CPU). "
                 "Run `python scripts/bootstrap_models.py --ensure-ort-gpu`."
             )
-        elif ort_info["providers"]:
+        elif ort_info["providers"] and not ort_info["gpu_ready"]:
             ort_warning = (
                 "NVIDIA CUDA GPU detected, but onnxruntime exposes only CPUExecutionProvider "
                 "(DiffSinger will run on CPU). Run `python scripts/bootstrap_models.py --ensure-ort-gpu`."
+            )
+    elif directml_capable and not ort_info["gpu_ready"] and ort_info["providers"]:
+        if ort_info["package_conflict"]:
+            ort_warning = (
+                "GPU detected, but CPU onnxruntime shadowed onnxruntime-directml "
+                "(DiffSinger will run on CPU). Run `python scripts/bootstrap_models.py --ensure-ort-dml`."
+            )
+        else:
+            ort_warning = (
+                "GPU detected, but onnxruntime exposes only CPUExecutionProvider "
+                "(DiffSinger will run on CPU). Run `python scripts/bootstrap_models.py --ensure-ort-dml`."
             )
     try:
         lib = DiffSingerLibrary(data_dir=data)
@@ -767,6 +902,7 @@ def _collect_diffsinger_status(data: Path, *, cuda_capable: bool = False) -> dic
             "onnxruntime_providers": ort_info["providers"],
             "onnxruntime_gpu_ready": ort_info["gpu_ready"],
             "onnxruntime_package_conflict": ort_info["package_conflict"],
+            "active_backend": ort_info["active_backend"],
             "warning": ort_warning,
             "voicebanks": [
                 {"id": vb.id, "name": vb.name, "languages": list(vb.languages), "ready": vb.ready}
@@ -785,6 +921,7 @@ def _collect_diffsinger_status(data: Path, *, cuda_capable: bool = False) -> dic
             "onnxruntime_providers": ort_info["providers"],
             "onnxruntime_gpu_ready": ort_info["gpu_ready"],
             "onnxruntime_package_conflict": ort_info["package_conflict"],
+            "active_backend": ort_info["active_backend"],
             "warning": ort_warning,
             "voicebanks": [],
             "vocoders": [],
@@ -806,14 +943,17 @@ def collect_runtime_diagnostics(
     memory = _collect_memory_status()
     ffmpeg = _collect_ffmpeg_status()
     vc_redist = _collect_windows_vc_redist_status()
+    win = is_windows()
+    nvidia_capable = bool(gpu.get("vendor") == "nvidia" and gpu.get("name"))
+    rocm_windows = bool(win and gpu.get("vendor") == "amd" and gpu.get("torch_hip_version"))
     models = _collect_models_status(
         root,
         data,
-        cuda_capable=bool(gpu.get("name")),
+        cuda_capable=nvidia_capable,
+        rocm_windows=rocm_windows,
     )
     fixture_mode = env_get("BDF_STUDIO_CI_SYNTH_FIXTURE") == "1"
 
-    win = is_windows()
     py_exe = sys.executable or "python"
     setup_commands = {
         "official": f'"{py_exe}" scripts/bootstrap_models.py --install-deps',
@@ -844,14 +984,14 @@ def collect_runtime_diagnostics(
     if memory["status"] == "warning":
         warnings.append(
             f"Windows pagefile headroom is {memory['pagefile_headroom_gb']:.1f} GB (< 8 GB); "
-            "enable a system-managed pagefile to prevent os error 1455 / CUDA commit OOM."
+            "enable a system-managed pagefile to prevent os error 1455 / GPU commit OOM."
         )
-    if gpu["status"] == "warning":
+    if gpu["status"] == "warning" and (gpu.get("compute_supported") or gpu.get("driver_ok") is False):
         warnings.append(str(gpu["detail"]))
     if vc_redist["status"] == "missing":
         warnings.append(str(vc_redist["detail"]))
     missing_core = [m["name"] for m in models[:3] if m["status"] != "ready"]
-    if missing_core:
+    if missing_core and (gpu.get("compute_supported") or gpu.get("vendor") is None):
         warnings.append(
             f"Model checkpoints not ready for: {', '.join(missing_core)}. "
             "Local authoring works, but real neural synthesis requires running bootstrap_models.py."
@@ -886,7 +1026,11 @@ def collect_runtime_diagnostics(
     else:
         overall_status = "degraded"
 
-    diffsinger_status = _collect_diffsinger_status(data, cuda_capable=bool(gpu.get("name")))
+    diffsinger_status = _collect_diffsinger_status(
+        data,
+        cuda_capable=nvidia_capable,
+        directml_capable=bool(win and gpu.get("directml_supported") and not nvidia_capable),
+    )
     if diffsinger_status.get("warning"):
         warnings.append(str(diffsinger_status["warning"]))
 

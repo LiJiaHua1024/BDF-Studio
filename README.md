@@ -106,12 +106,12 @@ BDF Studio 把离线白盒工程、开源 DiffSinger 社区声库、多轨编曲
 
 | 引擎或功能 | 纯 CPU 开箱运行 | GPU 加速 | 说明 |
 | --- | --- | --- | --- |
-| **DiffSinger ONNX**（默认歌声） | 支持（ONNX Runtime CPU） | NVIDIA CUDA / Windows DirectML | 可在软件内目录安装开源声库（如绮萱、CHiAKi）或导入本地 `.ouvb` / `.zip` |
+| **DiffSinger ONNX**（默认歌声） | 支持（ONNX Runtime CPU） | NVIDIA CUDA / Windows DirectML（安装包内置） | 可在软件内目录安装开源声库（如绮萱、CHiAKi）或导入本地 `.ouvb` / `.zip`；Windows 安装包开箱即支持 AMD / Intel / NVIDIA DirectML 加速 |
 | **FluidSynth**（通用 MIDI） | 支持 | — | 可一键安装 `GeneralUser GS` / `FluidR3 GM`；未安装时自动回退内置预览音色 |
 | **DSP / Audio Warp / 母带导出** | 支持（48 kHz 管线） | — | 需要含 `librubberband` 的 FFmpeg（Windows 安装包已自带便携版） |
 | **Piper 本地口播** | 支持 | — | 英文开箱可用；中文音色需可选 `[speech-zh]` 依赖 |
-| **SoulX-Singer**（零样本 / SVC） | 不推荐 | NVIDIA CUDA（建议 8–12 GB 显存） | 常驻热 Worker，空闲自动卸载回收显存 |
-| **ACE-Step 1.5 与 Demucs** | 不推荐 | NVIDIA CUDA（建议 10–12 GB 显存） | 独立子进程调度，12 GB 显存默认启用自适应 offload |
+| **SoulX-Singer**（零样本 / SVC） | 不推荐 | NVIDIA CUDA（建议 8–12 GB）；Windows AMD ROCm 7.2.1（RX 9000 / 主流 RX 7000 / Ryzen AI Max，实验性） | 常驻热 Worker，空闲自动卸载回收显存；AMD 显卡需 Adrenalin 26.2.2 及以上驱动 |
+| **ACE-Step 1.5 与 Demucs** | 不推荐 | NVIDIA CUDA（建议 10–12 GB）；Windows AMD ROCm 7.2.1（实验性） | 独立子进程调度，12 GB 显存默认启用自适应 offload |
 | **ACE Music v1 Flash** | — | 本地 `acemusic` HTTP 服务（8–16 GB 显存） | 默认仅连回环地址，12–16 GB 显存建议使用 `acemusic service start --staged` |
 
 ---
@@ -120,8 +120,8 @@ BDF Studio 把离线白盒工程、开源 DiffSinger 社区声库、多轨编曲
 
 ### Windows 桌面安装包（推荐）
 
-1. 在 [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases) 下载 **`BDFStudio-Setup-x64.exe`**。安装包基于 Tauri v2 与 WebView2，内置独立 Python 3.12 CPU 运行时与便携 FFmpeg，运行无黑框终端（安装包暂未进行代码签名，首次运行系统可能会弹出 SmartScreen 确认提示）。
-2. 双击安装后从开始菜单启动，可打开内置示例工程试唱，或在右侧 **工作室 → 环境** 按需安装开源 DiffSinger 声库、GM 音色库或可选 CUDA GPU 组件。
+1. 在 [GitHub Releases](https://github.com/LiJiaHua1024/BDF-Studio/releases) 下载 **`BDFStudio-Setup-x64.exe`**。安装包基于 Tauri v2 与 WebView2，内置独立 Python 3.12 运行时（含 Windows DirectML 加速）与便携 FFmpeg，运行无黑框终端（安装包暂未进行代码签名，首次运行系统可能会弹出 SmartScreen 确认提示）。
+2. 双击安装后从开始菜单启动，可打开内置示例工程试唱，或在右侧 **工作室 → 环境** 按需安装开源 DiffSinger 声库、GM 音色库或可选 GPU 大模型组件（自动识别 NVIDIA CUDA 与受支持的 Windows AMD ROCm 显卡）。
 
 ### 源码运行（Linux / macOS / 远程 GPU）
 

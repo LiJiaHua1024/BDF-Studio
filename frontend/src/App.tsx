@@ -2952,7 +2952,7 @@ export default function App() {
     setAutoRenderPref(enabled ? 'on' : 'off')
   }, [])
 
-  const startSystemInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full'; useChinaMirror: boolean }) => {
+  const startSystemInstall = useCallback(async ({ profile, useChinaMirror }: { profile: 'vocal' | 'full' | 'directml'; useChinaMirror: boolean }) => {
     const next = await api.startSystemInstall({ profile, use_china_mirror: useChinaMirror, install_deps: true })
     setInstallState(next)
   }, [])

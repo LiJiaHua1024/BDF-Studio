@@ -36,6 +36,10 @@ from bdf_studio.core.diffsinger_library import (
     DiffSingerVocoderInfo,
     DiffSingerVoicebank,
 )
+from bdf_studio.core.gpu_detection import (
+    has_hardware_directml_adapter,
+    preferred_directml_device_id,
+)
 from bdf_studio.core.models import Project, Track
 from bdf_studio.core.pitch import (
     CompiledPitchEnvelope,
@@ -145,8 +149,8 @@ def preload_ort_cuda_libraries(*, force: bool = False) -> list[str]:
         return added
 
 
-def _detect_ort_package_conflict() -> tuple[bool, bool]:
-    """Return ``(has_cpu_dist, has_gpu_dist)`` from package metadata."""
+def _detect_ort_dists() -> tuple[bool, bool, bool]:
+    """Return ``(has_cpu_dist, has_gpu_dist, has_dml_dist)`` from package metadata."""
     def _has_dist(name: str) -> bool:
         try:
             importlib.metadata.version(name)
@@ -156,7 +160,13 @@ def _detect_ort_package_conflict() -> tuple[bool, bool]:
         except Exception:
             return False
 
-    return _has_dist("onnxruntime"), _has_dist("onnxruntime-gpu")
+    return _has_dist("onnxruntime"), _has_dist("onnxruntime-gpu"), _has_dist("onnxruntime-directml")
+
+
+def _detect_ort_package_conflict() -> tuple[bool, bool]:
+    """Return ``(has_cpu_dist, has_gpu_dist)`` from package metadata."""
+    has_cpu, has_gpu, _has_dml = _detect_ort_dists()
+    return has_cpu, has_gpu
 
 
 def resolve_diffsinger_quality_steps(
@@ -429,7 +439,7 @@ class DiffSingerEngine:
     def _has_gpu_sessions(self) -> bool:
         with self._lock:
             return any(
-                entry.providers and entry.providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"}
+                entry.providers and entry.providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider", "ROCMExecutionProvider"}
                 for entry in self._sessions.values()
             )
 
@@ -451,7 +461,7 @@ class DiffSingerEngine:
         providers = self._providers()
         if (
             not providers
-            or providers[0] not in {"CUDAExecutionProvider", "DmlExecutionProvider"}
+            or providers[0] not in {"CUDAExecutionProvider", "DmlExecutionProvider", "ROCMExecutionProvider"}
             or not hasattr(self.vram, "acquire")
         ):
             self._vram_local.depth = 1
@@ -521,15 +531,22 @@ class DiffSingerEngine:
         pref = str(env_get("BDF_STUDIO_DIFFSINGER_PROVIDER", "auto") or "auto").strip().lower()
         avail = set(ort.get_available_providers())
         cuda_ok = "CUDAExecutionProvider" in avail and os.environ.get("CUDA_VISIBLE_DEVICES") != "" and self._failed_gpu_provider != "CUDAExecutionProvider"
-        dml_ok = "DmlExecutionProvider" in avail and self._failed_gpu_provider != "DmlExecutionProvider"
+        rocm_ok = "ROCMExecutionProvider" in avail and self._failed_gpu_provider != "ROCMExecutionProvider"
+        dml_avail = "DmlExecutionProvider" in avail and self._failed_gpu_provider != "DmlExecutionProvider"
+        dml_hw_ok = (not is_windows()) or has_hardware_directml_adapter()
+        dml_ok = dml_avail and dml_hw_ok
         if pref == "cpu":
             return ("CPUExecutionProvider",)
         if pref == "cuda":
             return ("CUDAExecutionProvider", "CPUExecutionProvider") if cuda_ok else ("CPUExecutionProvider",)
+        if pref == "rocm":
+            return ("ROCMExecutionProvider", "CPUExecutionProvider") if rocm_ok else ("CPUExecutionProvider",)
         if pref in {"dml", "directml"}:
-            return ("DmlExecutionProvider", "CPUExecutionProvider") if dml_ok else ("CPUExecutionProvider",)
+            return ("DmlExecutionProvider", "CPUExecutionProvider") if dml_avail else ("CPUExecutionProvider",)
         if cuda_ok:
             return ("CUDAExecutionProvider", "CPUExecutionProvider")
+        if rocm_ok:
+            return ("ROCMExecutionProvider", "CPUExecutionProvider")
         if dml_ok:
             return ("DmlExecutionProvider", "CPUExecutionProvider")
         return ("CPUExecutionProvider",)
@@ -572,6 +589,12 @@ class DiffSingerEngine:
                         },
                     )
                 )
+            elif provider == "DmlExecutionProvider":
+                dml_device_id = preferred_directml_device_id() if is_windows() else None
+                if dml_device_id is not None and dml_device_id >= 0:
+                    entries.append(("DmlExecutionProvider", {"device_id": dml_device_id}))
+                else:
+                    entries.append(provider)
             else:
                 entries.append(provider)
         return entries
@@ -614,7 +637,7 @@ class DiffSingerEngine:
     def _session_has_gpu_ep(session: ort.InferenceSession) -> str:
         providers = tuple(session.get_providers()) if hasattr(session, "get_providers") else ()
         for provider in providers:
-            if provider in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider"}:
+            if provider in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider", "ROCMExecutionProvider"}:
                 return provider
         return ""
 
@@ -786,7 +809,7 @@ class DiffSingerEngine:
         want_trt = self._trt_enabled_for(providers)
         cache_key = f"{resolved}::{requested_prec}::{'cpu' if use_cpu_only else 'auto'}::{'trt' if want_trt else 'std'}"
         need_evict = False
-        if providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"} and int(getattr(self._vram_local, "depth", 0)) == 0:
+        if providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider", "ROCMExecutionProvider"} and int(getattr(self._vram_local, "depth", 0)) == 0:
             with self._lock:
                 existing = self._sessions.get(cache_key)
                 existing_req = existing.requested_providers or existing.providers if existing is not None else ()
@@ -915,7 +938,7 @@ class DiffSingerEngine:
                 not self._sessions
                 and not self._failed_gpu_provider
                 and providers
-                and providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider"}
+                and providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider", "ROCMExecutionProvider"}
                 and self._probed_providers != providers
             ):
                 self._probe_provider_runtime(providers)
@@ -925,9 +948,9 @@ class DiffSingerEngine:
             available = list(ort.get_available_providers())
             pref = str(env_get("BDF_STUDIO_DIFFSINGER_PROVIDER", "auto") or "auto").strip().lower()
             fallback_reason = self._last_fallback_reason
-        gpu_active = any(p in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider"} for p in active)
-        has_cpu_dist, has_gpu_dist = _detect_ort_package_conflict()
-        ort_pkg_conflict = has_cpu_dist and has_gpu_dist
+        gpu_active = any(p in {"CUDAExecutionProvider", "DmlExecutionProvider", "TensorrtExecutionProvider", "ROCMExecutionProvider"} for p in active)
+        has_cpu_dist, has_gpu_dist, has_dml_dist = _detect_ort_dists()
+        ort_pkg_conflict = (int(has_cpu_dist) + int(has_gpu_dist) + int(has_dml_dist)) > 1
         cuda_gpu_detected = False
         try:
             cuda_gpu_detected = query_cuda_visible_nvidia_gpu() is not None

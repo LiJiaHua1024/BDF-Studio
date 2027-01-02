@@ -110,9 +110,14 @@ if ($WithGpu) {
         if ($LASTEXITCODE -ne 0) { throw "pip install -e .[gpu] failed" }
     }
 
-    Write-Host "[BDF Studio] Verifying onnxruntime-gpu on NVIDIA hosts..."
-    & $VenvPython scripts/bootstrap_models.py --ensure-ort-gpu
-    if ($LASTEXITCODE -ne 0) { throw "scripts/bootstrap_models.py --ensure-ort-gpu failed" }
+    Write-Host "[BDF Studio] Verifying ONNX Runtime GPU acceleration..."
+    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+        & $VenvPython scripts/bootstrap_models.py --ensure-ort-gpu
+        if ($LASTEXITCODE -ne 0) { throw "scripts/bootstrap_models.py --ensure-ort-gpu failed" }
+    } else {
+        & $VenvPython scripts/bootstrap_models.py --ensure-ort-dml
+        if ($LASTEXITCODE -ne 0) { throw "scripts/bootstrap_models.py --ensure-ort-dml failed" }
+    }
 } elseif ($WithAudio) {
     if (-not (Test-PythonCommand -PythonExe $VenvPython -Code "import librosa, faster_whisper")) {
         Write-Host "[BDF Studio] Installing BDF Studio audio extras (.[audio])..."

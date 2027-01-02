@@ -884,6 +884,8 @@ export interface RuntimeDiagnostics {
   }
   gpu: {
     status: 'ok' | 'warning' | 'unavailable'
+    vendor?: 'nvidia' | 'amd' | 'intel' | 'other' | null
+    backend?: 'cuda' | 'rocm' | 'directml' | 'cpu'
     nvidia_smi: string | null
     name: string | null
     total_gb: number | null
@@ -893,6 +895,14 @@ export interface RuntimeDiagnostics {
     torch_installed: boolean
     torch_version: string | null
     torch_cuda_version: string | null
+    torch_hip_version?: string | null
+    driver_version?: string | null
+    min_driver_version?: string | null
+    driver_ok?: boolean | null
+    rocm_supported?: boolean
+    directml_supported?: boolean
+    compute_supported?: boolean
+    driver_download_url?: string | null
     detail: string
   }
   memory: {
@@ -918,6 +928,11 @@ export interface RuntimeDiagnostics {
     ready: boolean
     voicebanks_count: number
     vocoders_count: number
+    onnxruntime_providers?: string[]
+    onnxruntime_gpu_ready?: boolean
+    onnxruntime_package_conflict?: boolean
+    active_backend?: 'cuda' | 'directml' | 'rocm' | 'cpu'
+    warning?: string
     voicebanks: { id: string; name: string; languages: string[]; ready: boolean }[]
     vocoders: { id: string; name: string; source: string; ready: boolean }[]
     error?: string
@@ -937,7 +952,7 @@ export interface RuntimeDiagnostics {
 export interface BootstrapInstallState {
   id: string | null
   status: 'idle' | 'running' | 'completed' | 'failed' | 'cancelled'
-  profile: 'vocal' | 'full'
+  profile: 'vocal' | 'full' | 'directml'
   use_china_mirror: boolean
   install_deps: boolean
   progress: number

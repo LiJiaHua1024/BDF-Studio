@@ -14,9 +14,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 from bdf_studio.core.desktop_logging import redact_log_text
+from bdf_studio.core.gpu_detection import AMD_WINDOWS_MIN_DRIVER, detect_primary_gpu
 from bdf_studio.core.platform_utils import (
     env_get,
     find_nvidia_smi,
+    is_windows,
     sanitize_windows_verbatim_runtime_paths,
     subprocess_no_window_kwargs,
     utf8_subprocess_env,
@@ -37,6 +39,7 @@ TRUSTED_PYPI_HOSTS = frozenset(
         "mirror.sjtu.edu.cn",
         "mirrors.bfsu.edu.cn",
         "download.pytorch.org",
+        "repo.radeon.com",
     }
 )
 
@@ -133,6 +136,14 @@ class BootstrapInstallManager:
             cwd_candidate = Path.cwd() / "scripts" / "bootstrap_models.py"
             if cwd_candidate.is_file():
                 script_path = cwd_candidate
+        if profile == "directml":
+            cmd = [sys.executable, "-u", str(script_path), "--ensure-ort-dml"]
+            resolved_pypi = pypi_mirror.strip() or (
+                "https://pypi.tuna.tsinghua.edu.cn/simple" if use_china_mirror else ""
+            )
+            if resolved_pypi:
+                cmd.extend(["--pypi-mirror", resolved_pypi])
+            return cmd
         cmd = [
             sys.executable,
             "-u",
@@ -209,8 +220,27 @@ class BootstrapInstallManager:
     ) -> dict[str, Any]:
         sanitize_windows_verbatim_runtime_paths()
         normalized_profile = str(profile or "vocal").strip().lower()
-        if normalized_profile not in {"vocal", "full"}:
+        if normalized_profile not in {"vocal", "full", "directml"}:
             raise ValueError(f"unsupported install profile: {profile!r}")
+
+        if (
+            self._command_builder is None
+            and is_windows()
+            and normalized_profile in {"vocal", "full"}
+            and install_deps
+        ):
+            host_gpu = detect_primary_gpu()
+            if host_gpu is not None and host_gpu.get("vendor") != "nvidia":
+                if host_gpu.get("vendor") == "amd" and host_gpu.get("rocm_supported"):
+                    if host_gpu.get("driver_ok") is False:
+                        raise ValueError(
+                            f"AMD graphics driver {host_gpu.get('driver_version')} is outdated; "
+                            f"update AMD Adrenalin to {AMD_WINDOWS_MIN_DRIVER} or later before installing."
+                        )
+                elif not host_gpu.get("compute_supported"):
+                    raise ValueError(
+                        f"{host_gpu.get('name') or 'Current GPU'} does not support SoulX-Singer or ACE-Step 1.5."
+                    )
 
         normalized_hf = validate_installer_url(
             hf_endpoint,
@@ -354,7 +384,7 @@ class BootstrapInstallManager:
                 self._progress = 1.0
                 self._stage = "Installation complete"
                 self._error = None
-                self._restart_recommended = bool(install_deps and not had_torch_before)
+                self._restart_recommended = bool((install_deps and not had_torch_before) or self._profile == "directml")
                 if ort_warning:
                     self._append_log_locked(ort_warning)
             else:

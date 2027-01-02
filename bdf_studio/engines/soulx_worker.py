@@ -25,9 +25,11 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.desktop_logging import redact_log_text
+from bdf_studio.core.gpu_detection import apply_rocm_subprocess_env, is_torch_rocm_runtime
 from bdf_studio.core.platform_utils import (
     configure_torch_compile_cache,
     env_get,
+    is_windows,
     sanitize_windows_verbatim_runtime_paths,
     strip_windows_verbatim_prefix,
     utf8_subprocess_env,
@@ -92,16 +94,25 @@ def _probe_cuda_sm_major(device: str) -> tuple[bool, int | None]:
         if not torch.cuda.is_available():
             return False, None
         cap = torch.cuda.get_device_capability(0)
-        return True, int(cap[0])
+        major = int(cap[0])
+        if is_torch_rocm_runtime():
+            # AMD RDNA3 (gfx11xx, major>=11) and RDNA4 (gfx12xx) support fast native BF16;
+            # older ROCm architectures (e.g. RDNA2 gfx10xx) map below 8 so callers keep FP32.
+            return True, major if major >= 11 else 7
+        return True, major
     except Exception:
         return False, None
 
 
 def _configure_torch_runtime(device: str) -> dict[str, Any]:
-    """Enable lossless TensorCore TF32 / cuDNN tuning for SoulX CUDA inference."""
+    """Enable lossless TensorCore TF32 / cuDNN tuning on NVIDIA, or fast MIOpen mode on ROCm."""
     cuda_ok, sm_major = _probe_cuda_sm_major(device)
-    state: dict[str, Any] = {"cuda": cuda_ok, "sm_major": sm_major, "tf32": False, "cudnn_benchmark": False}
+    rocm = is_torch_rocm_runtime()
+    state: dict[str, Any] = {"cuda": cuda_ok, "rocm": rocm, "sm_major": sm_major, "tf32": False, "cudnn_benchmark": False}
     if not cuda_ok:
+        return state
+    if rocm:
+        os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
         return state
     try:
         import torch  # type: ignore
@@ -314,6 +325,8 @@ def _configure_soulx_mixed_precision(model: Any, precision: str) -> None:
 def _maybe_compile_soulx_model(model: Any) -> Any:
     if str(env_get(SOULX_COMPILE_ENV, "0") or "0").strip().lower() not in {"1", "true", "yes", "on"}:
         return model
+    if is_windows() and is_torch_rocm_runtime():
+        return model
     try:
         configure_torch_compile_cache()
         import torch  # type: ignore
@@ -484,6 +497,16 @@ def _ensure_real_model(
 
     load_t0 = time.perf_counter()
     if not warm_hit:
+        if str(device).strip().lower().startswith("cuda"):
+            try:
+                import torch  # type: ignore
+
+                if not torch.cuda.is_available():
+                    raise EngineUnavailable(
+                        "SoulX-Singer requires a CUDA or supported AMD ROCm GPU; no compatible PyTorch GPU device is available."
+                    )
+            except ImportError as exc:
+                raise EngineUnavailable("SoulX-Singer requires PyTorch with CUDA or AMD ROCm support.") from exc
         cache["model"] = None
         cache["config"] = None
         _release_torch_cache()
@@ -781,6 +804,7 @@ class SoulXWorkerManager:
         if existing:
             extra_paths.extend(strip_windows_verbatim_prefix(part) for part in existing.split(os.pathsep) if part)
         env["PYTHONPATH"] = os.pathsep.join(extra_paths)
+        apply_rocm_subprocess_env(env)
 
         cmd = [strip_windows_verbatim_prefix(sys.executable), "-m", "bdf_studio.engines.soulx_worker"]
         cwd = clean_repo if self.repo.is_dir() else None

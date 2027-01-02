@@ -10,7 +10,7 @@ import type { BootstrapInstallState, FlashStatus, RuntimeDiagnostics, RuntimeLog
 
 interface Props {
   installState?: BootstrapInstallState | null
-  onStartInstall?(options: { profile: 'vocal' | 'full'; useChinaMirror: boolean }): Promise<void> | void
+  onStartInstall?(options: { profile: 'vocal' | 'full' | 'directml'; useChinaMirror: boolean }): Promise<void> | void
   onCancelInstall?(): Promise<void> | void
   onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
   uiZoom?: number
@@ -58,7 +58,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [localInstall, setLocalInstall] = useState<BootstrapInstallState | null>(null)
   const [installActionError, setInstallActionError] = useState('')
-  const [startingProfile, setStartingProfile] = useState<'vocal' | 'full' | null>(null)
+  const [startingProfile, setStartingProfile] = useState<'vocal' | 'full' | 'directml' | null>(null)
   const [runtimeLog, setRuntimeLog] = useState<RuntimeLogTail | null>(null)
   const [runtimeLogOpen, setRuntimeLogOpen] = useState(false)
   const [runtimeLogLoading, setRuntimeLogLoading] = useState(false)
@@ -588,7 +588,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     }
   }, [scheduleUpdatePoll])
 
-  const startInstall = async (profile: 'vocal' | 'full') => {
+  const startInstall = async (profile: 'vocal' | 'full' | 'directml') => {
     setInstallActionError('')
     setStartingProfile(profile)
     try {
@@ -687,6 +687,13 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const diffsingerReady = Boolean(data?.diffsinger?.ready)
   const vocalReady = Boolean(soulxReady || diffsingerReady)
   const musicReady = Boolean(data?.models.find(m => m.id === 'acestep_15')?.status === 'ready')
+  const gpuVendor = data?.gpu?.vendor ?? null
+  const isAmdDriverOutdated = Boolean(gpuVendor === 'amd' && data?.gpu?.rocm_supported && data?.gpu?.driver_ok === false)
+  const isLegacyNonComputeGpu = Boolean(data?.gpu?.name && gpuVendor && gpuVendor !== 'nvidia' && data?.gpu?.compute_supported === false)
+  const dmlAccelerated = Boolean(data?.diffsinger?.onnxruntime_gpu_ready)
+  const amdDriverUrl = locale === 'zh-CN'
+    ? 'https://www.amd.com/zh-cn/support/download/drivers.html'
+    : 'https://www.amd.com/en/support/download/drivers.html'
   const installRunning = effectiveInstall?.status === 'running'
   const installPercent = Math.round((effectiveInstall?.progress || 0) * 100)
   const showFlashRow = Boolean(flashStatus?.available || flashExperimental)
@@ -825,37 +832,89 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
       {/* Section 2: Models & Diagnostics (PD-25) */}
       <div className="sys-diag-group-heading">{t('Models & Diagnostics')}</div>
 
-      <div className="sys-install-card">
-        <div className="sys-install-head">
-          <strong>{t('One-Click AI Engine Installer')}</strong>
-          {vocalReady && musicReady ? (
-            <span className="sys-diag-status-chip is-ready">{t('Full Suite Ready')}</span>
-          ) : vocalReady ? (
-            <span className="sys-diag-status-chip is-ready">{t('Vocal Engine Ready')}</span>
-          ) : null}
-        </div>
-        <div className="sys-install-actions">
-          <button
-            type="button"
-            className="sys-install-btn is-primary"
-            disabled={installRunning || startingProfile !== null}
-            onClick={() => void startInstall('vocal')}
-          >
-            <Download size={12} aria-hidden="true" />
-            <span>{t('Install Vocal Engine (Fast)')}</span>
-            <small>{t('DiffSinger / SoulX vocal runtime')}</small>
-          </button>
-          <button
-            type="button"
-            className="sys-install-btn"
-            disabled={installRunning || startingProfile !== null}
-            onClick={() => void startInstall('full')}
-          >
-            <Download size={12} aria-hidden="true" />
-            <span>{t('Install Full AI Suite')}</span>
-            <small>{t('Vocal + ACE-Step 1.5 music (~12 GB+)')}</small>
-          </button>
-        </div>
+      <div className={isLegacyNonComputeGpu && dmlAccelerated ? 'sys-diag-card sys-legacy-gpu-card' : 'sys-install-card'}>
+        {isLegacyNonComputeGpu ? (
+          dmlAccelerated ? (
+            <>
+              <div className="sys-install-head">
+                <strong>{t('AI Engines')}</strong>
+                <span className="sys-diag-status-chip is-ready">{t('DiffSinger Accelerated')}</span>
+              </div>
+              <div className="sys-diag-sub">
+                {t('Current GPU supports DiffSinger acceleration; SoulX-Singer and ACE-Step 1.5 are not supported.')}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="sys-install-head">
+                <strong>{t('AI Engines')}</strong>
+              </div>
+              <div className="sys-install-actions">
+                <button
+                  type="button"
+                  className="sys-install-btn is-primary"
+                  disabled={installRunning || startingProfile !== null}
+                  onClick={() => void startInstall('directml')}
+                >
+                  <Download size={12} aria-hidden="true" />
+                  <span>{t('Enable DiffSinger GPU Acceleration')}</span>
+                </button>
+              </div>
+              <div className="sys-diag-sub">{t('SoulX-Singer and ACE-Step 1.5 are not supported on this GPU.')}</div>
+            </>
+          )
+        ) : (
+          <>
+            <div className="sys-install-head">
+              <strong>{t('One-Click AI Engine Installer')}</strong>
+              {vocalReady && musicReady ? (
+                <span className="sys-diag-status-chip is-ready">{t('Full Suite Ready')}</span>
+              ) : vocalReady ? (
+                <span className="sys-diag-status-chip is-ready">{t('Vocal Engine Ready')}</span>
+              ) : null}
+            </div>
+            {isAmdDriverOutdated && (
+              <div className="sys-driver-warn-bar" role="status">
+                <span>
+                  {t('AMD driver {version} is outdated; update to {min}+ first', {
+                    version: data?.gpu?.driver_version || '',
+                    min: data?.gpu?.min_driver_version || '26.2.2',
+                  })}
+                </span>
+                <a
+                  className="sys-driver-warn-link"
+                  href={amdDriverUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t('Download driver')}
+                </a>
+              </div>
+            )}
+            <div className="sys-install-actions">
+              <button
+                type="button"
+                className="sys-install-btn is-primary"
+                disabled={installRunning || startingProfile !== null || isAmdDriverOutdated}
+                onClick={() => void startInstall('vocal')}
+              >
+                <Download size={12} aria-hidden="true" />
+                <span>{t('Install Vocal Engine (Fast)')}</span>
+                <small>{t('DiffSinger / SoulX vocal runtime')}</small>
+              </button>
+              <button
+                type="button"
+                className="sys-install-btn"
+                disabled={installRunning || startingProfile !== null || isAmdDriverOutdated}
+                onClick={() => void startInstall('full')}
+              >
+                <Download size={12} aria-hidden="true" />
+                <span>{t('Install Full AI Suite')}</span>
+                <small>{t('Vocal + ACE-Step 1.5 music (~12 GB+)')}</small>
+              </button>
+            </div>
+          </>
+        )}
 
         {installActionError && (
           <div className="error-banner">{t('Failed to start installation: {error}', { error: installActionError })}</div>
@@ -961,26 +1020,46 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <div className="sys-hw-row">
               <div className="sys-hw-head">
                 <span className="sys-diag-model-name">
-                  <span className={`sys-diag-dot ${data.gpu.status === 'ok' ? 'is-ok' : data.gpu.status === 'warning' ? 'is-warn' : 'is-muted'}`} aria-hidden="true" />
+                  <span
+                    className={`sys-diag-dot ${
+                      data.gpu.status === 'ok' || (isLegacyNonComputeGpu && dmlAccelerated)
+                        ? 'is-ok'
+                        : data.gpu.status === 'warning'
+                          ? 'is-warn'
+                          : 'is-muted'
+                    }`}
+                    aria-hidden="true"
+                  />
                   <strong>{t('GPU')}</strong>
                 </span>
-                <span className={`sys-diag-status-chip ${data.gpu.status === 'ok' ? 'is-ready' : data.gpu.status === 'warning' ? 'is-partial' : 'is-muted'}`}>
-                  {data.gpu.status === 'ok' ? t('Ready') : data.gpu.status === 'warning' ? t('Partial') : t('CPU')}
+                <span
+                  className={`sys-diag-status-chip ${data.gpu.status === 'ok' ? 'is-ready' : data.gpu.status === 'warning' ? 'is-partial' : 'is-muted'}`}
+                  title={isLegacyNonComputeGpu ? t('Supports DiffSinger acceleration; SoulX-Singer and ACE-Step 1.5 are not supported on this GPU') : undefined}
+                >
+                  {data.gpu.status === 'ok'
+                    ? t('Ready')
+                    : isAmdDriverOutdated
+                      ? t('Update driver')
+                      : data.gpu.status === 'warning'
+                        ? t('Partial')
+                        : t('CPU')}
                 </span>
               </div>
               <div className="sys-diag-tags">
                 {data.gpu.name ? (
                   <>
                     <span className="sys-diag-tag is-neutral">{data.gpu.name}</span>
-                    <span className="sys-diag-tag is-neutral mono">
-                      {t('Free {free} / {total} GB', {
-                        free: (data.gpu.free_gb ?? 0).toFixed(1),
-                        total: (data.gpu.total_gb ?? 0).toFixed(1),
-                      })}
-                    </span>
+                    {data.gpu.total_gb !== null && data.gpu.free_gb !== null && (
+                      <span className="sys-diag-tag is-neutral mono">
+                        {t('Free {free} / {total} GB', {
+                          free: (data.gpu.free_gb ?? 0).toFixed(1),
+                          total: (data.gpu.total_gb ?? 0).toFixed(1),
+                        })}
+                      </span>
+                    )}
                   </>
                 ) : (
-                  <span className="sys-diag-tag is-neutral">{t('No NVIDIA GPU (CPU mode)')}</span>
+                  <span className="sys-diag-tag is-neutral">{t('No GPU detected (CPU mode)')}</span>
                 )}
               </div>
             </div>
@@ -1326,14 +1405,14 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                         </li>
                       )
                     }
-                    const pagefileMatch = warning.match(/^Windows pagefile headroom is\s*([0-9.]+)\s*GB \(< 8 GB\); enable a system-managed pagefile to prevent os error 1455 \/ CUDA commit OOM\.$/)
+                    const pagefileMatch = warning.match(/^Windows pagefile headroom is\s*([0-9.]+)\s*GB \(< 8 GB\); enable a system-managed pagefile to prevent os error 1455 \/ (?:CUDA|GPU) commit OOM\.$/)
                     if (pagefileMatch) {
-                      return <li key={idx}>{t('Windows virtual memory headroom is low ({gb} GB). Enable system-managed pagefile to avoid out-of-memory errors.', { gb: pagefileMatch[1] })}</li>
+                      return <li key={idx}>{t('Windows virtual memory headroom is low ({gb} GB). Enable system-managed pagefile to avoid GPU out-of-memory errors.', { gb: pagefileMatch[1] })}</li>
                     }
                     return <li key={idx}>{t(warning)}</li>
                   })}
                 </ul>
-                {!vocalReady && (
+                {!vocalReady && !isLegacyNonComputeGpu && !isAmdDriverOutdated && (
                   <button
                     type="button"
                     className="sys-diag-copy-btn sys-notice-install-btn"
@@ -1355,7 +1434,33 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
             <div className="sys-tech-details-body">
               <div className="sys-tech-kv-list">
                 <div><span>{t('Platform')}</span><span className="mono">{data.platform.system} ({data.platform.machine}) / Python {data.platform.python_version}</span></div>
-                <div><span>{t('Torch')}</span><span className="mono">{data.gpu.torch_installed ? `${data.gpu.torch_version || 'ok'}${data.gpu.torch_cuda_version ? ` (CUDA ${data.gpu.torch_cuda_version})` : ' (CPU)'}` : t('Not installed')}</span></div>
+                {data.gpu.driver_version && (
+                  <div><span>{t('GPU driver')}</span><span className="mono">{data.gpu.driver_version}</span></div>
+                )}
+                <div>
+                  <span>{t('Torch')}</span>
+                  <span className="mono">
+                    {data.gpu.torch_installed
+                      ? `${data.gpu.torch_version || 'ok'}${
+                          data.gpu.torch_hip_version
+                            ? ` (ROCm ${data.gpu.torch_hip_version})`
+                            : data.gpu.torch_cuda_version
+                              ? ` (CUDA ${data.gpu.torch_cuda_version})`
+                              : ' (CPU)'
+                        }`
+                      : t('Not installed')}
+                  </span>
+                </div>
+                {data.diffsinger?.active_backend && (
+                  <div>
+                    <span>{t('DiffSinger runtime')}</span>
+                    <span className="mono">
+                      {data.diffsinger.active_backend === 'directml'
+                        ? 'DirectML'
+                        : data.diffsinger.active_backend.toUpperCase()}
+                    </span>
+                  </div>
+                )}
                 {soulxWorker && <div><span>{t('Worker PID')}</span><span className="mono">{soulxWorker.pid ?? '—'} (idle {Math.round(soulxWorker.idle_timeout_s || 0)}s)</span></div>}
                 {soundfontsInfo?.fluidsynth?.soundfont_path && <div><span>{t('Active SoundFont')}</span><span className="mono">{soundfontsInfo.fluidsynth.soundfont_path}</span></div>}
                 {data.models.filter(m => m.missing.length > 0).map(m => (

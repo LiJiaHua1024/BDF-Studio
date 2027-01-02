@@ -337,14 +337,26 @@ class VRAMManager:
         if gpu is not None:
             value = min(self.budget_gb, float(gpu["free_gb"]))
         elif os.environ.get("CUDA_VISIBLE_DEVICES") != "":
-            try:
-                import torch  # type: ignore
+            probed_dxgi = False
+            if is_windows() and find_nvidia_smi() is None:
+                try:
+                    from bdf_studio.core.gpu_detection import detect_windows_non_nvidia_gpu
 
-                if torch.cuda.is_available():
-                    free, total = torch.cuda.mem_get_info()
-                    value = min(self.budget_gb, free / 1024**3)
-            except Exception:
-                pass
+                    non_nv = detect_windows_non_nvidia_gpu()
+                    if non_nv is not None and non_nv.get("free_gb") is not None:
+                        value = min(self.budget_gb, float(non_nv["free_gb"]))
+                        probed_dxgi = True
+                except Exception:
+                    pass
+            if not probed_dxgi:
+                try:
+                    import torch  # type: ignore
+
+                    if torch.cuda.is_available():
+                        free, total = torch.cuda.mem_get_info()
+                        value = min(self.budget_gb, free / 1024**3)
+                except Exception:
+                    pass
         with self._lock:
             self._cached_available_gb = value
             self._cached_available_at = time.monotonic()

@@ -16,6 +16,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from bdf_studio.core.gpu_detection import (  # noqa: E402
+    AMD_WINDOWS_MIN_DRIVER,
+    AMD_WINDOWS_ROCM_VERSION,
+    detect_primary_gpu,
+)
 from bdf_studio.core.platform_utils import (  # noqa: E402
     ffmpeg_install_hint,
     find_git,
@@ -43,28 +48,30 @@ def run(cmd, cwd=None, env=None, timeout=None):
 
 
 def _probe_torch_cuda_subprocess() -> dict[str, object]:
-    """Inspect PyTorch / CUDA availability in an isolated subprocess so DLLs stay unlocked."""
+    """Inspect PyTorch / CUDA / ROCm availability in an isolated subprocess so DLLs stay unlocked."""
     if "torch" in sys.modules:
         stub = sys.modules.get("torch")
         if stub is None:
-            return {"installed": False, "cuda": False, "capability": None}
+            return {"installed": False, "cuda": False, "hip": None, "capability": None}
         if getattr(stub, "__file__", None) is None:
             try:
                 avail = bool(stub.cuda.is_available())
                 cap_fn = getattr(stub.cuda, "get_device_capability", None)
                 cap = list(cap_fn(0)) if avail and callable(cap_fn) else None
-                return {"installed": True, "cuda": avail, "capability": cap}
+                hip = getattr(getattr(stub, "version", None), "hip", None)
+                return {"installed": True, "cuda": avail, "hip": str(hip) if hip else None, "capability": cap}
             except Exception:
-                return {"installed": False, "cuda": False, "capability": None}
+                return {"installed": False, "cuda": False, "hip": None, "capability": None}
     probe = (
         "import json\n"
         "try:\n"
         " import torch\n"
         " avail = bool(torch.cuda.is_available())\n"
         " cap = list(torch.cuda.get_device_capability(0)) if avail else None\n"
-        " print(json.dumps({'installed': True, 'cuda': avail, 'capability': cap}))\n"
+        " hip = getattr(getattr(torch, 'version', None), 'hip', None)\n"
+        " print(json.dumps({'installed': True, 'cuda': avail, 'hip': str(hip) if hip else None, 'capability': cap}))\n"
         "except Exception:\n"
-        " print(json.dumps({'installed': False, 'cuda': False, 'capability': None}))\n"
+        " print(json.dumps({'installed': False, 'cuda': False, 'hip': None, 'capability': None}))\n"
     )
     try:
         completed = subprocess.run(
@@ -82,7 +89,7 @@ def _probe_torch_cuda_subprocess() -> dict[str, object]:
             return json.loads(completed.stdout.strip().splitlines()[-1])
     except Exception:
         pass
-    return {"installed": False, "cuda": False, "capability": None}
+    return {"installed": False, "cuda": False, "hip": None, "capability": None}
 
 
 def _cuda_compute_capability() -> tuple[int, int] | None:
@@ -153,11 +160,11 @@ def _is_torch_pin(line: str) -> bool:
     )
 
 
-def _requirements_for_local_hardware(requirements: Path) -> Path:
-    """Drop optional FlashAttention on Windows or pre-Ampere GPUs and relax py3.13/Windows pins."""
+def _requirements_for_local_hardware(requirements: Path, *, rocm_windows: bool = False) -> Path:
+    """Drop optional FlashAttention on Windows or pre-Ampere GPUs and relax py3.13/Windows/ROCm pins."""
     capability = _cuda_compute_capability()
     installed_numpy_major = _installed_numpy_major()
-    drop_flash_attn = is_windows() or capability is None or capability[0] < 8
+    drop_flash_attn = is_windows() or rocm_windows or capability is None or capability[0] < 8
     lines = requirements.read_text(encoding="utf-8").splitlines()
     if drop_flash_attn:
         filtered = [line for line in lines if not line.strip().startswith("flash-attn")]
@@ -165,6 +172,19 @@ def _requirements_for_local_hardware(requirements: Path) -> Path:
     else:
         filtered = list(lines)
         dropped_flash_attn = False
+
+    if rocm_windows:
+        # AMD ROCm Windows PyTorch wheels centrally provide torch/torchaudio/torchvision;
+        # torchao and torchcodec are incompatible with ROCm 7.2.1 Windows builds.
+        rocm_excluded = {"torch", "torchaudio", "torchvision", "torchao", "torchcodec"}
+        kept: list[str] = []
+        for line in filtered:
+            stripped = line.strip()
+            match = _REQ_LINE_RE.match(stripped)
+            if match and match.group("pkg").lower().replace("_", "-") in rocm_excluded:
+                continue
+            kept.append(line)
+        filtered = kept
 
     # torch 1.x/2.2-era Linux wheels are compiled against the NumPy 1.x ABI. BDF Studio
     # provisions a current CUDA torch through its own [gpu] extra before installing
@@ -342,8 +362,8 @@ def pip_install_packages(packages: list[str], mirror: str = "") -> None:
         raise
 
 
-def pip_install(requirements: Path, mirror: str = "") -> None:
-    resolved = _requirements_for_local_hardware(requirements)
+def pip_install(requirements: Path, mirror: str = "", *, rocm_windows: bool = False) -> None:
+    resolved = _requirements_for_local_hardware(requirements, rocm_windows=rocm_windows)
     try:
         pip_install_packages(["-r", str(resolved)], mirror)
     finally:
@@ -355,6 +375,29 @@ def pip_install(requirements: Path, mirror: str = "") -> None:
 # broken Windows CUDA wheels before. Env vars allow emergency overrides.
 WINDOWS_TORCH_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCH_PIN", os.environ.get("BDF_STUDIO_WINDOWS_TORCH_PIN", "torch==2.7.1+cu128"))
 WINDOWS_TORCHAUDIO_PIN = os.environ.get("BDF_STUDIO_WINDOWS_TORCHAUDIO_PIN", os.environ.get("BDF_STUDIO_WINDOWS_TORCHAUDIO_PIN", "torchaudio==2.7.1+cu128"))
+
+# Official AMD ROCm 7.2.1 PyTorch 2.9.1 wheels for Windows 11 (Python 3.12).
+AMD_WINDOWS_ROCM_BASE_URL = os.environ.get(
+    "BDF_STUDIO_AMD_ROCM_BASE_URL",
+    f"https://repo.radeon.com/rocm/windows/rocm-rel-{AMD_WINDOWS_ROCM_VERSION}",
+).rstrip("/")
+AMD_WINDOWS_ROCM_SDK_WHEELS = (
+    f"{AMD_WINDOWS_ROCM_BASE_URL}/rocm_sdk_core-{AMD_WINDOWS_ROCM_VERSION}-py3-none-win_amd64.whl",
+    f"{AMD_WINDOWS_ROCM_BASE_URL}/rocm_sdk_devel-{AMD_WINDOWS_ROCM_VERSION}-py3-none-win_amd64.whl",
+    f"{AMD_WINDOWS_ROCM_BASE_URL}/rocm_sdk_libraries_custom-{AMD_WINDOWS_ROCM_VERSION}-py3-none-win_amd64.whl",
+    f"{AMD_WINDOWS_ROCM_BASE_URL}/rocm-{AMD_WINDOWS_ROCM_VERSION}.tar.gz",
+)
+AMD_WINDOWS_ROCM_TORCH_WHEELS = (
+    f"{AMD_WINDOWS_ROCM_BASE_URL}/torch-2.9.1%2Brocm{AMD_WINDOWS_ROCM_VERSION}-cp312-cp312-win_amd64.whl",
+    f"{AMD_WINDOWS_ROCM_BASE_URL}/torchaudio-2.9.1%2Brocm{AMD_WINDOWS_ROCM_VERSION}-cp312-cp312-win_amd64.whl",
+    f"{AMD_WINDOWS_ROCM_BASE_URL}/torchvision-0.24.1%2Brocm{AMD_WINDOWS_ROCM_VERSION}-cp312-cp312-win_amd64.whl",
+)
+NON_TORCH_GPU_EXTRAS = (
+    "librosa>=0.10",
+    "pyloudnorm>=0.1.1",
+    "faster-whisper>=1.0",
+    "demucs>=4.0",
+)
 
 
 def _warn_if_windows_commit_limit_low() -> None:
@@ -410,6 +453,7 @@ def _probe_onnxruntime_status_subprocess() -> dict[str, object]:
         "print(json.dumps({\n"
         "    'has_cpu_dist': has_dist('onnxruntime'),\n"
         "    'has_gpu_dist': has_dist('onnxruntime-gpu'),\n"
+        "    'has_dml_dist': has_dist('onnxruntime-directml'),\n"
         "    'providers': providers,\n"
         "    'torch_cuda': torch_cuda,\n"
         "}))\n"
@@ -430,7 +474,7 @@ def _probe_onnxruntime_status_subprocess() -> dict[str, object]:
             return json.loads(completed.stdout.strip().splitlines()[-1])
     except Exception:
         pass
-    return {"has_cpu_dist": False, "has_gpu_dist": False, "providers": [], "torch_cuda": None}
+    return {"has_cpu_dist": False, "has_gpu_dist": False, "has_dml_dist": False, "providers": [], "torch_cuda": None}
 
 
 def _onnxruntime_gpu_requirement(torch_cuda_version: str | None) -> str:
@@ -448,21 +492,31 @@ def _onnxruntime_gpu_requirement(torch_cuda_version: str | None) -> str:
 
 
 def _ensure_nvidia_onnxruntime_gpu(pypi_mirror: str = "") -> bool:
-    """Replace shadowed/CPU onnxruntime with onnxruntime-gpu on NVIDIA CUDA hosts."""
+    """Replace shadowed/CPU/DirectML onnxruntime with onnxruntime-gpu on NVIDIA CUDA hosts."""
     if sys.platform not in {"win32", "linux"} or find_nvidia_smi() is None:
         return False
     status = _probe_onnxruntime_status_subprocess()
     providers = list(status.get("providers") or [])
     has_cpu_dist = bool(status.get("has_cpu_dist"))
     has_gpu_dist = bool(status.get("has_gpu_dist"))
-    if "CUDAExecutionProvider" in providers and not (has_cpu_dist and has_gpu_dist):
+    has_dml_dist = bool(status.get("has_dml_dist"))
+    has_conflict = (int(has_cpu_dist) + int(has_gpu_dist) + int(has_dml_dist)) > 1
+    if "CUDAExecutionProvider" in providers and not has_conflict:
         return False
     torch_cuda = status.get("torch_cuda")
-    if has_cpu_dist and has_gpu_dist:
-        print("Detected CPU onnxruntime co-installed with onnxruntime-gpu; replacing cleanly...")
+    if has_conflict:
+        print("Detected conflicting onnxruntime packages on an NVIDIA GPU host; replacing cleanly with onnxruntime-gpu...")
     else:
-        print("Detected CPU-only onnxruntime on an NVIDIA GPU host; installing onnxruntime-gpu...")
-    uninstall_pkgs = [pkg for pkg, present in (("onnxruntime", has_cpu_dist), ("onnxruntime-gpu", has_gpu_dist)) if present]
+        print("Detected non-CUDA onnxruntime on an NVIDIA GPU host; installing onnxruntime-gpu...")
+    uninstall_pkgs = [
+        pkg
+        for pkg, present in (
+            ("onnxruntime", has_cpu_dist),
+            ("onnxruntime-gpu", has_gpu_dist),
+            ("onnxruntime-directml", has_dml_dist),
+        )
+        if present
+    ]
     if uninstall_pkgs:
         pip_uninstall_packages(uninstall_pkgs)
     requirement = _onnxruntime_gpu_requirement(str(torch_cuda) if torch_cuda else None)
@@ -475,6 +529,69 @@ def _ensure_nvidia_onnxruntime_gpu(pypi_mirror: str = "") -> bool:
             f"(providers={after_providers}). Check NVIDIA driver / CUDA runtime compatibility.",
             file=sys.stderr,
         )
+    return True
+
+
+def _ensure_windows_onnxruntime_directml(pypi_mirror: str = "") -> bool:
+    """Install onnxruntime-directml on Windows non-NVIDIA hosts so DiffSinger uses DirectML."""
+    if not is_windows():
+        return False
+    status = _probe_onnxruntime_status_subprocess()
+    providers = list(status.get("providers") or [])
+    has_cpu_dist = bool(status.get("has_cpu_dist"))
+    has_gpu_dist = bool(status.get("has_gpu_dist"))
+    has_dml_dist = bool(status.get("has_dml_dist"))
+    has_conflict = (int(has_cpu_dist) + int(has_gpu_dist) + int(has_dml_dist)) > 1
+    if "DmlExecutionProvider" in providers and not has_conflict:
+        return False
+    print("Ensuring onnxruntime-directml for Windows GPU acceleration...")
+    uninstall_pkgs = [
+        pkg
+        for pkg, present in (
+            ("onnxruntime", has_cpu_dist),
+            ("onnxruntime-gpu", has_gpu_dist),
+            ("onnxruntime-directml", has_dml_dist),
+        )
+        if present
+    ]
+    if uninstall_pkgs:
+        pip_uninstall_packages(uninstall_pkgs)
+    pip_install_packages(["onnxruntime-directml>=1.20,<1.27"], pypi_mirror)
+    after = _probe_onnxruntime_status_subprocess()
+    after_providers = list(after.get("providers") or [])
+    if "DmlExecutionProvider" not in after_providers:
+        print(
+            f"Warning: onnxruntime-directml installed, but DmlExecutionProvider is unavailable "
+            f"(providers={after_providers}).",
+            file=sys.stderr,
+        )
+    return True
+
+
+def _ensure_windows_rocm_torch(gpu_info: dict[str, object] | None = None) -> bool:
+    """Install official AMD ROCm 7.2.1 PyTorch wheels on supported Windows AMD GPUs."""
+    if not is_windows():
+        return False
+    if sys.version_info[:2] != (3, 12):
+        raise RuntimeError(
+            f"AMD ROCm {AMD_WINDOWS_ROCM_VERSION} PyTorch on Windows requires Python 3.12 "
+            f"(current interpreter: {sys.version_info.major}.{sys.version_info.minor})."
+        )
+    if gpu_info is not None and gpu_info.get("driver_ok") is False:
+        raise RuntimeError(
+            f"AMD graphics driver {gpu_info.get('driver_version')} is outdated; "
+            f"update AMD Adrenalin to {AMD_WINDOWS_MIN_DRIVER} or later before installing."
+        )
+    probe = _probe_torch_cuda_subprocess()
+    if probe.get("cuda") and probe.get("hip"):
+        return False
+    if probe.get("installed"):
+        print("Detected non-ROCm PyTorch on a supported Windows AMD GPU; replacing with AMD ROCm wheels...")
+        pip_uninstall_packages(["torch", "torchaudio", "torchvision"])
+    print(f"Installing AMD ROCm {AMD_WINDOWS_ROCM_VERSION} SDK wheels for Windows...")
+    run(build_pip_command("install", "--no-cache-dir", *AMD_WINDOWS_ROCM_SDK_WHEELS))
+    print(f"Installing AMD ROCm {AMD_WINDOWS_ROCM_VERSION} PyTorch wheels for Windows...")
+    run(build_pip_command("install", "--no-cache-dir", *AMD_WINDOWS_ROCM_TORCH_WHEELS))
     return True
 
 
@@ -977,10 +1094,24 @@ def main() -> int:
         action="store_true",
         help="only verify/repair onnxruntime-gpu on NVIDIA GPU hosts (remove conflicting CPU onnxruntime)",
     )
+    parser.add_argument(
+        "--ensure-ort-dml",
+        action="store_true",
+        help="only verify/repair onnxruntime-directml on Windows AMD/Intel GPU hosts",
+    )
+    parser.add_argument(
+        "--allow-unsupported-amd",
+        action="store_true",
+        help="bypass Windows legacy AMD/Intel GPU preflight gate during dependency installation",
+    )
     args = parser.parse_args()
 
     if args.ensure_ort_gpu:
         _ensure_nvidia_onnxruntime_gpu(args.pypi_mirror)
+        return 0
+    if args.ensure_ort_dml:
+        _emit_step(1, 1, "Enabling DiffSinger DirectML GPU acceleration")
+        _ensure_windows_onnxruntime_directml(args.pypi_mirror)
         return 0
 
     profile = "vocal" if (args.vocal_only or args.profile == "vocal") else "full"
@@ -989,6 +1120,29 @@ def main() -> int:
     if compat_error:
         print(f"Error: {compat_error}", file=sys.stderr)
         return 2
+
+    host_gpu = detect_primary_gpu() if args.install_deps else None
+    rocm_windows = bool(
+        is_windows()
+        and host_gpu is not None
+        and host_gpu.get("vendor") == "amd"
+        and host_gpu.get("rocm_supported")
+    )
+    if args.install_deps and is_windows() and host_gpu is not None and host_gpu.get("vendor") != "nvidia":
+        if rocm_windows and host_gpu.get("driver_ok") is False:
+            print(
+                f"Error: AMD graphics driver {host_gpu.get('driver_version')} is below {AMD_WINDOWS_MIN_DRIVER}. "
+                "Update AMD Adrenalin before installing AI engines.",
+                file=sys.stderr,
+            )
+            return 2
+        if not rocm_windows and not args.allow_unsupported_amd:
+            print(
+                f"Error: {host_gpu.get('name') or 'Current GPU'} supports DiffSinger DirectML acceleration, "
+                "but SoulX-Singer and ACE-Step 1.5 are not supported on this GPU.",
+                file=sys.stderr,
+            )
+            return 2
     total_steps = (4 if args.install_deps else 3) if profile == "vocal" else (7 if args.install_deps else 6)
     step = 0
 
@@ -1021,24 +1175,40 @@ def main() -> int:
 
     if args.install_deps:
         next_step("Installing Python engine dependencies")
-        if not args.skip_cuda_torch:
-            _ensure_windows_cuda_torch(args.torch_index_url)
-        install_cmd = build_pip_command("install", "-e", ".[gpu]", *_pip_mirror_args(args.pypi_mirror))
-        run(install_cmd, cwd=ROOT)
-        pip_install(soulx / "requirements.txt", args.pypi_mirror)
-        if profile == "full" and acestep is not None:
-            pip_install(acestep / "requirements.txt", args.pypi_mirror)
-            # ACE-Step's pyproject declares these inference modules, but its pip
-            # requirements.txt currently omits them. BDF Studio runs the source-tree CLI
-            # rather than installing the Python<3.13-constrained upstream package,
-            # so install the missing runtime dependencies explicitly.
-            pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)
-        # Piper Chinese voices require unicode-rbnf, sentence-stream, and g2pW data tables
-        # (g2pW pulls CPU onnxruntime, so run _ensure_nvidia_onnxruntime_gpu strictly afterwards).
-        pip_install_packages(["unicode-rbnf>=2.4.0,<3", "sentence-stream>=1.2.1,<2", "g2pW>=0.1.1,<1"], args.pypi_mirror)
-        _ensure_scientific_abi_or_repair(args.pypi_mirror)
-        _ensure_nvidia_onnxruntime_gpu(args.pypi_mirror)
-        _ensure_nltk_g2p_data_subprocess()
+        if rocm_windows:
+            if not args.skip_cuda_torch:
+                _ensure_windows_rocm_torch(host_gpu)
+            # Install non-torch GPU extras without letting pip overwrite AMD ROCm PyTorch.
+            pip_install_packages(list(NON_TORCH_GPU_EXTRAS), args.pypi_mirror)
+            pip_install(soulx / "requirements.txt", args.pypi_mirror, rocm_windows=True)
+            if profile == "full" and acestep is not None:
+                rocm_req = acestep / "requirements-rocm.txt"
+                acestep_req = rocm_req if rocm_req.is_file() else (acestep / "requirements.txt")
+                pip_install(acestep_req, args.pypi_mirror, rocm_windows=True)
+                pip_install_packages(["diskcache", "diffusers", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0", "toml", "typer", "safetensors"], args.pypi_mirror)
+            pip_install_packages(["unicode-rbnf>=2.4.0,<3", "sentence-stream>=1.2.1,<2", "g2pW>=0.1.1,<1"], args.pypi_mirror)
+            _ensure_scientific_abi_or_repair(args.pypi_mirror)
+            _ensure_windows_onnxruntime_directml(args.pypi_mirror)
+            _ensure_nltk_g2p_data_subprocess()
+        else:
+            if not args.skip_cuda_torch:
+                _ensure_windows_cuda_torch(args.torch_index_url)
+            install_cmd = build_pip_command("install", "-e", ".[gpu]", *_pip_mirror_args(args.pypi_mirror))
+            run(install_cmd, cwd=ROOT)
+            pip_install(soulx / "requirements.txt", args.pypi_mirror)
+            if profile == "full" and acestep is not None:
+                pip_install(acestep / "requirements.txt", args.pypi_mirror)
+                # ACE-Step's pyproject declares these inference modules, but its pip
+                # requirements.txt currently omits them. BDF Studio runs the source-tree CLI
+                # rather than installing the Python<3.13-constrained upstream package,
+                # so install the missing runtime dependencies explicitly.
+                pip_install_packages(["diskcache", "pytorch-wavelets>=1.3.0", "pywavelets>=1.9.0"], args.pypi_mirror)
+            # Piper Chinese voices require unicode-rbnf, sentence-stream, and g2pW data tables
+            # (g2pW pulls CPU onnxruntime, so run _ensure_nvidia_onnxruntime_gpu strictly afterwards).
+            pip_install_packages(["unicode-rbnf>=2.4.0,<3", "sentence-stream>=1.2.1,<2", "g2pW>=0.1.1,<1"], args.pypi_mirror)
+            _ensure_scientific_abi_or_repair(args.pypi_mirror)
+            _ensure_nvidia_onnxruntime_gpu(args.pypi_mirror)
+            _ensure_nltk_g2p_data_subprocess()
 
     next_step("Downloading SoulX-Singer vocal model checkpoints")
     download_hf("Soul-AILab/SoulX-Singer", soulx / "pretrained_models/SoulX-Singer", endpoint=args.hf_endpoint or None)

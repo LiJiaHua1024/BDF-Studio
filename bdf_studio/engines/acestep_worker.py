@@ -24,9 +24,15 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.desktop_logging import redact_log_text
+from bdf_studio.core.gpu_detection import (
+    apply_rocm_subprocess_env,
+    ensure_windows_rocm_distributed_shim,
+    is_torch_rocm_runtime,
+)
 from bdf_studio.core.platform_utils import (
     configure_torch_compile_cache,
     env_get,
+    is_windows,
     sanitize_windows_verbatim_runtime_paths,
     strip_windows_verbatim_prefix,
     utf8_subprocess_env,
@@ -90,16 +96,23 @@ def _probe_cuda_sm_major(device: str) -> tuple[bool, int | None]:
         if not torch.cuda.is_available():
             return False, None
         cap = torch.cuda.get_device_capability(0)
-        return True, int(cap[0])
+        major = int(cap[0])
+        if is_torch_rocm_runtime():
+            return True, major if major >= 11 else 7
+        return True, major
     except Exception:
         return False, None
 
 
 def _configure_acestep_torch_runtime(device: str) -> dict[str, Any]:
-    """Enable lossless TensorCore TF32 / cuDNN tuning when running on CUDA."""
+    """Enable lossless TensorCore TF32 / cuDNN tuning on NVIDIA, or fast MIOpen mode on ROCm."""
     cuda_ok, sm_major = _probe_cuda_sm_major(device)
-    state: dict[str, Any] = {"cuda": cuda_ok, "sm_major": sm_major, "tf32": False, "cudnn_benchmark": False}
+    rocm = is_torch_rocm_runtime()
+    state: dict[str, Any] = {"cuda": cuda_ok, "rocm": rocm, "sm_major": sm_major, "tf32": False, "cudnn_benchmark": False}
     if not cuda_ok:
+        return state
+    if rocm:
+        os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
         return state
     try:
         import torch  # type: ignore
@@ -267,6 +280,7 @@ def _mock_generate(payload: dict[str, Any], cache: dict[str, Any]) -> dict[str, 
 
 def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
     ensure_huggingface_hub_compat()
+    ensure_windows_rocm_distributed_shim()
     try:
         from acestep.constants import TASK_INSTRUCTIONS
         from acestep.handler import AceStepHandler
@@ -279,6 +293,8 @@ def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
     offload_to_cpu = bool(cfg.get("offload_to_cpu", True))
     offload_dit_to_cpu = bool(cfg.get("offload_dit_to_cpu", True))
     compile_model = str(env_get(ACESTEP_COMPILE_ENV, "0") or "0").strip().lower() in {"1", "true", "yes", "on"}
+    if is_windows() and is_torch_rocm_runtime():
+        compile_model = False
     cuda_ok, sm_major = _probe_cuda_sm_major(device)
     forced_dtype, precision_label = resolve_acestep_precision(
         device,
@@ -327,6 +343,8 @@ def _ensure_real_handler(cfg: dict[str, Any], cache: dict[str, Any]):
         enforce_handler_dtype(dit_handler, forced_dtype, cast_modules=False)
         if cfg.get("use_flash_attention") is not None:
             use_flash_attention = bool(cfg["use_flash_attention"])
+        elif is_windows() and is_torch_rocm_runtime():
+            use_flash_attention = False
         else:
             try:
                 use_flash_attention = bool(dit_handler.is_flash_attention_available(device))
@@ -713,6 +731,7 @@ class AceStepWorkerManager:
         if existing:
             extra_paths.extend(strip_windows_verbatim_prefix(part) for part in existing.split(os.pathsep) if part)
         env["PYTHONPATH"] = os.pathsep.join(extra_paths)
+        apply_rocm_subprocess_env(env)
 
         cmd = [strip_windows_verbatim_prefix(sys.executable), "-m", "bdf_studio.engines.acestep_worker"]
         cwd = clean_repo if self.repo.is_dir() else None
