@@ -11880,10 +11880,27 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
 }
 
 .upd-md-summary {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   cursor: pointer;
   font-size: 12px;
   color: #9ba5b7;
+  text-align: left;
   user-select: none;
+}
+
+.upd-md-summary:hover {
+  color: #dce4f0;
+}
+
+.upd-md-chevron {
+  font-size: 11px;
+  line-height: 1;
 }
 
 .upd-md-details-body {

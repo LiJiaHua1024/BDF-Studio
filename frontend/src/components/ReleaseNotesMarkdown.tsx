@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 
 export type MarkdownBlock =
   | { type: 'heading'; level: number; text: string }
@@ -452,16 +452,43 @@ function renderBlocks(blocks: MarkdownBlock[], keyPrefix: string, locale: string
       case 'details': {
         const defaultOpen = locale.startsWith('en') && /english/i.test(block.summary)
         return (
-          <details key={key} className="upd-md-details" open={defaultOpen || undefined}>
-            <summary className="upd-md-summary">{renderInline(block.summary, `${key}-sum`)}</summary>
-            <div className="upd-md-details-body">
-              {renderBlocks(block.blocks, `${key}-det`, locale)}
-            </div>
-          </details>
+          <MarkdownDisclosure
+            key={key}
+            summary={renderInline(block.summary, `${key}-sum`)}
+            defaultOpen={defaultOpen}
+          >
+            {renderBlocks(block.blocks, `${key}-det`, locale)}
+          </MarkdownDisclosure>
         )
       }
     }
   })
+}
+
+function MarkdownDisclosure({
+  summary,
+  defaultOpen,
+  children,
+}: {
+  summary: ReactNode
+  defaultOpen: boolean
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="upd-md-details" data-open={open ? 'true' : 'false'}>
+      <button
+        type="button"
+        className="upd-md-summary"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+      >
+        <span className="upd-md-chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span>{summary}</span>
+      </button>
+      {open && <div className="upd-md-details-body">{children}</div>}
+    </div>
+  )
 }
 
 export function ReleaseNotesMarkdown({ content, locale = 'zh-CN' }: { content: string; locale?: string }) {
