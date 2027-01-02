@@ -13,6 +13,8 @@ data/renders/
 data/uploads/
 data/voices/
 data/exports/
+data/diffsinger/
+data/runtime/
 models/
 external/
 artifacts/
@@ -22,6 +24,7 @@ artifacts/
 .DS_Store
 engines/midi-ddsp-venv/
 src-tauri/target/
+src-tauri/gen/
 src-tauri/resources/runtime/*
 !src-tauri/resources/runtime/.gitkeep
 dist_tauri/

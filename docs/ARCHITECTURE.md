@@ -89,7 +89,7 @@ BDF Studio treats the following engineering rules as non-negotiable invariants e
 
 - **Tauri v2 Native Desktop (`src-tauri/src/lib.rs`)**:
   - Launches headless Python backend (`python -m bdf_studio.server.app`) using `CREATE_NO_WINDOW` on Windows, displays an immediate `#070b12` native Splash (`src-tauri/splash/index.html`) with expandable `desktop_sidecar.log` diagnostics, registers `.ustx`/`.svp`/`.bdfproj`/`.bdf_studio` file associations, and routes native file dialogs and window controls via Tauri IPC commands.
-  - Packaged on CI (`build-tauri-windows`) into `BDFStudio-Setup-x64.exe` (NSIS) using `scripts/stage_tauri_windows_runtime.py` with standalone Python 3.12, pure-CPU core dependencies, and portable FFmpeg (`librubberband` + `libass`).
+  - Packaged on CI (`build-tauri-windows`) into `BDFStudio-Setup-x64.exe` (Inno Setup 7 via `src-tauri/windows/bdf-studio.iss` and `scripts/build_windows_inno_installer.py`) using `scripts/stage_tauri_windows_runtime.py` with standalone Python 3.12, pure-CPU core dependencies, and portable FFmpeg (`librubberband` + `libass`).
 - **Browser `--web` Mode (`frontend/src/desktopBridge.ts`)**:
   - `desktopBridge.ts` abstracts Tauri v2 `invoke` IPC and standard browser web mode transparently. Desktop file/dialog/export endpoints authenticate using `x-bdf-studio-desktop-token` (accepting legacy `x-bdf-desktop-token`).
   - Running `bdf-server` or `--web` exposes the full React DAW over HTTP/SSE for Linux/macOS or remote GPU workstations without desktop dependencies (non-loopback `--host 0.0.0.0` bindings automatically require a bearer/session API token generated at startup or supplied via `--api-token` / `BDF_STUDIO_API_TOKEN`).

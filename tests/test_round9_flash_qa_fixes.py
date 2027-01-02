@@ -55,55 +55,124 @@ def _write_wav(path: Path, seconds: float = 0.4, sr: int = 24000) -> Path:
     return path
 
 
-def test_windows_nsis_hooks_stay_under_the_nsis_string_limit():
+def _extract_iss_section(iss_text: str, section_name: str) -> str:
+    header = f"[{section_name}]"
+    lines = iss_text.splitlines()
+    collecting = False
+    collected: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if stripped.lower() == header.lower():
+                collecting = True
+                continue
+            if collecting:
+                break
+        if collecting:
+            collected.append(line)
+    assert collecting, f"Missing section {header} in bdf-studio.iss"
+    return "\n".join(collected)
+
+
+def test_windows_inno_script_encoding_process_hook_and_legacy_bridge():
     windows_dir = Path(__file__).resolve().parent.parent / "src-tauri" / "windows"
-    hooks = (windows_dir / "hooks.nsh").read_text(encoding="utf-8")
-    # NSIS silently truncates strings at 1024 characters; a truncated command stops nothing.
-    assert max(len(line) for line in hooks.splitlines()) < 500
-    assert "stop-processes.ps1" in hooks
+    iss_raw = (windows_dir / "bdf-studio.iss").read_bytes()
+    assert iss_raw.startswith(b"\xef\xbb\xbf"), "bdf-studio.iss must keep UTF-8 BOM so ISCC reads Chinese text on en-US runners"
+    iss = iss_raw.decode("utf-8-sig")
+    assert "stop-processes.ps1" in iss
     assert (windows_dir / "stop-processes.ps1").read_bytes().isascii()
+    assert "HasCmdSwitch('/P') and HasCmdSwitch('/UPDATE')" in iss
+    assert "ShouldAutoStartAfterSilentUpdate" in iss
+    assert "WizardSelectTasks('!desktopicon')" in iss
+    assert '/MERGETASKS="!desktopicon"' in iss
+    assert "ClearEnvironmentVariableW('BDF_INSTALL_DIR', 0)" in iss
+    assert "ClearEnvironmentVariableW('BDF_NSIS_INSTDIR', 0)" in iss
+    assert "FormatDirSwitch(" in iss
+    assert not (windows_dir / "hooks.nsh").exists(), "obsolete NSIS hooks.nsh should stay removed"
 
 
-def _nsis_postuninstall_lines() -> list[str]:
+def test_windows_inno_cleanup_removes_runtime_cache_and_legacy_nsis_keys():
     windows_dir = Path(__file__).resolve().parent.parent / "src-tauri" / "windows"
-    raw = (windows_dir / "hooks.nsh").read_bytes()
-    assert raw.isascii(), "hooks.nsh must stay plain ASCII so makensis never depends on a code page"
-    hooks = raw.decode("ascii")
-    assert max(len(line) for line in hooks.splitlines()) < 500
-    body = hooks.split("!macro NSIS_HOOK_POSTUNINSTALL", 1)[1].split("!macroend", 1)[0]
-    return [line.strip() for line in body.splitlines() if line.strip() and not line.strip().startswith(";")]
+    iss = (windows_dir / "bdf-studio.iss").read_text(encoding="utf-8-sig")
 
-
-def test_windows_nsis_postuninstall_removes_runtime_cache_and_install_registry():
-    lines = _nsis_postuninstall_lines()
-    guard = lines.index("${If} $UpdateMode <> 1")
-    outer_end = len(lines) - 1 - lines[::-1].index("${EndIf}")
-    cleanup = [line for line in lines if line.startswith(("RMDir", "DeleteRegKey", "DeleteRegValue"))]
-    assert cleanup, "post-uninstall hook performs no cleanup"
-    for line in cleanup:
-        position = lines.index(line)
-        assert guard < position < outer_end, f"cleanup escapes the ${{If}} $UpdateMode <> 1 guard: {line}"
-
-    # Runtime bytecode caches (__pycache__/*.nbc/*.nbi) appear after install and defeat the
-    # template's non-recursive RMDir, so the bundled runtime tree is removed recursively and
-    # the now-empty parents are removed without /r.
-    runtime_index = lines.index('RMDir /r /REBOOTOK "$INSTDIR\\resources\\runtime"')
-    instdir_guard = lines.index('${If} $INSTDIR != ""')
-    assert instdir_guard < runtime_index < lines.index("${EndIf}", instdir_guard)
-    assert lines.index('RMDir /REBOOTOK "$INSTDIR\\resources"') > runtime_index
-    assert lines.index('RMDir /REBOOTOK "$INSTDIR"') > runtime_index
-    # $INSTDIR itself is never wiped recursively, so user files placed beside the app survive.
-    recursive = [
-        line for line in lines
-        if line.lower().startswith("rmdir") and len(line.split()) > 1 and line.split()[1].lower() == "/r"
+    # Runtime bytecode caches (__pycache__/*.nbc/*.nbi) appear after install and must be cleared
+    # cleanly on upgrade and uninstall, while never recursively deleting {app} itself.
+    install_delete = _extract_iss_section(iss, "InstallDelete")
+    uninstall_delete = _extract_iss_section(iss, "UninstallDelete")
+    recursive_install = [
+        line.strip() for line in install_delete.splitlines()
+        if line.strip().lower().startswith("type: filesandordirs")
     ]
-    assert recursive == ['RMDir /r /REBOOTOK "$INSTDIR\\resources\\runtime"']
-    assert not recursive[0].rstrip().endswith('"$INSTDIR"')
+    recursive_uninstall = [
+        line.strip() for line in uninstall_delete.splitlines()
+        if line.strip().lower().startswith("type: filesandordirs")
+    ]
+    assert recursive_install == ['Type: filesandordirs; Name: "{app}\\resources\\runtime"']
+    assert recursive_uninstall == ['Type: filesandordirs; Name: "{app}\\resources\\runtime"']
+    assert 'Type: dirifempty; Name: "{app}\\resources"' in uninstall_delete
+    assert 'Type: dirifempty; Name: "{app}"' in uninstall_delete
 
-    # Tauri stores the install location in HKCU\Software\bdf\BDF Studio; a normal uninstall
-    # must clear the product key and the empty manufacturer key it lives under.
-    assert 'DeleteRegKey SHCTX "${MANUPRODUCTKEY}"' in lines
-    assert 'DeleteRegKey /ifempty SHCTX "${MANUKEY}"' in lines
+    # File associations use uninsdeletekeyifempty and backup/restore third-party defaults in [Code].
+    registry_sec = _extract_iss_section(iss, "Registry")
+    for ext in (".bdfproj", ".ustx", ".svp"):
+        assert f'Subkey: "Software\\Classes\\{ext}"; Flags: uninsdeletekeyifempty' in registry_sec
+        assert f'Subkey: "Software\\Classes\\{ext}\\OpenWithProgids"' in registry_sec
+    assert "ASSOC_BACKUP_VALUE = 'BDFStudio_backup'" in iss
+    assert "procedure AssociateExtension(" in iss
+    assert "procedure UnassociateExtension(" in iss
+
+    # Legacy NSIS cleanup is gated on matching the legacy install directory so switching directories
+    # interactively never orphans the legacy NSIS uninstall entry.
+    assert "LEGACY_NSIS_UNINST_KEY = 'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BDF Studio'" in iss
+    assert "LEGACY_NSIS_PRODUCT_KEY = 'Software\\bdf\\BDF Studio'" in iss
+    assert "MatchesLegacyDir := (LegacyDir <> '') and SamePath(LegacyDir, AppDir);" in iss
+    assert "if MatchesLegacyDir or MatchesUninstDir then" in iss
+    assert "Pos('unins000.exe', LowerCase(OldUninstCmd)) = 0" in iss
+    assert "RegDeleteKeyIncludingSubkeys(HKCU, LEGACY_NSIS_PRODUCT_KEY)" in iss
+    assert "RegDeleteKeyIfEmpty(HKCU, LEGACY_NSIS_MANU_KEY)" in iss
+
+
+def test_inno_builder_rejects_old_iscc_handles_empty_env_and_prerelease_versions(tmp_path, monkeypatch):
+    from scripts import build_windows_inno_installer as builder
+
+    assert builder._to_numeric_version("0.1.3") == "0.1.3.0"
+    assert builder._to_numeric_version("0.1.3-beta.1") == "0.1.3.0"
+    assert builder._to_numeric_version("0.1.3-rc.1") == "0.1.3.0"
+
+    pf86 = tmp_path / "pf86"
+    pf64 = tmp_path / "pf64"
+    old_inno = pf86 / "Inno Setup 6" / "ISCC.exe"
+    new_inno = pf64 / "Inno Setup 7" / "ISCC.exe"
+    rel_trap = tmp_path / "Programs" / "Inno Setup 7" / "ISCC.exe"
+    for p in (old_inno, new_inno, rel_trap):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"MZ")
+
+    versions = {
+        old_inno: (6, 4, 0),
+        new_inno: (7, 1, 1),
+        rel_trap: (7, 1, 1),
+        Path("Programs") / "Inno Setup 7" / "ISCC.exe": (7, 1, 1),
+    }
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(builder, "_probe_iscc_version", lambda p: versions.get(p))
+    monkeypatch.setenv("ProgramFiles(x86)", str(pf86))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "missing"))
+    monkeypatch.setenv("LOCALAPPDATA", "")
+    monkeypatch.delenv("ISCC_PATH", raising=False)
+    monkeypatch.setattr(builder.shutil, "which", lambda _name: None)
+
+    # Empty LOCALAPPDATA must not match relative Programs\Inno Setup 7, and 6.4.0 must be skipped.
+    assert builder._find_iscc() is None
+
+    # Adding 7.1.1 under ProgramFiles should be discovered cleanly.
+    monkeypatch.setenv("ProgramFiles", str(pf64))
+    assert builder._find_iscc() == new_inno
+
+    # Strict inno_dir_only mode (used by CI --ensure-inno-setup --inno-dir) must ignore system ISCC.
+    empty_tool_dir = tmp_path / "ci-inno-7"
+    empty_tool_dir.mkdir()
+    assert builder._find_iscc(empty_tool_dir, min_version=(7, 0, 0), inno_dir_only=True) is None
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows installer script")
@@ -127,7 +196,7 @@ def test_windows_installer_script_stops_only_bdf_processes(tmp_path):
             )
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-            env={**os.environ, "BDF_NSIS_INSTDIR": str(install_dir)},
+            env={**os.environ, "BDF_INSTALL_DIR": str(install_dir)},
             capture_output=True,
             timeout=90,
             check=False,

@@ -208,7 +208,7 @@ def _detect_can_auto_install() -> bool:
     if os.name != "nt":
         return False
     mode = str(os.environ.get("BDF_STUDIO_INSTALL_MODE") or "").strip().lower()
-    return mode == "windows_nsis"
+    return mode in {"windows_inno", "windows_nsis"}
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -379,7 +379,7 @@ def _extract_release_record(payload: dict[str, Any]) -> dict[str, Any]:
 
     assets_field = payload.get("assets")
     if isinstance(assets_field, dict):
-        win = assets_field.get("windows_nsis")
+        win = assets_field.get("windows_inno") or assets_field.get("windows_nsis")
         if isinstance(win, dict):
             cand_name = str(win.get("name") or WINDOWS_SETUP_ASSET_NAME).strip()
             if _SAFE_FILENAME_RE.match(cand_name):
@@ -1468,5 +1468,12 @@ class GitHubUpdateChecker:
                 "version": version,
                 "installer_path": str(installer_path),
                 "cache_dir": str(cache_root),
-                "args": ["/P", "/R", "/UPDATE"],
+                "args": [
+                    "/SILENT",
+                    "/SUPPRESSMSGBOXES",
+                    "/NORESTART",
+                    "/CLOSEAPPLICATIONS",
+                    "/FORCECLOSEAPPLICATIONS",
+                    "/BDF_AUTOSTART",
+                ],
             }

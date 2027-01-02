@@ -24,7 +24,17 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
     assert conf["app"]["windows"][0]["shadow"] is True
     assert conf["app"]["windows"][0]["zoomHotkeysEnabled"] is True
     bundle = conf["bundle"]
-    assert "nsis" in bundle["targets"]
+    # Windows packaging is built by Inno Setup 7 (src-tauri/windows/bdf-studio.iss) via `tauri build --no-bundle`.
+    iss_path = TAURI_DIR / "windows" / "bdf-studio.iss"
+    assert iss_path.is_file(), "Missing Inno Setup installer script"
+    iss_raw = iss_path.read_bytes()
+    assert iss_raw.startswith(b"\xef\xbb\xbf"), "bdf-studio.iss must use UTF-8 BOM for Simplified Chinese strings"
+    iss_text = iss_raw.decode("utf-8-sig")
+    assert "PrivilegesRequired=lowest" in iss_text
+    assert "WizardStyle=modern dynamic windows11" in iss_text
+    assert "ChineseSimplified.isl" in iss_text
+    for ext in (".bdfproj", ".ustx", ".svp"):
+        assert f"Software\\Classes\\{ext}" in iss_text
     # Array syntax preserves nested Python/FFmpeg/app directories instead of flattening
     assert isinstance(bundle["resources"], list)
     assert "resources/runtime/" in bundle["resources"]

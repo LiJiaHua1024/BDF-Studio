@@ -3255,13 +3255,19 @@ fn detect_install_mode_from_exe(exe_path: Option<&Path>) -> Option<String> {
     {
         let exe = exe_path?;
         let dir = exe.parent()?;
+        if dir.join(".portable").exists() {
+            return None;
+        }
+        if dir.join("unins000.exe").is_file() {
+            return Some("windows_inno".to_string());
+        }
         if dir.join("uninstall.exe").is_file() {
             return Some("windows_nsis".to_string());
         }
         let dir_lower = dir.to_string_lossy().to_ascii_lowercase();
         let is_cargo_target = dir_lower.contains(r"\target\debug") || dir_lower.contains(r"\target\release");
         if !is_cargo_target && dir.join("resources").join("runtime").is_dir() {
-            return Some("windows_nsis".to_string());
+            return Some("windows_inno".to_string());
         }
         None
     }
@@ -3306,9 +3312,19 @@ fn validate_update_installer_path(raw_path: &str, data_dir: &Path) -> Result<Pat
 }
 
 #[cfg(target_os = "windows")]
+const WINDOWS_UPDATE_INSTALLER_ARGS: &[&str] = &[
+    "/SILENT",
+    "/SUPPRESSMSGBOXES",
+    "/NORESTART",
+    "/CLOSEAPPLICATIONS",
+    "/FORCECLOSEAPPLICATIONS",
+    "/BDF_AUTOSTART",
+];
+
+#[cfg(target_os = "windows")]
 fn spawn_detached_update_installer(installer_path: &Path) -> Result<(), String> {
     let launch_path = strip_windows_verbatim_prefix(installer_path.to_path_buf());
-    let args = ["/P", "/R", "/UPDATE"];
+    let args = WINDOWS_UPDATE_INSTALLER_ARGS;
     let mut cmd_breakaway = Command::new(&launch_path);
     cmd_breakaway
         .args(args)
@@ -3334,7 +3350,7 @@ fn spawn_detached_update_installer(installer_path: &Path) -> Result<(), String> 
 
 #[cfg(not(target_os = "windows"))]
 fn spawn_detached_update_installer(_installer_path: &Path) -> Result<(), String> {
-    Err("in-app NSIS installer handoff is only supported on Windows".to_string())
+    Err("in-app installer handoff is only supported on Windows".to_string())
 }
 
 #[tauri::command]
@@ -5048,6 +5064,66 @@ mod tests {
         let outside = base.join("BDFStudio-0.2.0-Setup-x64.exe");
         std::fs::write(&outside, b"MZfake").unwrap();
         assert!(super::validate_update_installer_path(outside.to_str().unwrap(), &base).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn detect_install_mode_and_inno_update_args() {
+        let base = std::env::temp_dir().join(format!(
+            "bdf-instmode-test-{}",
+            super::now_epoch_millis()
+        ));
+        let inno_dir = base.join("inno");
+        let nsis_dir = base.join("nsis");
+        let runtime_only_dir = base.join("runtime_only");
+        let portable_dir = base.join("portable");
+        let cargo_dir = base.join("target").join("release");
+        std::fs::create_dir_all(&inno_dir).unwrap();
+        std::fs::create_dir_all(&nsis_dir).unwrap();
+        std::fs::create_dir_all(runtime_only_dir.join("resources").join("runtime")).unwrap();
+        std::fs::create_dir_all(portable_dir.join("resources").join("runtime")).unwrap();
+        std::fs::create_dir_all(cargo_dir.join("resources").join("runtime")).unwrap();
+
+        let inno_exe = inno_dir.join("bdf-studio.exe");
+        let nsis_exe = nsis_dir.join("bdf-studio.exe");
+        let rt_exe = runtime_only_dir.join("bdf-studio.exe");
+        let portable_exe = portable_dir.join("bdf-studio.exe");
+        let cargo_exe = cargo_dir.join("bdf-studio.exe");
+        for p in [&inno_exe, &nsis_exe, &rt_exe, &portable_exe, &cargo_exe] {
+            std::fs::write(p, b"MZ").unwrap();
+        }
+        std::fs::write(inno_dir.join("unins000.exe"), b"MZ").unwrap();
+        std::fs::write(nsis_dir.join("uninstall.exe"), b"MZ").unwrap();
+        std::fs::write(portable_dir.join(".portable"), b"").unwrap();
+
+        let prev_env = std::env::var_os("BDF_STUDIO_INSTALL_MODE");
+        std::env::remove_var("BDF_STUDIO_INSTALL_MODE");
+
+        assert_eq!(
+            super::detect_install_mode_from_exe(Some(&inno_exe)).as_deref(),
+            Some("windows_inno")
+        );
+        assert_eq!(
+            super::detect_install_mode_from_exe(Some(&nsis_exe)).as_deref(),
+            Some("windows_nsis")
+        );
+        assert_eq!(
+            super::detect_install_mode_from_exe(Some(&rt_exe)).as_deref(),
+            Some("windows_inno")
+        );
+        assert_eq!(super::detect_install_mode_from_exe(Some(&portable_exe)), None);
+        assert_eq!(super::detect_install_mode_from_exe(Some(&cargo_exe)), None);
+
+        if let Some(val) = prev_env {
+            std::env::set_var("BDF_STUDIO_INSTALL_MODE", val);
+        }
+
+        assert!(super::WINDOWS_UPDATE_INSTALLER_ARGS.contains(&"/SILENT"));
+        assert!(super::WINDOWS_UPDATE_INSTALLER_ARGS.contains(&"/SUPPRESSMSGBOXES"));
+        assert!(super::WINDOWS_UPDATE_INSTALLER_ARGS.contains(&"/NORESTART"));
+        assert!(super::WINDOWS_UPDATE_INSTALLER_ARGS.contains(&"/BDF_AUTOSTART"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

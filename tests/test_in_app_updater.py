@@ -229,7 +229,14 @@ def test_mirror_racing_rejects_html_proxy_and_downloads_verified_installer(tmp_p
 
         prepared = checker.prepare_install(reopen_project_id="proj-42")
         assert prepared["ok"] is True
-        assert prepared["args"] == ["/P", "/R", "/UPDATE"]
+        assert prepared["args"] == [
+            "/SILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/CLOSEAPPLICATIONS",
+            "/FORCECLOSEAPPLICATIONS",
+            "/BDF_AUTOSTART",
+        ]
         assert Path(prepared["installer_path"]).is_file()
         assert checker.consume_pending_reopen_project() == "proj-42"
 
@@ -363,3 +370,33 @@ def test_update_endpoints_preferences_and_remote_mode_guard(monkeypatch, tmp_pat
         assert prep_resp.status_code == 403
     finally:
         monkeypatch.setattr(server_app, "_REMOTE_MODE_OVERRIDE", None)
+
+
+def test_latest_json_supports_both_windows_inno_and_legacy_nsis(monkeypatch, tmp_path: Path):
+    import os
+    from bdf_studio.core.update_check import _detect_can_auto_install, _extract_release_record
+
+    payload, sha = _make_fake_installer(32 * 1024)
+    inno_record = _extract_release_record(
+        {
+            "version": "0.2.1",
+            "tag_name": "v0.2.1",
+            "assets": {
+                "windows_inno": {
+                    "name": "BDFStudio-Setup-x64.exe",
+                    "url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.2.1/BDFStudio-Setup-x64.exe",
+                    "size": len(payload),
+                    "sha256": sha,
+                }
+            },
+        }
+    )
+    assert inno_record["asset_name"] == "BDFStudio-Setup-x64.exe"
+    assert inno_record["asset_sha256"] == sha
+
+    if os.name == "nt":
+        for mode in ("windows_inno", "windows_nsis"):
+            monkeypatch.setenv("BDF_STUDIO_INSTALL_MODE", mode)
+            assert _detect_can_auto_install() is True
+        monkeypatch.setenv("BDF_STUDIO_INSTALL_MODE", "portable")
+        assert _detect_can_auto_install() is False

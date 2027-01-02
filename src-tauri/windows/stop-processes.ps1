@@ -1,10 +1,12 @@
-# Stops BDF Studio processes before the installer replaces or removes files. Run by hooks.nsh,
-# which passes the install directory in BDF_NSIS_INSTDIR to avoid command line quoting problems.
+# Stops BDF Studio processes before the installer replaces or removes files. Run by the Windows
+# installer (bdf-studio.iss), which passes the install directory in BDF_INSTALL_DIR (or legacy
+# BDF_NSIS_INSTDIR) to avoid command line quoting problems.
 # Only the desktop shell and the bundled runtime are matched, so installing into a shared
 # directory (for example D:\Tools) never stops unrelated programs.
 # Keep this file ASCII: Windows PowerShell 5.1 reads BOM-less scripts with the ANSI code page.
 
-$raw = $env:BDF_NSIS_INSTDIR
+$raw = $env:BDF_INSTALL_DIR
+if (-not $raw) { $raw = $env:BDF_NSIS_INSTDIR }
 if (-not $raw) { exit 0 }
 $root = [System.IO.Path]::GetFullPath($raw).TrimEnd([char]92) + [char]92
 $shellExe = $root + 'bdf-studio.exe'
