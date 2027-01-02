@@ -84,6 +84,7 @@ def test_windows_inno_script_encoding_process_hook_and_legacy_bridge():
     assert "HasCmdSwitch('/P') and HasCmdSwitch('/UPDATE')" in iss
     assert "ShouldAutoStartAfterUpdate" in iss
     assert "ShouldShowInteractiveLaunchCheckbox" in iss
+    assert "((CurPageID = wpSelectTasks) or (CurPageID = wpReady))" in iss
     assert "WizardSelectTasks('!desktopicon')" in iss
     assert "DirExistsWarning=no" in iss
     assert "ClearEnvironmentVariableW('BDF_INSTALL_DIR', 0)" in iss

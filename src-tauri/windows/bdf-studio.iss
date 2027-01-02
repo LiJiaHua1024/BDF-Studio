@@ -144,6 +144,7 @@ var
   IsLegacyNsisMigration: Boolean;
   IsLegacyPassiveUpdate: Boolean;
   LegacyDesktopShortcutExisted: Boolean;
+  AppliedMigrationTaskDefault: Boolean;
 
 function SetEnvironmentVariableW(lpName, lpValue: string): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
@@ -296,17 +297,7 @@ begin
   // Run passive mode in-process (Inno Setup 7 denies Exec/ShellExec on {srcexe} with ERROR_ACCESS_DENIED).
   IsLegacyPassiveUpdate := HasCmdSwitch('/P') and HasCmdSwitch('/UPDATE') and (not WizardSilent);
   LegacyDesktopShortcutExisted := FileExists(ExpandConstant('{autodesktop}\BDF Studio.lnk'));
-end;
-
-procedure InitializeWizard();
-begin
-  // Preserve desktop shortcut state on first migration from a legacy NSIS installation
-  // (works for interactive wizards, passive /P /UPDATE bridges, and /SILENT or /VERYSILENT upgrades).
-  if IsLegacyNsisMigration and (not LegacyDesktopShortcutExisted) and
-     (not HasCmdSwitchPrefix('/TASKS=')) and (not HasCmdSwitchPrefix('/MERGETASKS=')) then
-  begin
-    WizardSelectTasks('!desktopicon');
-  end;
+  AppliedMigrationTaskDefault := False;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -321,6 +312,20 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  // Inno Setup populates WizardForm.TasksList after InitializeWizard (before wpSelectTasks/wpReady).
+  // Apply the preserved desktop-shortcut default once here so interactive, passive, and silent
+  // migrations from legacy NSIS all keep the user's prior shortcut state.
+  if (not AppliedMigrationTaskDefault) and
+     ((CurPageID = wpSelectTasks) or (CurPageID = wpReady)) then
+  begin
+    AppliedMigrationTaskDefault := True;
+    if IsLegacyNsisMigration and (not LegacyDesktopShortcutExisted) and
+       (not HasCmdSwitchPrefix('/TASKS=')) and (not HasCmdSwitchPrefix('/MERGETASKS=')) then
+    begin
+      WizardSelectTasks('!desktopicon');
+    end;
+  end;
+
   if IsLegacyPassiveUpdate then
   begin
     if (CurPageID = wpReady) or (CurPageID = wpFinished) then
