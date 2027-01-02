@@ -18,7 +18,7 @@ TAURI_DIR = REPO_ROOT / "src-tauri"
 def test_tauri_v2_manifest_capabilities_and_icons_valid():
     conf = json.loads((TAURI_DIR / "tauri.conf.json").read_text(encoding="utf-8"))
     assert conf["productName"] == "BDF Studio"
-    assert conf["version"] == "0.1.1"
+    assert conf["version"] == "0.1.2"
     assert conf["app"]["windows"][0]["backgroundColor"] == "#070b12"
     assert conf["app"]["windows"][0]["decorations"] is False
     assert conf["app"]["windows"][0]["shadow"] is True
@@ -112,13 +112,15 @@ def test_tauri_v2_manifest_capabilities_and_icons_valid():
     }
     allowed_desktop_cmds = perm_by_id["allow-desktop-commands"]
     assert "desktop_close_subwindow" not in perm_by_id["allow-subwindow-commands"]
+    assert "desktop_launch_update_installer" not in perm_by_id["allow-subwindow-commands"]
+    assert "desktop_launch_update_installer" not in perm_by_id["allow-splash-commands"]
     assert "desktop_resolve_close" not in perm_by_id["allow-splash-commands"]
 
     lib_rs = (TAURI_DIR / "src" / "lib.rs").read_text(encoding="utf-8")
     handler_match = re.search(r"tauri::generate_handler!\[(.*?)\]", lib_rs, re.DOTALL)
     assert handler_match is not None, "Missing tauri::generate_handler! in src-tauri/src/lib.rs"
     handler_cmds = [line.strip().rstrip(",") for line in handler_match.group(1).splitlines() if line.strip()]
-    assert len(handler_cmds) == 22, f"Expected exactly 22 Tauri IPC commands, got {len(handler_cmds)}"
+    assert len(handler_cmds) == 23, f"Expected exactly 23 Tauri IPC commands, got {len(handler_cmds)}"
     for cmd_name in handler_cmds:
         assert cmd_name in allowed_desktop_cmds, f"Command {cmd_name} missing from permissions/desktop-commands.toml"
     for cmd_name in (

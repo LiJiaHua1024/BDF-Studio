@@ -386,7 +386,32 @@ export const api = {
   prepareHandoffClip: (projectId: string, trackId: string, kind: 'audio' | 'midi' | 'vocal' | 'video', clipId: string) => request<HandoffArtifact>('/api/handoff/clip', json({ method: 'POST', body: JSON.stringify({ project_id: projectId, track_id: trackId, kind, clip_id: clipId }) })),
   handoffFileUrl: (path: string) => `/api/handoff/file?path=${encodeURIComponent(path)}`,
   systemUpdateCheckStatus: () => request<SystemUpdateCheckState>('/api/system/update-check'),
-  startSystemUpdateCheck: (force = false) => request<SystemUpdateCheckState>(`/api/system/update-check${force ? '?force=true' : ''}`, json({ method: 'POST', body: JSON.stringify({}) })),
+  startSystemUpdateCheck: (
+    force = false,
+    options?: { auto?: boolean; useChinaMirror?: boolean },
+  ) => {
+    const params = new URLSearchParams()
+    if (force) params.set('force', 'true')
+    if (options?.auto) params.set('auto', 'true')
+    if (options?.useChinaMirror) params.set('use_china_mirror', 'true')
+    const qs = params.toString()
+    return request<SystemUpdateCheckState>(`/api/system/update-check${qs ? `?${qs}` : ''}`, json({ method: 'POST', body: JSON.stringify({}) }))
+  },
+  updateSystemUpdatePreferences: (payload: { auto_check?: boolean; ignored_version?: string | null; clear_ignored_version?: boolean }) =>
+    request<SystemUpdateCheckState>('/api/system/update/preferences', json({ method: 'PUT', body: JSON.stringify(payload) })),
+  startSystemUpdateDownload: (useChinaMirror = false) =>
+    request<SystemUpdateCheckState>('/api/system/update/download', json({ method: 'POST', body: JSON.stringify({ use_china_mirror: useChinaMirror }) })),
+  pauseSystemUpdateDownload: () =>
+    request<SystemUpdateCheckState>('/api/system/update/download/pause', json({ method: 'POST', body: JSON.stringify({}) })),
+  cancelSystemUpdateDownload: () =>
+    request<SystemUpdateCheckState>('/api/system/update/download/cancel', json({ method: 'POST', body: JSON.stringify({}) })),
+  consumeUpdateReopenProject: () =>
+    request<{ project_id: string | null }>('/api/system/update/reopen-project'),
+  prepareSystemUpdateInstall: (reopenProjectId?: string | null) =>
+    request<{ ok: boolean; version: string; installer_path: string; cache_dir: string; args: string[] }>(
+      '/api/system/update/prepare-install',
+      json({ method: 'POST', body: JSON.stringify({ reopen_project_id: reopenProjectId || null }) }),
+    ),
   listProjects: () => request<any[]>('/api/projects'),
   createProject: (title: string) => request<Project>('/api/projects', json({ method: 'POST', body: JSON.stringify({ title }) })),
   createStudioDemo: () => request<Project>('/api/projects/studio-demo', json({ method: 'POST', body: JSON.stringify({}) })),

@@ -23,6 +23,12 @@ use std::os::unix::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(target_os = "windows")]
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+#[cfg(target_os = "windows")]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+#[cfg(target_os = "windows")]
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 const WINDOWS_SAFE_PATH_THRESHOLD: usize = 248;
 const MAX_LOG_LINES: usize = 300;
 const MAX_PIPE_LINE_BYTES: usize = 16 * 1024;
@@ -2479,6 +2485,10 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        if let Some(install_mode) = detect_install_mode_for_env() {
+            cmd.env("BDF_STUDIO_INSTALL_MODE", install_mode);
+        }
+
         if let Some(ff_bin) = &paths.ffmpeg_bin {
             let prev = std::env::var_os("PATH").unwrap_or_default();
             let mut joined = std::ffi::OsString::from(ff_bin.as_os_str());
@@ -3234,6 +3244,153 @@ async fn desktop_resolve_close(
     }
 }
 
+fn detect_install_mode_from_exe(exe_path: Option<&Path>) -> Option<String> {
+    if let Ok(explicit) = std::env::var("BDF_STUDIO_INSTALL_MODE") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let exe = exe_path?;
+        let dir = exe.parent()?;
+        if dir.join("uninstall.exe").is_file() {
+            return Some("windows_nsis".to_string());
+        }
+        let dir_lower = dir.to_string_lossy().to_ascii_lowercase();
+        let is_cargo_target = dir_lower.contains(r"\target\debug") || dir_lower.contains(r"\target\release");
+        if !is_cargo_target && dir.join("resources").join("runtime").is_dir() {
+            return Some("windows_nsis".to_string());
+        }
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = exe_path;
+        None
+    }
+}
+
+fn detect_install_mode_for_env() -> Option<String> {
+    let exe = std::env::current_exe().ok();
+    detect_install_mode_from_exe(exe.as_deref())
+}
+
+fn validate_update_installer_path(raw_path: &str, data_dir: &Path) -> Result<PathBuf, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("installer path is empty".to_string());
+    }
+    let cache_dir = data_dir.join("updates").join("cache");
+    let canonical_cache = fs::canonicalize(&cache_dir)
+        .map_err(|err| format!("update cache directory is unavailable: {err}"))?;
+    let candidate = PathBuf::from(trimmed);
+    let canonical_file = fs::canonicalize(&candidate)
+        .map_err(|err| format!("installer file not found: {err}"))?;
+    if !canonical_file.starts_with(&canonical_cache) {
+        return Err("installer path must reside inside the BDF Studio update cache".to_string());
+    }
+    if !canonical_file.is_file() {
+        return Err("installer path is not a regular file".to_string());
+    }
+    let file_name = canonical_file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "installer filename is invalid".to_string())?;
+    let lower = file_name.to_ascii_lowercase();
+    if !lower.starts_with("bdfstudio-") || !lower.ends_with(".exe") {
+        return Err(format!("unexpected installer filename: {file_name}"));
+    }
+    Ok(canonical_file)
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_detached_update_installer(installer_path: &Path) -> Result<(), String> {
+    let launch_path = strip_windows_verbatim_prefix(installer_path.to_path_buf());
+    let args = ["/P", "/R", "/UPDATE"];
+    let mut cmd_breakaway = Command::new(&launch_path);
+    cmd_breakaway
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+    if cmd_breakaway.spawn().is_ok() {
+        return Ok(());
+    }
+    let mut cmd_detached = Command::new(&launch_path);
+    cmd_detached
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    cmd_detached
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("failed to start installer: {err}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn spawn_detached_update_installer(_installer_path: &Path) -> Result<(), String> {
+    Err("in-app NSIS installer handoff is only supported on Windows".to_string())
+}
+
+#[tauri::command]
+async fn desktop_launch_update_installer(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<SharedState>>,
+    installer_path: String,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "error": "update installer launch is restricted to the main window",
+        }));
+    }
+    let data_dir = state
+        .data_dir
+        .lock()
+        .ok()
+        .and_then(|d| d.clone())
+        .ok_or_else(|| "desktop data directory is unavailable".to_string())?;
+    let cache_dir = data_dir.join("updates").join("cache");
+    let validated = match validate_update_installer_path(&installer_path, &data_dir) {
+        Ok(p) => p,
+        Err(err) => {
+            return Ok(serde_json::json!({
+                "ok": false,
+                "error": err,
+                "cache_dir": strip_windows_verbatim_prefix(cache_dir).to_string_lossy(),
+            }));
+        }
+    };
+    if let Err(err) = spawn_detached_update_installer(&validated) {
+        return Ok(serde_json::json!({
+            "ok": false,
+            "error": err,
+            "cache_dir": strip_windows_verbatim_prefix(cache_dir).to_string_lossy(),
+        }));
+    }
+    set_window_close_allowed(state.inner(), "main", true);
+    let shared_clone = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    thread::spawn(move || {
+        // Release single-instance lock before exiting so the relaunched new version opens cleanly.
+        if let Ok(mut lock_guard) = shared_clone.instance_lock.lock() {
+            let _ = lock_guard.take();
+        }
+        thread::sleep(Duration::from_millis(80));
+        force_exit_app(&app_clone, &shared_clone);
+    });
+    Ok(serde_json::json!({
+        "ok": true,
+        "launched": strip_windows_verbatim_prefix(validated).to_string_lossy(),
+    }))
+}
+
 fn is_flag_os_arg(raw: &std::ffi::OsStr) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -3431,6 +3588,7 @@ pub fn run() {
             desktop_save_file_dialog,
             desktop_reveal_path,
             desktop_resolve_close,
+            desktop_launch_update_installer,
         ])
         .on_window_event(|window, event| match event {
             WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -3689,6 +3847,7 @@ mod tests {
             "desktop_save_file_dialog",
             "desktop_reveal_path",
             "desktop_resolve_close",
+            "desktop_launch_update_installer",
         ];
 
         let splash_only_cmds = [
@@ -3724,6 +3883,7 @@ mod tests {
             "desktop_open_file_dialog",
             "desktop_open_folder_dialog",
             "desktop_save_file_dialog",
+            "desktop_launch_update_installer",
         ];
 
         for cmd in custom_commands {
@@ -4865,5 +5025,30 @@ mod tests {
         assert!(!super::is_window_dirty(&shared, "sub_video"));
         assert!(!super::is_window_dirty(&shared, "sub_orphan"));
         assert!(shared.window_close.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn validate_update_installer_path_enforces_cache_root_and_filename() {
+        let base = std::env::temp_dir().join(format!(
+            "bdf-upd-test-{}",
+            super::now_epoch_millis()
+        ));
+        let cache = base.join("updates").join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let good = cache.join("BDFStudio-0.2.0-Setup-x64.exe");
+        std::fs::write(&good, b"MZfake").unwrap();
+        let ok = super::validate_update_installer_path(good.to_str().unwrap(), &base);
+        assert!(ok.is_ok(), "expected valid cached installer to pass: {ok:?}");
+
+        let wrong_name = cache.join("evil.exe");
+        std::fs::write(&wrong_name, b"MZfake").unwrap();
+        assert!(super::validate_update_installer_path(wrong_name.to_str().unwrap(), &base).is_err());
+
+        let outside = base.join("BDFStudio-0.2.0-Setup-x64.exe");
+        std::fs::write(&outside, b"MZfake").unwrap();
+        assert!(super::validate_update_installer_path(outside.to_str().unwrap(), &base).is_err());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

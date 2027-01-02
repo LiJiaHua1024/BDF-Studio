@@ -1,0 +1,70 @@
+name: Check Update Mirrors
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check-mirrors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install httpx
+        run: python -m pip install --no-cache-dir httpx
+      - name: Probe download mirrors
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/check_update_mirrors.py \
+            --repo "${{ github.repository }}" \
+            --token "${GH_TOKEN}" \
+            --output /tmp/mirrors.json
+          cat /tmp/mirrors.json
+      - name: Publish mirrors.json to release-meta branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin release-meta >/dev/null 2>&1; then
+            git fetch origin release-meta
+            git checkout -B release-meta origin/release-meta
+          else
+            git checkout --orphan release-meta
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp /tmp/mirrors.json mirrors.json
+          git add mirrors.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: refresh active download mirrors"
+            git push origin release-meta
+          else
+            echo "mirrors.json unchanged"
+          fi
+      - name: Alert via Issue when fewer than 2 mirrors remain alive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ALIVE_COUNT=$(python3 -c 'import json; print(len(json.load(open("/tmp/mirrors.json"))["github_proxies"]))')
+          echo "Alive mirrors: ${ALIVE_COUNT}"
+          if [ "${ALIVE_COUNT}" -lt 2 ]; then
+            TITLE="Update download mirrors: fewer than 2 active mirrors"
+            EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "in:title \"${TITLE}\"" --json number -q '.[0].number // ""')
+            if [ -z "${EXISTING}" ]; then
+              gh issue create \
+                --repo "${{ github.repository }}" \
+                --title "${TITLE}" \
+                --body "The daily mirror health check found only **${ALIVE_COUNT}** reachable GitHub release proxy mirror(s). Update \`CANDIDATE_MIRRORS\` in \`scripts/check_update_mirrors.py\` to replenish the mirror pool."
+            else
+              echo "Alert issue #${EXISTING} is already open."
+            fi
+          fi

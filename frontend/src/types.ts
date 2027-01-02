@@ -982,14 +982,44 @@ export interface DesktopExportResult {
   size: number
 }
 
+export interface SystemUpdateDownloadState {
+  status: 'idle' | 'probing' | 'downloading' | 'paused' | 'verifying' | 'ready' | 'error'
+  version?: string | null
+  file_name?: string | null
+  downloaded_bytes: number
+  total_bytes: number
+  speed_bps: number
+  eta_seconds?: number | null
+  threads?: number
+  active_source?: string | null
+  error_code?: 'network_error' | 'checksum_mismatch' | 'insufficient_disk_space' | string | null
+  error?: string | null
+  required_bytes?: number | null
+  available_bytes?: number | null
+  has_cached_installer?: boolean
+}
+
 export interface SystemUpdateCheckState {
   status: 'idle' | 'checking' | 'current' | 'update_available' | 'unavailable'
   current_version: string
   latest_version?: string | null
   tag_name?: string | null
   html_url?: string | null
+  published_at?: string | null
+  release_notes?: string | null
+  asset_name?: string | null
+  asset_url?: string | null
+  asset_size?: number | null
+  asset_sha256?: string | null
   checked_at?: number | null
+  last_checked_at?: number | null
   error?: string | null
+  auto_check?: boolean
+  ignored_version?: string | null
+  is_ignored?: boolean
+  can_auto_install?: boolean
+  cache_dir?: string | null
+  download?: SystemUpdateDownloadState
 }
 
 export interface HandoffSettings {

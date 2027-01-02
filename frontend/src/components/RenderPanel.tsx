@@ -61,6 +61,7 @@ interface Props {
   onUiZoomChange?(zoom: number): void
   showFlashEntry?: boolean
   loopRange?: { start: number; end: number } | null
+  onOpenUpdateModal?(): void
 }
 
 function isAudioTargetTrack(track?: Track): boolean {
@@ -4262,6 +4263,7 @@ function RenderPanel(props: Props) {
           onDiagnosticsUpdated={props.onDiagnosticsUpdated}
           uiZoom={props.uiZoom}
           onUiZoomChange={props.onUiZoomChange}
+          onOpenUpdateModal={props.onOpenUpdateModal}
         />
       )}
       {error && <div className="error-banner" role="alert"><span>{formatRuntimeMessage(error, locale)}</span><button type="button" className="mini-btn" aria-label={t('Dismiss error')} onClick={() => setError('')}>×</button></div>}

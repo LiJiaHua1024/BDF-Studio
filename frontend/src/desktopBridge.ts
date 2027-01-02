@@ -156,6 +156,28 @@ export async function takeInitialDesktopOpenFile(): Promise<string | null> {
   return res || null
 }
 
+export interface DesktopUpdateLaunchResult {
+  ok: boolean
+  launched?: string
+  cache_dir?: string
+  error?: string
+}
+
+export async function launchDesktopUpdateInstaller(installerPath: string): Promise<DesktopUpdateLaunchResult> {
+  const invoke = readTauriInvoke()
+  if (!invoke) {
+    return { ok: false, error: 'Desktop installer launch is unavailable outside Tauri.' }
+  }
+  try {
+    const res = await invoke<DesktopUpdateLaunchResult>('desktop_launch_update_installer', {
+      installerPath,
+    })
+    return res && typeof res === 'object' ? res : { ok: false, error: 'Unexpected installer response.' }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 const BROWSER_POPUP_SIZES: Record<SubWindowKind, string> = {
   mixer: 'popup,width=980,height=560',
   video: 'popup,width=860,height=620',

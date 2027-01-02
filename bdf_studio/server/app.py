@@ -408,7 +408,7 @@ instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES, projects_root=PROJECTS)
 sample_library = LocalSampleLibrary(SAMPLES, projects_dir=PROJECTS)
 bootstrap_manager = BootstrapInstallManager(ROOT, event_bus)
-update_checker = GitHubUpdateChecker()
+update_checker = GitHubUpdateChecker(data_dir=DATA, event_bus=event_bus)
 _desktop_window_manager: Any = None
 _API_TOKEN_OVERRIDE: str | None = None
 _REMOTE_MODE_OVERRIDE: bool | None = None
@@ -2454,14 +2454,89 @@ def _desktop_file_manager(request: Request) -> Any:
     return manager
 
 
+class UpdatePreferencesRequest(StrictRequestModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auto_check: bool | None = None
+    ignored_version: str | None = None
+    clear_ignored_version: bool = False
+
+
+class UpdateDownloadRequest(StrictRequestModel):
+    model_config = ConfigDict(extra="forbid")
+
+    use_china_mirror: bool = False
+
+
+class UpdatePrepareInstallRequest(StrictRequestModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reopen_project_id: str | None = None
+
+
 @app.get("/api/system/update-check")
 def system_update_check_status() -> dict[str, Any]:
     return update_checker.status()
 
 
 @app.post("/api/system/update-check")
-def system_update_check_start(force: bool = False) -> dict[str, Any]:
-    return update_checker.start(force=force)
+def system_update_check_start(
+    force: bool = False,
+    auto: bool = False,
+    use_china_mirror: bool = False,
+) -> dict[str, Any]:
+    if not auto and not use_china_mirror:
+        return update_checker.start(force=force)
+    return update_checker.start(force=force, auto=auto, use_china_mirror=use_china_mirror)
+
+
+@app.put("/api/system/update/preferences")
+def system_update_preferences(payload: UpdatePreferencesRequest) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if payload.auto_check is not None:
+        kwargs["auto_check"] = payload.auto_check
+    if payload.clear_ignored_version:
+        kwargs["ignored_version"] = None
+    elif payload.ignored_version is not None:
+        kwargs["ignored_version"] = payload.ignored_version
+    return update_checker.update_preferences(**kwargs)
+
+
+@app.post("/api/system/update/download")
+def system_update_download_start(payload: UpdateDownloadRequest | None = None) -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "in-app update download is disabled in remote mode")
+    use_mirror = bool(payload.use_china_mirror) if payload is not None else False
+    try:
+        return update_checker.start_download(use_china_mirror=use_mirror)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/system/update/download/pause")
+def system_update_download_pause() -> dict[str, Any]:
+    return update_checker.pause_download()
+
+
+@app.post("/api/system/update/download/cancel")
+def system_update_download_cancel() -> dict[str, Any]:
+    return update_checker.cancel_download()
+
+
+@app.get("/api/system/update/reopen-project")
+def system_update_reopen_project() -> dict[str, Any]:
+    return {"project_id": update_checker.consume_pending_reopen_project()}
+
+
+@app.post("/api/system/update/prepare-install")
+def system_update_prepare_install(payload: UpdatePrepareInstallRequest | None = None) -> dict[str, Any]:
+    if is_remote_mode():
+        raise HTTPException(403, "in-app installer launch is disabled in remote mode")
+    pid = payload.reopen_project_id if payload is not None else None
+    try:
+        return update_checker.prepare_install(reopen_project_id=pid)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 class PluginScanRequest(StrictRequestModel):

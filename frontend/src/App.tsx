@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { AlertTriangle, Check, Copy, Cpu, Maximize2, Minimize2, X } from 'lucide-react'
 import { copyTextToClipboard, isCopyableContextMenuTarget } from './clipboard'
 import { api, authedFetch, importAudio, importMidi, importMusicXML, importSvp, importUfdata, importUstx, renderFileUrl } from './api'
-import { subscribeServerEvents, subscribeServerReconnect } from './eventStream'
+import { subscribeServerEvent, subscribeServerEvents, subscribeServerReconnect } from './eventStream'
 import { safeStorageGet, safeStorageGetAllowedNumber, safeStorageGetEnum, safeStorageGetFiniteNumber, safeStorageGetInt, safeStorageSet } from './safeStorage'
 import ArrangementView from './components/ArrangementView'
 import AddLayerPanel from './components/AddLayerPanel'
@@ -26,12 +26,13 @@ import TransportBar from './components/TransportBar'
 import { BdfStudioMark } from './components/DesktopWindowChrome'
 import FirstRunWelcomeCard from './components/FirstRunWelcomeCard'
 import ShortcutHelp from './components/ShortcutHelp'
+import UpdateModal from './components/UpdateModal'
 import { DawModal, DawSelect, dawConfirm } from './components/daw'
 import { crossfadeGainAt, crossfadeIntervals, midiCrossfadeGainAt } from './crossfade'
 import { canonicalJson, hasFreshIndependentVocalGenerationMix, hasFreshIndependentVocalRender, vocalClipRenderInputHash, vocalRenderInputHash, vocalRenderIsStale, vocalRenderPathUsableForPlayback } from './renderFingerprint'
 import { barForTick, barTicks, beatUnitTicks, secondsBetweenTicks, secondsToTicks, secondsToTicksFrom, signatureAtTick, tickDurationSeconds, ticksForBar, ticksToSeconds } from './tempo'
 import { normalizeStoredScaleRoot, projectKeySignature, rootNamesForKey, SCALE_TYPES, setProjectKeySignature } from './scales'
-import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BusTrack, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, TimelineState, Track, VoiceProfile } from './types'
+import type { ArrangementScoreSelection, AudioClip, BootstrapInstallState, BusTrack, BuiltinProjectTemplate, DesktopCapabilities, DesktopLocalFile, EffectInstance, HarmonyGenerateOptions, LoudnessReading, MidiNote, Note, Project, RenderJob, RuntimeDiagnostics, SubWindowKind, SystemUpdateCheckState, TimelineState, Track, VoiceProfile } from './types'
 import { midiControllerValueAt, projectMasterVolume } from './types'
 import { chordTrack, renderChordPlaybackBuffer } from './chords'
 import { formatRuntimeMessage, tr, useI18n } from './i18n'
@@ -40,7 +41,7 @@ import { activeVocalGuideNotes, classifyRenderFailure, preferredDefaultVoiceForT
 import { cloneProjectForUpdate, frozenTrackIsFresh, frozenTrackLockViolation } from './freeze'
 import { PlaybackBufferCache } from './playbackBufferCache'
 import { beginMidiClockTransport, clockReferenceTicks, correctiveMidiClockSeek, createMidiClockState, midiClockStatusSnapshot, observeMidiClockPulse, resetMidiClockTransport, songPositionTicks, stopMidiClockTransport, type MidiClockStatusSnapshot } from './midiClock'
-import { ackDesktopClosePrompt, applyDesktopOrCssZoom, classifyDesktopOpenFileKind, clampUiZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, resolveInitialUiZoom, setDesktopDirtyState, shouldSuppressDesktopShortcut, stepUiZoom, takeInitialDesktopOpenFile, updateNativeTitle, type DesktopOpenFileKind, type StudioSyncChannel } from './desktopBridge'
+import { ackDesktopClosePrompt, applyDesktopOrCssZoom, classifyDesktopOpenFileKind, clampUiZoom, createStudioSyncChannel, desktopSessionToken, initDesktopSessionToken, isDesktopWebView, isTauriDesktop, launchDesktopUpdateInstaller, openSubWindow, parseSubWindowParams, registerBeforeDesktopClose, resolveDesktopClose, resolveInitialUiZoom, revealDesktopPath, setDesktopDirtyState, shouldSuppressDesktopShortcut, stepUiZoom, takeInitialDesktopOpenFile, updateNativeTitle, type DesktopOpenFileKind, type StudioSyncChannel } from './desktopBridge'
 import { ensureRunningContextWithRebuild, isPlaybackStartStale, withPlaybackTimeout } from './playbackGuard'
 import { publishTimelineScroll, setLiveScrollTicks } from './timelineScrollStore'
 import { FIRST_RUN_WELCOME_DISMISSED_KEY, isBlankDefaultProject, shouldShowFirstRunTemplateWizard, builtinTemplateName } from './welcomeTemplates'
@@ -1636,6 +1637,22 @@ export default function App() {
   const uiZoomTimerRef = useRef<number | null>(null)
   const [projectNotice, setProjectNotice] = useState('')
   const projectNoticeTimerRef = useRef<number | null>(null)
+  const [updateState, setUpdateState] = useState<SystemUpdateCheckState | null>(null)
+  const [updateModalOpen, setUpdateModalOpen] = useState(false)
+  const [updateLaunchError, setUpdateLaunchError] = useState('')
+  const [updateDockNotice, setUpdateDockNotice] = useState<string | null>(null)
+  const updateDockNoticeTimerRef = useRef<number | null>(null)
+  const updateManualPendingRef = useRef(false)
+  const updateModalOpenRef = useRef(false)
+  updateModalOpenRef.current = updateModalOpen
+  const showUpdateDockNotice = useCallback((message: string) => {
+    setUpdateDockNotice(message)
+    if (updateDockNoticeTimerRef.current !== null) window.clearTimeout(updateDockNoticeTimerRef.current)
+    updateDockNoticeTimerRef.current = window.setTimeout(() => {
+      updateDockNoticeTimerRef.current = null
+      setUpdateDockNotice(null)
+    }, 2500)
+  }, [])
   const showProjectNotice = useCallback((message: string) => {
     setProjectNotice(message)
     if (projectNoticeTimerRef.current !== null) window.clearTimeout(projectNoticeTimerRef.current)
@@ -2257,9 +2274,13 @@ export default function App() {
         const workspaceWasEmpty = list.length === 0
         let current: Project
         let projectSummaries = list
+        const reopenResp = await api.consumeUpdateReopenProject().catch(() => ({ project_id: null }))
+        const reopenId = reopenResp?.project_id && loadableProjects.some(item => item.id === reopenResp.project_id)
+          ? reopenResp.project_id
+          : null
         const rememberedId = safeStorageGet('bdf_studio_current_project_id')
         const remembered = rememberedId && loadableProjects.some(item => item.id === rememberedId) ? rememberedId : null
-        if (loadableProjects.length) current = await api.getProject(remembered || loadableProjects[0].id)
+        if (loadableProjects.length) current = await api.getProject(reopenId || remembered || loadableProjects[0].id)
         else {
           current = await api.createProject(tr('Untitled BDF Studio Project'))
           projectSummaries = await api.listProjects()
@@ -2303,6 +2324,148 @@ export default function App() {
     boot()
     return () => { cancelled = true }
   }, [setProjectRef, applyLoopFromProject, markCleanServerSnapshot])
+
+  useEffect(() => {
+    let disposed = false
+    const readChinaMirrorPref = () => safeStorageGet('bdf_studio_use_china_mirror') === '1'
+    const applyIncomingUpdate = (next: SystemUpdateCheckState) => {
+      if (disposed || !next || typeof next !== 'object') return
+      setUpdateState(next)
+      if (updateManualPendingRef.current && next.status !== 'checking') {
+        updateManualPendingRef.current = false
+        if (next.status === 'update_available') {
+          setUpdateLaunchError('')
+          setUpdateModalOpen(true)
+        } else if (next.status === 'current') {
+          showUpdateDockNotice(t('You are up to date'))
+        } else if (next.status === 'unavailable') {
+          showUpdateDockNotice(t('Update check unavailable offline'))
+        }
+      }
+    }
+
+    api.systemUpdateCheckStatus().then(applyIncomingUpdate).catch(() => {})
+    const unsub = subscribeServerEvent('system_update', event => {
+      try {
+        const parsed = JSON.parse(event.data) as SystemUpdateCheckState
+        applyIncomingUpdate(parsed)
+      } catch {
+        // Ignore malformed SSE payload.
+      }
+    })
+
+    const startupTimer = window.setTimeout(() => {
+      if (disposed) return
+      api.startSystemUpdateCheck(false, { auto: true, useChinaMirror: readChinaMirrorPref() })
+        .then(applyIncomingUpdate)
+        .catch(() => {})
+    }, 18000)
+
+    const periodicTimer = window.setInterval(() => {
+      if (disposed) return
+      api.startSystemUpdateCheck(false, { auto: true, useChinaMirror: readChinaMirrorPref() })
+        .then(applyIncomingUpdate)
+        .catch(() => {})
+    }, 6 * 3600 * 1000)
+
+    return () => {
+      disposed = true
+      unsub()
+      window.clearTimeout(startupTimer)
+      window.clearInterval(periodicTimer)
+      if (updateDockNoticeTimerRef.current !== null) {
+        window.clearTimeout(updateDockNoticeTimerRef.current)
+        updateDockNoticeTimerRef.current = null
+      }
+    }
+  }, [showUpdateDockNotice, t])
+
+  const handleDockVersionClick = useCallback(() => {
+    const dlStatus = updateState?.download?.status || 'idle'
+    const activeDownload = dlStatus !== 'idle'
+    if (updateState?.status === 'update_available' && (!updateState.is_ignored || activeDownload)) {
+      setUpdateLaunchError('')
+      setUpdateModalOpen(true)
+      return
+    }
+    if (updateState?.status === 'checking') return
+    updateManualPendingRef.current = true
+    const useChinaMirror = safeStorageGet('bdf_studio_use_china_mirror') === '1'
+    api.startSystemUpdateCheck(true, { useChinaMirror })
+      .then(next => {
+        setUpdateState(next)
+        if (next.status !== 'checking' && updateManualPendingRef.current) {
+          updateManualPendingRef.current = false
+          if (next.status === 'update_available') {
+            setUpdateLaunchError('')
+            setUpdateModalOpen(true)
+          } else if (next.status === 'current') {
+            showUpdateDockNotice(t('You are up to date'))
+          } else if (next.status === 'unavailable') {
+            showUpdateDockNotice(t('Update check unavailable offline'))
+          }
+        }
+      })
+      .catch(() => {
+        updateManualPendingRef.current = false
+        showUpdateDockNotice(t('Update check unavailable offline'))
+      })
+  }, [showUpdateDockNotice, t, updateState])
+
+  const handleIgnoreUpdateVersion = useCallback((version: string) => {
+    setUpdateModalOpen(false)
+    api.updateSystemUpdatePreferences({ ignored_version: version })
+      .then(next => setUpdateState(next))
+      .catch(() => {})
+  }, [])
+
+  const handleStartUpdateDownload = useCallback(() => {
+    setUpdateLaunchError('')
+    const useChinaMirror = safeStorageGet('bdf_studio_use_china_mirror') === '1'
+    api.startSystemUpdateDownload(useChinaMirror)
+      .then(next => setUpdateState(next))
+      .catch(err => {
+        setUpdateLaunchError(err instanceof Error ? err.message : String(err))
+      })
+  }, [])
+
+  const handlePauseUpdateDownload = useCallback(() => {
+    api.pauseSystemUpdateDownload().then(next => setUpdateState(next)).catch(() => {})
+  }, [])
+
+  const handleCancelUpdateDownload = useCallback(() => {
+    setUpdateLaunchError('')
+    api.cancelSystemUpdateDownload().then(next => setUpdateState(next)).catch(() => {})
+  }, [])
+
+  const handleRevealUpdateCacheDir = useCallback(() => {
+    const dir = updateState?.cache_dir
+    if (!dir) return
+    void revealDesktopPath(dir).catch(() => {})
+  }, [updateState?.cache_dir])
+
+  const handleInstallUpdateNow = useCallback(async (options: { saveFirst?: boolean; forceInterrupt?: boolean }) => {
+    setUpdateLaunchError('')
+    if (options.saveFirst && desktopHasUnsavedChanges()) {
+      const current = projectRef.current
+      if (current) {
+        const saved = await saveProjectNow(current)
+        if (!saved) {
+          setUpdateLaunchError(saveErrorRef.current || t('Failed to save project before updating.'))
+          return
+        }
+      }
+    }
+    try {
+      const prepared = await api.prepareSystemUpdateInstall(projectRef.current?.id || null)
+      const launch = await launchDesktopUpdateInstaller(prepared.installer_path)
+      if (!launch.ok) {
+        setUpdateLaunchError(launch.error || t('Failed to start installer'))
+      }
+    } catch (err) {
+      setUpdateLaunchError(err instanceof Error ? err.message : String(err))
+    }
+  }, [desktopHasUnsavedChanges, saveProjectNow, t])
 
   const reconcileIncomingSseProject = useCallback((incoming: Project) => {
     if (!projectRef.current || incoming.id !== projectRef.current.id) return
@@ -7768,6 +7931,10 @@ export default function App() {
             onToggleClipEditor={handleDockToggleClipEditor}
             onToggleMixer={toggleMixer}
             onToggleVideo={handleDockToggleVideo}
+            updateState={updateState}
+            updateModalOpen={updateModalOpen}
+            updateNotice={updateDockNotice}
+            onVersionClick={handleDockVersionClick}
           />
         </main>
         {studioDrawerTab !== null && (
@@ -7811,6 +7978,10 @@ export default function App() {
               onUiZoomChange={applyUiZoom}
               showFlashEntry={showFlashEntry}
               loopRange={loopRange}
+              onOpenUpdateModal={() => {
+                setUpdateLaunchError('')
+                setUpdateModalOpen(true)
+              }}
             />
           </div>
         )}
@@ -7956,6 +8127,26 @@ export default function App() {
           updateProject={updateProject}
           onClose={() => setVideoMonitorOpen(false)}
           onPopOut={() => void handlePopOutWindow('video')}
+        />
+      )}
+      {updateState && (
+        <UpdateModal
+          open={updateModalOpen}
+          updateState={updateState}
+          hasUnsavedChanges={desktopHasUnsavedChanges()}
+          projectTitle={project.title}
+          hasBusyTasks={
+            jobs.some(j => j.status === 'queued' || j.status === 'running')
+            || installState?.status === 'running'
+          }
+          launchError={updateLaunchError}
+          onClose={() => setUpdateModalOpen(false)}
+          onIgnoreVersion={handleIgnoreUpdateVersion}
+          onStartDownload={handleStartUpdateDownload}
+          onPauseDownload={handlePauseUpdateDownload}
+          onCancelDownload={handleCancelUpdateDownload}
+          onInstallNow={handleInstallUpdateNow}
+          onRevealCacheDir={handleRevealUpdateCacheDir}
         />
       )}
       <FirstRunWelcomeCard

@@ -2,6 +2,29 @@
 
 本文件记录 **BDF Studio** 的主要版本变更。
 
+## [0.1.2] - 2027-01-02
+
+新增应用内自动更新体系，覆盖版本静默检测、镜像自动测速、多线程续传下载与无向导覆盖安装重启。
+
+### 新增与改进
+
+- **静默检查与左下角版本入口**：主界面底部左下角常驻低调版本号，启动延迟与每 6 小时后台静默检查更新（设置页支持开关，默认开启，30 分钟本地防抖）；发现新版本时仅亮静止青色提示点，不主动弹窗打断创作；支持「忽略此版本」与手动检查轻提示。
+- **更新详情弹窗与 Markdown 日志渲染**：点击版本入口展示版本对比、安装包大小、发布日期与完整更新日志（支持多级标题、嵌套列表、代码块、表格及 `<details>` 折叠块），并在同一窗口底部原位切换下载、暂停、校验与重启状态；便携版与 `--web` 模式自动降级为外链下载。
+- **动态镜像测速、多线程下载与 SHA-256 校验**：发版流水线自动生成 `latest.json` 并同步至 `release-meta` 分支，配合每日定时巡检的动态加速池 `mirrors.json`；下载前本机并发测速自动选择最快有效源，支持 4–6 线程分段下载、断点续传、磁盘空间预检与下载后强制 SHA-256 校验。
+- **自动安装交接与工程恢复**：Windows 安装版支持在检查未保存更改与后台任务后，自动拉起原生 NSIS 进度安装（`/P /R /UPDATE`，跳过向导与完成页，保留原有桌面快捷方式状态），装完自动重启新版、恢复更新前打开的工程并清理旧版缓存安装包。
+
+<details>
+<summary>English Summary</summary>
+
+**BDF Studio v0.1.2** introduces an in-app updater with background checks, mirror racing, resumable multi-part downloads, and passive Windows installer handoff:
+
+- **Non-Intrusive Version Entry & Scheduled Checks**: Added a bottom-left version trigger with startup-delayed and 6-hour background checks (toggleable in Settings, 30-minute cooldown), a quiet update indicator dot without unsolicited modals, version skipping, and subtle up-to-date popover feedback.
+- **Update Modal & Markdown Release Notes**: Displays version diff, installer size, release date, and full Markdown release notes (headings, nested lists, code blocks, tables, and `<details>` blocks) with in-place download, pause, verify, and restart transitions; portable and `--web` modes link to the release page.
+- **Dynamic Mirror Racing, Multi-Part Download & SHA-256**: Publishes `latest.json` to releases and `release-meta` alongside daily mirror health checks (`mirrors.json`); races candidate mirrors locally before running 4–6 thread HTTP Range downloads with persisted resume state, disk space preflight, and mandatory SHA-256 verification.
+- **Installer Handoff & Recovery**: Guards unsaved projects and active jobs before launching the verified Windows NSIS installer with `/P /R /UPDATE` (passive progress bar, preserves shortcut choices, auto-relaunch), reopens the previous project on startup, and cleans up obsolete cached installers.
+
+</details>
+
 ## [0.1.1] - 2027-01-02
 
 面向 `v0.1.0` 发布后首轮实机反馈的界面修复与交互打磨版本。

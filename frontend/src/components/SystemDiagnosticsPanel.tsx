@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, FolderOpen, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
+import { subscribeServerEvent } from '../eventStream'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { formatRuntimeMessage, tStatus, useI18n } from '../i18n'
 import { DawCheckbox, DawDisclosure } from './daw'
@@ -14,6 +15,7 @@ interface Props {
   onDiagnosticsUpdated?(diagnostics: RuntimeDiagnostics): void
   uiZoom?: number
   onUiZoomChange?(zoom: number): void
+  onOpenUpdateModal?(): void
 }
 
 function shortLicenseBadge(license: string, locale: string): string {
@@ -534,7 +536,7 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     const generation = ++updateCheckGenerationRef.current
     const alive = () => updateCheckActiveRef.current && updateCheckGenerationRef.current === generation
     try {
-      const started = await api.startSystemUpdateCheck(force)
+      const started = await api.startSystemUpdateCheck(force, { useChinaMirror })
       if (!alive()) return
       setUpdateState(started)
       if (started.status === 'checking') scheduleUpdatePoll(generation, 0)
@@ -544,7 +546,32 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         setUpdateState(prev => (prev && prev.status === 'checking' ? { ...prev, status: 'idle' } : prev))
       }
     }
-  }, [scheduleUpdatePoll])
+  }, [scheduleUpdatePoll, useChinaMirror])
+
+  const handleToggleAutoCheck = useCallback(async (checked: boolean) => {
+    setUpdateState(prev => (prev ? { ...prev, auto_check: checked } : prev))
+    try {
+      const next = await api.updateSystemUpdatePreferences({ auto_check: checked })
+      if (updateCheckActiveRef.current) setUpdateState(next)
+    } catch (err) {
+      if (updateCheckActiveRef.current) setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    const unsub = subscribeServerEvent('system_update', event => {
+      if (!updateCheckActiveRef.current) return
+      try {
+        const parsed = JSON.parse(event.data) as SystemUpdateCheckState
+        if (parsed && typeof parsed === 'object' && parsed.current_version) {
+          setUpdateState(parsed)
+        }
+      } catch {
+        // Ignore malformed SSE event payload.
+      }
+    })
+    return unsub
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -748,6 +775,19 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
         </div>
 
         {updateState && (
+          <div className="sys-pref-row">
+            <div className="sys-pref-label-stack">
+              <strong>{t('Automatic update checks')}</strong>
+            </div>
+            <DawCheckbox
+              ariaLabel={t('Automatic update checks')}
+              checked={updateState.auto_check !== false}
+              onChange={checked => void handleToggleAutoCheck(checked)}
+            />
+          </div>
+        )}
+
+        {updateState && (
           <div className="sys-pref-row sys-update-card" aria-live="polite">
             <span className="sys-pref-version-wrap">
               <strong>{t('BDF Studio {version}', { version: updateState.current_version })}</strong>
@@ -759,7 +799,18 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 </span>
               )}
               {updateState.status === 'update_available' && updateState.html_url && /^https:\/\//i.test(updateState.html_url.trim()) && (
-                <a className="sys-update-link" href={updateState.html_url.trim()} target="_blank" rel="noopener noreferrer">
+                <a
+                  className="sys-update-link"
+                  href={updateState.html_url.trim()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={event => {
+                    if (props.onOpenUpdateModal) {
+                      event.preventDefault()
+                      props.onOpenUpdateModal()
+                    }
+                  }}
+                >
                   {t('Version {version} is available', { version: updateState.latest_version || updateState.tag_name || '' })}
                 </a>
               )}

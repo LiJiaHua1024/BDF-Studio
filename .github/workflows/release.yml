@@ -263,30 +263,85 @@ jobs:
         with:
           path: all_release_assets
           merge-multiple: true
-      - name: Compute SHA256SUMS and publish GitHub Release
+      - name: Compute SHA256SUMS, latest.json, and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-bundles.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          cd all_release_assets
+          NOTES="release_notes.md"
+          rm -f SHA256SUMS.txt latest.json
+          sha256sum "BDFStudio-Setup-x64.exe" "BDFStudio-${TAG}-windows-prebuilt-ui.zip" "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" > SHA256SUMS.txt
+          python3 - <<'EOF'
+          from datetime import datetime, timezone
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
+          ver = tag.lstrip("vV")
+          setup_path = Path("BDFStudio-Setup-x64.exe")
+          setup_sha = hashlib.sha256(setup_path.read_bytes()).hexdigest().lower()
+          notes_text = Path("release_notes.md").read_text(encoding="utf-8").strip()
+          latest = {
+              "schema_version": 1,
+              "version": ver,
+              "tag_name": tag,
+              "published_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "notes": notes_text,
+              "assets": {
+                  "windows_nsis": {
+                      "name": setup_path.name,
+                      "url": f"https://github.com/{repo}/releases/download/{tag}/{setup_path.name}",
+                      "size": setup_path.stat().st_size,
+                      "sha256": setup_sha,
+                  }
+              },
+          }
+          Path("latest.json").write_text(json.dumps(latest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          EOF
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              --repo "${REPO}" \
+              "BDFStudio-Setup-x64.exe" \
+              "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
+              "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \
+              "SHA256SUMS.txt" \
+              "latest.json" \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              --repo "${REPO}" \
+              "BDFStudio-Setup-x64.exe" \
+              "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
+              "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \
+              "SHA256SUMS.txt" \
+              "latest.json" \
+              --title "BDF Studio ${TAG}" \
+              --notes-file "${NOTES}"
+          fi
+      - name: Publish latest.json to release-meta branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-bundles.outputs.tag }}
         run: |
-          cd all_release_assets
-          NOTES="release_notes.md"
-          rm -f SHA256SUMS.txt
-          sha256sum "BDFStudio-Setup-x64.exe" "BDFStudio-${TAG}-windows-prebuilt-ui.zip" "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" > SHA256SUMS.txt
-          if gh release view "${TAG}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" \
-              --repo "${{ github.repository }}" \
-              "BDFStudio-Setup-x64.exe" \
-              "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
-              "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \
-              "SHA256SUMS.txt" \
-              --clobber
+          cp all_release_assets/latest.json /tmp/latest.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin release-meta >/dev/null 2>&1; then
+            git fetch origin release-meta
+            git checkout -B release-meta origin/release-meta
           else
-            gh release create "${TAG}" \
-              --repo "${{ github.repository }}" \
-              "BDFStudio-Setup-x64.exe" \
-              "BDFStudio-${TAG}-windows-prebuilt-ui.zip" \
-              "BDFStudio-${TAG}-unix-prebuilt-ui.tar.gz" \
-              "SHA256SUMS.txt" \
-              --title "BDF Studio ${TAG}" \
-              --notes-file "${NOTES}"
+            git checkout --orphan release-meta
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp /tmp/latest.json latest.json
+          git add latest.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update release metadata for ${TAG}"
+            git push origin release-meta
           fi

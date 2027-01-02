@@ -54,4 +54,5 @@ commands.allow = [
   "desktop_save_file_dialog",
   "desktop_reveal_path",
   "desktop_resolve_close",
+  "desktop_launch_update_installer",
 ]

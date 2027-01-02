@@ -7,6 +7,7 @@ import {
   Mic,
   Music2,
   Piano,
+  RotateCw,
   SlidersHorizontal,
   SlidersVertical,
   Sparkles,
@@ -16,6 +17,7 @@ import {
 import { useI18n } from '../i18n'
 import { formatChord, shortcutBindings } from '../shortcuts'
 import { useShortcutVersion } from '../shortcutHooks'
+import type { SystemUpdateCheckState } from '../types'
 
 export type StudioDrawerTab = 'voice' | 'lyrics' | 'ai' | 'library' | 'jobs' | 'export' | 'system'
 
@@ -36,6 +38,10 @@ interface Props {
   onToggleClipEditor(): void
   onToggleMixer(): void
   onToggleVideo(): void
+  updateState?: SystemUpdateCheckState | null
+  updateModalOpen?: boolean
+  updateNotice?: string | null
+  onVersionClick?(): void
 }
 
 /**
@@ -45,8 +51,78 @@ interface Props {
 function StudioDock(props: Props) {
   const { t } = useI18n()
   useShortcutVersion()
+
+  const upd = props.updateState
+  const dl = upd?.download
+  const dlStatus = dl?.status || 'idle'
+  const hasVisibleUpdate = Boolean(upd && upd.status === 'update_available' && !upd.is_ignored)
+  const bgDownloading = !props.updateModalOpen && (dlStatus === 'probing' || dlStatus === 'downloading' || dlStatus === 'paused' || dlStatus === 'verifying')
+  const bgReady = !props.updateModalOpen && dlStatus === 'ready'
+  const currentVerText = upd?.current_version
+    ? `v${String(upd.current_version).replace(/^v/i, '')}`
+    : ''
+  const latestVerText = upd?.latest_version
+    ? `v${String(upd.latest_version).replace(/^v/i, '')}`
+    : ''
+  const dlPct = dl && dl.total_bytes > 0
+    ? Math.min(100, Math.round((dl.downloaded_bytes / dl.total_bytes) * 100))
+    : 0
+
+  const versionTitle = bgReady
+    ? t('{version} is ready to install', { version: latestVerText || '' })
+    : bgDownloading
+      ? t('Downloading {version}', { version: latestVerText || '' })
+      : hasVisibleUpdate
+        ? t('Version {version} is available', { version: latestVerText || '' })
+        : t('Check for updates')
+
   return (
     <div className="bdf-studio-dock-layer" role="toolbar" aria-label={t('Studio floating dock')} onKeyDown={event => { if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return; const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')); const idx = buttons.indexOf(document.activeElement as HTMLButtonElement); if (idx < 0 || !buttons.length) return; event.preventDefault(); buttons[(idx + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length]?.focus() }}>
+      <div className="bdf-studio-dock-left">
+        {currentVerText && props.onVersionClick && (
+          <div className="bdf-dock-version-wrap">
+            {props.updateNotice && (
+              <div className="bdf-dock-version-popover" role="status" aria-live="polite" data-testid="dock-version-notice">
+                {props.updateNotice}
+              </div>
+            )}
+            <button
+              type="button"
+              className={[
+                'bdf-dock-version-btn',
+                bgReady ? 'is-ready' : bgDownloading ? 'is-downloading' : hasVisibleUpdate ? 'is-available' : '',
+              ].filter(Boolean).join(' ')}
+              title={versionTitle}
+              aria-label={versionTitle}
+              data-testid="dock-version-trigger"
+              onClick={props.onVersionClick}
+            >
+              {bgReady ? (
+                <>
+                  <RotateCw size={12} strokeWidth={2} aria-hidden="true" />
+                  <span>{t('Restart to update')}</span>
+                </>
+              ) : bgDownloading ? (
+                <>
+                  <span className="bdf-dock-ver-bar-track" aria-hidden="true">
+                    <span
+                      className={`bdf-dock-ver-bar-fill ${dlStatus === 'paused' ? 'is-paused' : dlStatus === 'probing' ? 'is-indeterminate' : ''}`}
+                      style={dlStatus === 'probing' ? undefined : { width: `${dlStatus === 'verifying' ? 100 : dlPct}%` }}
+                    />
+                  </span>
+                  <span className="bdf-dock-ver-mono">{dlStatus === 'verifying' ? '100%' : `${dlPct}%`}</span>
+                </>
+              ) : (
+                <>
+                  {hasVisibleUpdate && <span className="bdf-dock-ver-dot" aria-hidden="true" />}
+                  <span className="bdf-dock-ver-mono">{currentVerText}</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
       <div className="bdf-studio-dock-capsule bdf-studio-dock-center">
         <button
           type="button"

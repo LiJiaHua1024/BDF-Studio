@@ -11346,6 +11346,553 @@ html[data-zoom-h~="520"] .v2-auto-left-gutter .bdf-knob {
   cursor: text;
 }
 
+/* === In-App Updater: Bottom-Left Version Indicator & Update Modal === */
+.bdf-studio-dock-left {
+  grid-column: 1;
+  justify-self: start;
+  pointer-events: auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bdf-dock-version-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bdf-dock-version-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #1f232b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #dce4f0;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+}
+
+.bdf-dock-version-btn {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1;
+  color: #7c8596;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.bdf-dock-version-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #d6dde8;
+}
+
+.bdf-dock-version-btn.is-available {
+  color: #cfd9e6;
+}
+
+.bdf-dock-version-btn.is-available:hover {
+  background: rgba(0, 200, 255, 0.12);
+  color: #f0f9ff;
+}
+
+.bdf-dock-version-btn.is-downloading {
+  color: #d6dde8;
+  background: #171a21;
+  border-color: rgba(255, 255, 255, 0.09);
+  padding-right: 11px;
+}
+
+.bdf-dock-version-btn.is-ready {
+  color: #e6f6ff;
+  background: rgba(0, 200, 255, 0.18);
+  border-color: rgba(0, 200, 255, 0.32);
+}
+
+.bdf-dock-version-btn.is-ready:hover {
+  background: rgba(0, 200, 255, 0.26);
+}
+
+.bdf-dock-ver-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #00c8ff;
+  flex: none;
+}
+
+.bdf-dock-ver-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.bdf-dock-ver-bar-track {
+  display: block;
+  width: 64px;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  flex: none;
+}
+
+.bdf-dock-ver-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: #00c8ff;
+  transition: width 0.2s linear;
+}
+
+.bdf-dock-ver-bar-fill.is-paused {
+  background: #6c778b;
+}
+
+.bdf-dock-ver-bar-fill.is-indeterminate {
+  width: 38%;
+  animation: upd-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes upd-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+.upd-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  background: rgba(6, 10, 18, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.upd-modal-shell {
+  width: 100%;
+  max-width: 480px;
+  background: #161922;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 12px;
+  color: #e4eaf3;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.upd-modal-compact {
+  max-width: 420px;
+}
+
+.upd-modal-header {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.upd-modal-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.upd-modal-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #f0f4fa;
+}
+
+.upd-modal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 12px;
+  color: #8c96a8;
+  font-variant-numeric: tabular-nums;
+}
+
+.upd-modal-ver-pair {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #b8c3d4;
+}
+
+.upd-modal-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: #8c96a8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.upd-modal-close:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  color: #e4eaf3;
+}
+
+.upd-modal-notes-wrap {
+  padding: 14px 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.upd-modal-notes-scroll {
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.upd-modal-ext-row {
+  margin-top: 10px;
+}
+
+.upd-modal-footer-area {
+  padding: 14px 20px;
+}
+
+.upd-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.upd-modal-footer-end {
+  justify-content: flex-end;
+}
+
+.upd-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.upd-btn-ghost,
+.upd-btn-secondary,
+.upd-btn-primary,
+.upd-btn-danger {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.upd-btn-ghost {
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: #8c96a8;
+}
+
+.upd-btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce4f0;
+}
+
+.upd-btn-secondary {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.07);
+  color: #d6dde8;
+}
+
+.upd-btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.upd-btn-primary {
+  padding: 0 15px;
+  border: 0;
+  font-weight: 600;
+  background: #00c8ff;
+  color: #06131c;
+}
+
+.upd-btn-primary:hover:not(:disabled) {
+  background: #33d4ff;
+}
+
+.upd-btn-primary:disabled,
+.upd-btn-secondary:disabled,
+.upd-btn-ghost:disabled,
+.upd-btn-danger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.upd-btn-danger {
+  padding: 0 15px;
+  border: 0;
+  font-weight: 600;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.upd-btn-danger:hover:not(:disabled) {
+  background: #ef4444;
+}
+
+.upd-dl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.upd-dl-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: #c6d0df;
+  font-variant-numeric: tabular-nums;
+}
+
+.upd-dl-right-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: #8c96a8;
+}
+
+.upd-dl-err-note {
+  margin: 0;
+  font-size: 12px;
+  color: #8c96a8;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.upd-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.upd-muted {
+  color: #8c96a8;
+}
+
+.upd-status-ok {
+  color: #86efac;
+}
+
+.upd-status-warn {
+  color: #f59e0b;
+}
+
+.upd-status-err {
+  color: #f87171;
+}
+
+.upd-prog-track {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.upd-prog-fill {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: #00c8ff;
+  transition: width 0.2s linear;
+}
+
+.upd-prog-fill.is-paused {
+  background: #6c778b;
+}
+
+.upd-prog-fill.is-done {
+  background: #22c55e;
+}
+
+.upd-prog-fill.is-error {
+  background: #ef4444;
+}
+
+.upd-prog-fill.is-indeterminate {
+  width: 34%;
+  animation: upd-indeterminate 1.2s ease-in-out infinite;
+}
+
+.upd-modal-guard-body {
+  padding: 18px 20px 14px;
+}
+
+.upd-modal-guard-text {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #b4bece;
+}
+
+/* Release Notes Markdown */
+.upd-md-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #c6d0df;
+}
+
+.upd-md-h {
+  font-weight: 600;
+  color: #e4eaf3;
+  margin-top: 4px;
+}
+
+.upd-md-h1 { font-size: 15px; }
+.upd-md-h2 { font-size: 14px; }
+.upd-md-h3 { font-size: 13px; color: #9aa6ba; }
+.upd-md-h4 { font-size: 12px; color: #8c96a8; }
+
+.upd-md-p {
+  margin: 0;
+}
+
+.upd-md-ul,
+.upd-md-ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.upd-md-ul ul,
+.upd-md-ol ul,
+.upd-md-ul ol,
+.upd-md-ol ol {
+  margin-top: 4px;
+}
+
+.upd-md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #dce4f0;
+}
+
+.upd-md-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #0e1118;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #d6dde8;
+}
+
+.upd-md-quote {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 2px solid rgba(255, 255, 255, 0.18);
+  color: #9ba5b7;
+}
+
+.upd-md-link {
+  color: #59d6ff;
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.upd-md-link:hover {
+  text-decoration: underline;
+}
+
+.upd-md-hr {
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 4px 0;
+}
+
+.upd-md-table-wrap {
+  overflow-x: auto;
+}
+
+.upd-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.upd-md-table th,
+.upd-md-table td {
+  padding: 5px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: left;
+}
+
+.upd-md-table th {
+  background: rgba(255, 255, 255, 0.04);
+  color: #e4eaf3;
+}
+
+.upd-md-details {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.upd-md-summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #9ba5b7;
+  user-select: none;
+}
+
+.upd-md-details-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 /* Windows Forced Colors high-contrast button & control borders (cascade-final) */
 @media (forced-colors: active) {
   .app-shell .transport-bar button,
