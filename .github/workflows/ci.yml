@@ -463,17 +463,12 @@ jobs:
           Set-ItemProperty -Path "HKCU:\Software\Classes\.ustx" -Name "(default)" -Value "OpenUtau Project"
           Set-ItemProperty -Path "HKCU:\Software\Classes\.ustx" -Name "OpenUtau Project_backup" -Value "ThirdParty.OpenUtau"
 
-          Start-Process -Wait -FilePath $setupExe -ArgumentList "/P","/UPDATE"
+          $migProc = Start-Process -Wait -PassThru -FilePath $setupExe -ArgumentList "/P","/UPDATE"
+          if ($migProc.ExitCode -ne 0) {
+            throw "Legacy /P /UPDATE passive migration failed with exit code $($migProc.ExitCode)"
+          }
           $migExe = Join-Path $legacyDir "bdf-studio.exe"
           $migUninst = Join-Path $legacyDir "unins000.exe"
-          $migDeadline = (Get-Date).AddSeconds(180)
-          while ((Get-Date) -lt $migDeadline) {
-            $activeSetup = @(Get-CimInstance Win32_Process | Where-Object {
-              $_.Name -match 'BDFStudio-Setup-x64|is-[A-Z0-9]+\.tmp'
-            })
-            if ((Test-Path $migExe) -and (Test-Path $migUninst) -and $activeSetup.Count -eq 0) { break }
-            Start-Sleep -Milliseconds 500
-          }
           if (-not (Test-Path $migExe) -or -not (Test-Path $migUninst)) {
             throw "Legacy /P /UPDATE bridge did not complete migration into $legacyDir"
           }

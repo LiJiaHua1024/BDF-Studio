@@ -45,6 +45,7 @@ DisableWelcomePage=yes
 DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableReadyPage=no
+DirExistsWarning=no
 WizardStyle=modern dynamic windows11
 SetupIconFile=..\icons\icon.ico
 UninstallDisplayIcon={app}\bdf-studio.exe
@@ -125,8 +126,8 @@ Type: dirifempty; Name: "{app}\resources"
 Type: dirifempty; Name: "{app}"
 
 [Run]
-Filename: "{app}\bdf-studio.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\bdf-studio.exe"; Flags: nowait; Check: ShouldAutoStartAfterSilentUpdate
+Filename: "{app}\bdf-studio.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent; Check: ShouldShowInteractiveLaunchCheckbox
+Filename: "{app}\bdf-studio.exe"; Flags: nowait; Check: ShouldAutoStartAfterUpdate
 
 [Code]
 const
@@ -137,9 +138,11 @@ const
   ASSOC_BACKUP_VALUE = 'BDFStudio_backup';
   WEBVIEW2_CLIENT_GUID = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   WEBVIEW2_DOWNLOAD_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+  BM_CLICK = $00F5;
 
 var
   IsLegacyNsisMigration: Boolean;
+  IsLegacyPassiveUpdate: Boolean;
   LegacyDesktopShortcutExisted: Boolean;
 
 function SetEnvironmentVariableW(lpName, lpValue: string): Boolean;
@@ -201,24 +204,6 @@ begin
   Result := (NormA <> '') and (NormB <> '') and (CompareText(NormA, NormB) = 0);
 end;
 
-function FormatDirSwitch(const Dir: string): string;
-var
-  Norm: string;
-begin
-  Norm := NormalizePath(Dir);
-  if Norm = '' then
-  begin
-    Result := '';
-    Exit;
-  end;
-  // Drive roots like "D:\" end with a backslash and never contain spaces; leave them
-  // unquoted so a trailing backslash can never escape the closing quote.
-  if (Norm[Length(Norm)] = '\') and (Pos(' ', Norm) = 0) then
-    Result := '/DIR=' + Norm
-  else
-    Result := '/DIR="' + Norm + '"';
-end;
-
 function HasExistingInnoInstall(): Boolean;
 begin
   Result := RegKeyExists(HKCU, INNO_UNINST_KEY);
@@ -260,9 +245,14 @@ begin
     Result := ExpandConstant('{autopf}\BDF Studio');
 end;
 
-function ShouldAutoStartAfterSilentUpdate(): Boolean;
+function ShouldShowInteractiveLaunchCheckbox(): Boolean;
 begin
-  Result := WizardSilent and (HasCmdSwitch('/BDF_AUTOSTART') or HasCmdSwitch('/R'));
+  Result := (not WizardSilent) and (not IsLegacyPassiveUpdate);
+end;
+
+function ShouldAutoStartAfterUpdate(): Boolean;
+begin
+  Result := (WizardSilent or IsLegacyPassiveUpdate) and (HasCmdSwitch('/BDF_AUTOSTART') or HasCmdSwitch('/R'));
 end;
 
 procedure StopBdfProcesses(const TargetDir, ScriptPath: string);
@@ -297,52 +287,44 @@ end;
 
 function InitializeSetup(): Boolean;
 var
-  ForwardArgs: string;
   LegacyDir: string;
-  DirArg: string;
-  ResultCode: Integer;
 begin
   Result := True;
   LegacyDir := GetLegacyNsisInstallDir();
   IsLegacyNsisMigration := (not HasExistingInnoInstall()) and (LegacyDir <> '');
+  // Legacy v0.1.0-v0.1.3 NSIS clients launch updates with "/P /R /UPDATE".
+  // Run passive mode in-process (Inno Setup 7 denies Exec/ShellExec on {srcexe} with ERROR_ACCESS_DENIED).
+  IsLegacyPassiveUpdate := HasCmdSwitch('/P') and HasCmdSwitch('/UPDATE') and (not WizardSilent);
   LegacyDesktopShortcutExisted := FileExists(ExpandConstant('{autodesktop}\BDF Studio.lnk'));
-
-  // Backward-compatible bridge for legacy v0.1.0-v0.1.3 NSIS clients whose in-app updater
-  // launches the installer with NSIS flags "/P /R /UPDATE".
-  if HasCmdSwitch('/P') and HasCmdSwitch('/UPDATE') and (not HasCmdSwitch('/SILENT')) and (not HasCmdSwitch('/VERYSILENT')) then
-  begin
-    ForwardArgs := '/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS';
-    if HasCmdSwitch('/R') then
-      ForwardArgs := ForwardArgs + ' /BDF_AUTOSTART';
-    if IsLegacyNsisMigration and (not HasCmdSwitchPrefix('/TASKS=')) and (not HasCmdSwitchPrefix('/MERGETASKS=')) then
-    begin
-      if LegacyDesktopShortcutExisted then
-        ForwardArgs := ForwardArgs + ' /MERGETASKS="desktopicon"'
-      else
-        ForwardArgs := ForwardArgs + ' /MERGETASKS="!desktopicon"';
-    end;
-    if LegacyDir <> '' then
-    begin
-      DirArg := FormatDirSwitch(LegacyDir);
-      if DirArg <> '' then
-        ForwardArgs := ForwardArgs + ' ' + DirArg;
-    end;
-    if Exec(ExpandConstant('{srcexe}'), ForwardArgs, '', SW_SHOWNORMAL, ewNoWait, ResultCode) then
-    begin
-      Result := False;
-      Exit;
-    end;
-  end;
 end;
 
 procedure InitializeWizard();
 begin
   // Preserve desktop shortcut state on first migration from a legacy NSIS installation
-  // (works for both interactive wizards and silent /SILENT or /VERYSILENT upgrades).
+  // (works for interactive wizards, passive /P /UPDATE bridges, and /SILENT or /VERYSILENT upgrades).
   if IsLegacyNsisMigration and (not LegacyDesktopShortcutExisted) and
      (not HasCmdSwitchPrefix('/TASKS=')) and (not HasCmdSwitchPrefix('/MERGETASKS=')) then
   begin
     WizardSelectTasks('!desktopicon');
+  end;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if IsLegacyPassiveUpdate then
+  begin
+    if (PageID = wpSelectDir) or (PageID = wpSelectTasks) or (PageID = wpReady) then
+      Result := True;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if IsLegacyPassiveUpdate then
+  begin
+    if (CurPageID = wpReady) or (CurPageID = wpFinished) then
+      PostMessage(WizardForm.NextButton.Handle, BM_CLICK, 0, 0);
   end;
 end;
 
@@ -510,7 +492,7 @@ begin
 
     CleanupLegacyNsisArtifacts(ExpandConstant('{app}'));
 
-    if (not WizardSilent) and (not IsWebView2Installed()) then
+    if (not WizardSilent) and (not IsLegacyPassiveUpdate) and (not IsWebView2Installed()) then
     begin
       if SuppressibleMsgBox(CustomMessage('WebView2Missing'), mbConfirmation, MB_YESNO, IDNO) = IDYES then
         ShellExec('open', WEBVIEW2_DOWNLOAD_URL, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);

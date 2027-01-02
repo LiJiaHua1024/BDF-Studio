@@ -82,12 +82,12 @@ def test_windows_inno_script_encoding_process_hook_and_legacy_bridge():
     assert "stop-processes.ps1" in iss
     assert (windows_dir / "stop-processes.ps1").read_bytes().isascii()
     assert "HasCmdSwitch('/P') and HasCmdSwitch('/UPDATE')" in iss
-    assert "ShouldAutoStartAfterSilentUpdate" in iss
+    assert "ShouldAutoStartAfterUpdate" in iss
+    assert "ShouldShowInteractiveLaunchCheckbox" in iss
     assert "WizardSelectTasks('!desktopicon')" in iss
-    assert '/MERGETASKS="!desktopicon"' in iss
+    assert "DirExistsWarning=no" in iss
     assert "ClearEnvironmentVariableW('BDF_INSTALL_DIR', 0)" in iss
     assert "ClearEnvironmentVariableW('BDF_NSIS_INSTDIR', 0)" in iss
-    assert "FormatDirSwitch(" in iss
     assert not (windows_dir / "hooks.nsh").exists(), "obsolete NSIS hooks.nsh should stay removed"
 
 

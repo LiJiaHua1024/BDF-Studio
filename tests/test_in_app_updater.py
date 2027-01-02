@@ -374,6 +374,7 @@ def test_update_endpoints_preferences_and_remote_mode_guard(monkeypatch, tmp_pat
 
 def test_latest_json_supports_both_windows_inno_and_legacy_nsis(monkeypatch, tmp_path: Path):
     import os
+
     from bdf_studio.core.update_check import _detect_can_auto_install, _extract_release_record
 
     payload, sha = _make_fake_installer(32 * 1024)
