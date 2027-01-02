@@ -80,7 +80,40 @@ def test_windows_inno_script_encoding_process_hook_and_legacy_bridge():
     assert iss_raw.startswith(b"\xef\xbb\xbf"), "bdf-studio.iss must keep UTF-8 BOM so ISCC reads Chinese text on en-US runners"
     iss = iss_raw.decode("utf-8-sig")
     assert "stop-processes.ps1" in iss
-    assert (windows_dir / "stop-processes.ps1").read_bytes().isascii()
+    ps1_raw = (windows_dir / "stop-processes.ps1").read_bytes()
+    assert ps1_raw.isascii()
+    ps1_text = ps1_raw.decode("ascii")
+    assert "Get-BdfProcess -Snapshot $procs" in ps1_text
+    assert "if ($targets.Count -gt 0)" in ps1_text
+    assert "Compression=lzma2/normal" in iss
+    assert "SolidCompression=yes" in iss
+
+    # Keep the pre-install helper at chunk 0 with solidbreak on the next entry so
+    # ExtractTemporaryFile never seeks through the full solid runtime stream.
+    files_lines = [
+        line.strip() for line in _extract_iss_section(iss, "Files").splitlines()
+        if line.strip().lower().startswith("source:")
+    ]
+    assert len(files_lines) >= 4
+    assert files_lines[0] == 'Source: "stop-processes.ps1"; Flags: dontcopy noencryption'
+    assert "{#MyMainExe}" in files_lines[1] and "solidbreak" in files_lines[1].lower()
+    assert "{#MyRuntimeDir}" in files_lines[2]
+    assert files_lines[3] == 'Source: "stop-processes.ps1"; DestDir: "{app}\\resources"; Flags: ignoreversion'
+
+    # Process cleanup skips PowerShell when no matching app/runtime process exists and pumps
+    # Windows messages during interactive waits instead of freezing the wizard UI thread.
+    assert "HasPotentiallyRunningBdfProcess" in iss
+    assert "ExecHiddenWithPump" in iss
+    assert "ShellExecuteExW" in iss
+    assert "WaitForSingleObject" in iss
+    assert "PeekMessageW" in iss
+    assert "TranslateMessage(var lpMsg: TWndMsg)" in iss
+    assert "DispatchMessageW(var lpMsg: TWndMsg)" in iss
+    assert "WAIT_OBJECT_0" in iss
+    assert "Pos('~', Root) > 0" in iss
+    assert "IsBlockingHelperRunning" in iss
+    assert "procedure CancelButtonClick(" in iss
+
     assert "HasCmdSwitch('/P') and HasCmdSwitch('/UPDATE')" in iss
     assert "ShouldAutoStartAfterUpdate" in iss
     assert "ShouldShowInteractiveLaunchCheckbox" in iss
@@ -96,19 +129,30 @@ def test_windows_inno_cleanup_removes_runtime_cache_and_legacy_nsis_keys():
     windows_dir = Path(__file__).resolve().parent.parent / "src-tauri" / "windows"
     iss = (windows_dir / "bdf-studio.iss").read_text(encoding="utf-8-sig")
 
+    # Upgrade cleanup replaces blocking [InstallDelete] DelTree with atomic same-volume rename
+    # of only {app}\resources\runtime followed by message-pumping deletion in ssPostInstall, while
+    # preserving rollback on cancel and never recursively deleting {app} or traversing reparse points.
+    install_delete_present = any(
+        line.strip().lower() == "[installdelete]" for line in iss.splitlines()
+    )
+    assert not install_delete_present, "Blocking [InstallDelete] section should stay replaced by rename+pump cleanup"
+    assert "STAGED_RUNTIME_PREFIX = '.bdf-runtime-old-';" in iss
+    assert "procedure StageOldRuntimeForCleanup(" in iss
+    assert "RuntimeDir := AddBackslash(ResourcesDir) + 'runtime';" in iss
+    assert "RenameFile(RuntimeDir, Candidate)" in iss
+    assert "FILE_ATTRIBUTE_REPARSE_POINT" in iss
+    assert "StageOldRuntimeForCleanup(ExpandConstant('{app}'), not WizardSilent);" in iss
+    assert "DelTreeWithPump(StagedOldRuntimeDir, not WizardSilent)" in iss
+    assert "procedure DeinitializeSetup();" in iss
+    assert "CleanupStagedOldRuntimes(ExpandConstant('{app}\\resources'), not UninstallSilent);" in iss
+
     # Runtime bytecode caches (__pycache__/*.nbc/*.nbi) appear after install and must be cleared
-    # cleanly on upgrade and uninstall, while never recursively deleting {app} itself.
-    install_delete = _extract_iss_section(iss, "InstallDelete")
+    # cleanly on uninstall, while never recursively deleting {app} itself.
     uninstall_delete = _extract_iss_section(iss, "UninstallDelete")
-    recursive_install = [
-        line.strip() for line in install_delete.splitlines()
-        if line.strip().lower().startswith("type: filesandordirs")
-    ]
     recursive_uninstall = [
         line.strip() for line in uninstall_delete.splitlines()
         if line.strip().lower().startswith("type: filesandordirs")
     ]
-    assert recursive_install == ['Type: filesandordirs; Name: "{app}\\resources\\runtime"']
     assert recursive_uninstall == ['Type: filesandordirs; Name: "{app}\\resources\\runtime"']
     assert 'Type: dirifempty; Name: "{app}\\resources"' in uninstall_delete
     assert 'Type: dirifempty; Name: "{app}"' in uninstall_delete
