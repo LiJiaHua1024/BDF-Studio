@@ -18,7 +18,7 @@ TAURI_DIR = REPO_ROOT / "src-tauri"
 def test_tauri_v2_manifest_capabilities_and_icons_valid():
     conf = json.loads((TAURI_DIR / "tauri.conf.json").read_text(encoding="utf-8"))
     assert conf["productName"] == "BDF Studio"
-    assert conf["version"] == "0.1.2"
+    assert conf["version"] == "0.1.3"
     assert conf["app"]["windows"][0]["backgroundColor"] == "#070b12"
     assert conf["app"]["windows"][0]["decorations"] is False
     assert conf["app"]["windows"][0]["shadow"] is True

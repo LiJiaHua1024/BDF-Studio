@@ -2,6 +2,31 @@
 
 本文件记录 **BDF Studio** 的主要版本变更。
 
+## [0.1.3] - 2027-01-02
+
+关窗与未保存状态保护修复、顶栏 MIDI Clock 布局修复及更新日志控件清理。
+
+### 修复与改进
+
+- **进行中事务的未保存状态保护**：将打开中的编辑事务（`transactionBase`）纳入桌面端 `desktopHasUnsavedChanges` 检查，在事务开始、提交与取消时同步桌面脏状态；在「保存并退出」前先提交活跃事务，避免误保存事务前的旧快照。
+- **Flash 面板草稿关窗拦截**：ACE Music Flash 面板打开且存在未保存的 ABC 乐谱或歌词草稿时上报脏状态，主窗口关窗确认框会禁用「保存并退出」并提示返回面板处理或选择「不保存退出」。
+- **浏览器模式离开提醒**：在非 Tauri 浏览器环境下，为主窗口和独立子窗口增加 `beforeunload` 未保存更改确认监听，保留原有音频释放监听且不影响桌面端关窗流程。
+- **顶栏 MIDI Clock 按钮布局修复**：修复桌面、窄屏及缩放视口下顶部传输栏 `.midi-clock-toggle` 按钮宽度截断与元素重叠问题，并补充 1920x1080 端到端防裁切断言。
+- **更新日志折叠控件与导入清理**：将 `ReleaseNotesMarkdown.tsx` 中的原生 `<details>`/`<summary>` 替换为自定义折叠按钮以满足无原生控件检查，并清理更新模块、镜像探测脚本及测试中的冗余导入。
+
+<details>
+<summary>English Summary</summary>
+
+**BDF Studio v0.1.3** fixes unsaved-changes close guards across desktop and browser modes, resolves top-bar MIDI clock clipping, and cleans up the update release notes renderer:
+
+- **Active Transaction Close Guard**: Includes open `transactionBase` state in `desktopHasUnsavedChanges`, syncs desktop dirty state across transaction begin/end/cancel, and commits any active transaction before reading `projectRef` on save-and-exit so the latest edits are saved instead of the pre-transaction snapshot.
+- **Flash Score Draft Close Guard**: Reports open `FlashScorePanel` ABC/lyrics dirty state to the main window close guard, disabling save-and-exit while drafts remain unsaved and prompting users to return to the panel or exit without saving.
+- **Browser Mode `beforeunload` Warning**: Adds separate `beforeunload` confirmation listeners in `App` and `SubWindowApp` outside Tauri when unsaved changes exist, keeping audio unload cleanup and desktop close behavior unchanged.
+- **MIDI Clock Button Layout**: Overrides the fixed transport icon width for `.midi-clock-toggle` across desktop, narrow, and zoomed viewports to prevent label truncation and overlap, with a 1920x1080 E2E clipping check.
+- **Update Notes Disclosure & Import Cleanup**: Replaces native `<details>`/`<summary>` in `ReleaseNotesMarkdown.tsx` with a custom disclosure button and removes unused imports in the updater module, mirror probe script, and updater tests.
+
+</details>
+
 ## [0.1.2] - 2027-01-02
 
 新增应用内自动更新体系，覆盖版本静默检测、镜像自动测速、多线程续传下载与无向导覆盖安装重启。

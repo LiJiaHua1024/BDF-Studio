@@ -178,8 +178,8 @@ def test_studio_demo_frontend_wiring_and_release_version_contract():
     pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     package_json = json.loads((root / "frontend/package.json").read_text(encoding="utf-8"))
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert pyproject["project"]["version"] == "0.1.2"
-    assert bdf_studio.__version__ == "0.1.2"
-    assert package_json["version"] == "0.1.2"
-    assert app_module.app.version == "0.1.2"
-    assert "## [0.1.2]" in changelog
+    assert pyproject["project"]["version"] == "0.1.3"
+    assert bdf_studio.__version__ == "0.1.3"
+    assert package_json["version"] == "0.1.3"
+    assert app_module.app.version == "0.1.3"
+    assert "## [0.1.3]" in changelog
