@@ -2,6 +2,31 @@
 
 本文件记录 **BDF Studio** 的主要版本变更。
 
+## [0.3.0] - 2027-01-02
+
+新增独立持久化 AI 引擎环境与自定义存储目录、渐进式 MCP 网关与层级化 CLI、统一音乐单位解析换算，并消除 Windows 安装程序在覆盖升级期间的界面卡顿。
+
+### 新增与改进
+
+- **独立持久化 AI 引擎环境与自定义存储目录**：新增独立持久化 Python 引擎环境管理、兼容清单追踪与可配置的 AI 存储目录，并在「工作室 → 环境」提供存储路径管理控件；远程模式下自动隐藏宿主机敏感路径并加锁防止并发安装冲突；Windows 覆盖升级时保留已安装的 AI 引擎环境与模型，卸载时提供按需清理选项。
+- **DiffSinger 推理隔离与多引擎统一路由**：将 DiffSinger CUDA/ROCm ONNX 推理迁入独立常驻工作进程，接入显存调度、标准输出协议隔离、进程内环境探测缓存与非阻塞状态上报；SoulX-Singer、ACE-Step、Demucs、faster-whisper 与中文 Piper 合成统一路由至隔离引擎环境，并在存储目录调整后实时刷新路径。
+- **渐进式 MCP 网关与层级化 CLI**：默认 MCP 工具面收口为 `bdf_help`、`bdf_call`、`musical_convert` 三个入口工具，支持声明式多步 `steps` 流水线、递归 `select` 字段裁剪、自纠偏参数校验提示与 `--legacy-tools` 兼容模式；内置覆盖全部注册操作的双语 12 域工具目录，新增与之共享目录和单位转换器的层级化 CLI，并保持原有扁平 `bdf-tool` 命令兼容。
+- **统一音乐单位解析与换算**：新增 `musical_units` 音乐单位解析、换算与响应标注模块，支持从 1 开始的 `bar:beat`、音符时值、科学音高、和弦记号、顺序休止、片段局部坐标，以及变拍号和变速曲线下的精确时间计算。
+- **消除 Inno Setup 升级界面卡顿**：将 `stop-processes.ps1` 前置至固实压缩第 0 块并对 `bdf-studio.exe` 设置 `solidbreak`，避免安装启动前整包解压丢弃；将阻塞式 `[InstallDelete]` 替换为同卷原子重命名加消息泵异步删除（带重解析点跳过与失败回滚）；无运行中进程时跳过 PowerShell 启动，交互安装改用带 Windows 消息泵的异步 `ShellExecuteExW` 等待并复用单次 `Win32_Process` 快照。
+
+<details>
+<summary>English Summary</summary>
+
+**BDF Studio v0.3.0** introduces a persistent isolated AI engine environment with custom storage, a progressive-disclosure MCP gateway and hierarchical CLI with unified musical units, and non-blocking Inno Setup upgrades:
+
+- **Persistent Isolated AI Engine Environment & Custom Storage**: Adds an isolated persistent Python environment with manifest compatibility tracking, configurable AI storage folders under System Diagnostics, remote-mode path redaction, and install-concurrency guards; preserves persistent AI directories across Windows installer upgrades with optional cleanup on uninstall.
+- **Isolated DiffSinger Worker & Unified Engine Routing**: Moves DiffSinger CUDA/ROCm ONNX inference into a dedicated warm worker with VRAM coordination, stdout protocol isolation, cached in-process environment probes, and non-blocking status reporting; routes SoulX-Singer, ACE-Step, Demucs, faster-whisper, and Chinese Piper synthesis through the isolated engine environment with live path refreshes.
+- **Progressive-Disclosure MCP Gateway & Hierarchical CLI**: Replaces the default flat MCP tool list with `bdf_help`, `bdf_call`, and `musical_convert`, adding declarative multi-step `steps` pipelines, recursive `select` field projection, self-healing validation hints, `--legacy-tools` compatibility, a bilingual 12-domain tool catalog, and a matching hierarchical CLI alongside legacy `bdf-tool` commands.
+- **Unified Musical-Unit Parsing & Conversion**: Adds `musical_units` parsing, conversion, and response annotation covering 1-based `bar:beat`, note durations, scientific pitches, chord symbols, sequential rests, clip-local coordinates, and exact variable-meter/tempo-ramp math.
+- **Non-Blocking Inno Setup Upgrades**: Moves `stop-processes.ps1` to solid chunk 0 with `solidbreak` on `bdf-studio.exe`, replaces blocking `[InstallDelete]` with atomic same-volume rename and message-pumping post-install deletion (skipping reparse points with rollback support), skips PowerShell when no matching processes are running, and waits asynchronously via `ShellExecuteExW` with a single-snapshot process lookup.
+
+</details>
+
 ## [0.2.1] - 2027-01-02
 
 修复应用内自动更新在开始下载后弹窗变空的回归缺陷，并改进设置页更新交互、左下角状态定位、下载续传可靠性与桌面安装退出时序。
