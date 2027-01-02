@@ -296,7 +296,8 @@ def test_infra_desktop_packaging_release_powershell_and_corrupt_state(tmp_path: 
     release_text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     publish_section = release_text.split("\n  publish:", 1)[1]
     assert "actions/checkout@v7" in publish_section
-    assert '--repo "${{ github.repository }}"' in publish_section
+    assert "REPO: ${{ github.repository }}" in publish_section
+    assert '--repo "${REPO}"' in publish_section
 
     ps1_text = (ROOT / "start.ps1").read_text(encoding="utf-8")
     assert "$PyLauncher = @(Resolve-Python310)" in ps1_text
