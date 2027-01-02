@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "updated_at": "2027-01-02T02:28:18Z",
+  "checked_asset_url": "https://github.com/LiJiaHua1024/BDF-Studio/releases/download/v0.1.1/BDFStudio-Setup-x64.exe",
+  "github_proxies": [
+    "https://gh-proxy.com/{url}",
+    "https://gh-proxy.org/{url}",
+    "https://gh.ddlc.top/{url}",
+    "https://gh.geekertao.top/{url}",
+    "https://ghproxy.net/{url}",
+    "https://ghfile.geekertao.top/{url}"
+  ],
+  "mirrors": [
+    {
+      "name": "gh-proxy.com",
+      "template": "https://gh-proxy.com/{url}",
+      "supports_range": true,
+      "latency_ms": 207
+    },
+    {
+      "name": "gh-proxy.org",
+      "template": "https://gh-proxy.org/{url}",
+      "supports_range": true,
+      "latency_ms": 301
+    },
+    {
+      "name": "gh.ddlc.top",
+      "template": "https://gh.ddlc.top/{url}",
+      "supports_range": true,
+      "latency_ms": 422
+    },
+    {
+      "name": "gh.geekertao.top",
+      "template": "https://gh.geekertao.top/{url}",
+      "supports_range": true,
+      "latency_ms": 435
+    },
+    {
+      "name": "ghproxy.net",
+      "template": "https://ghproxy.net/{url}",
+      "supports_range": true,
+      "latency_ms": 738
+    },
+    {
+      "name": "ghfile.geekertao.top",
+      "template": "https://ghfile.geekertao.top/{url}",
+      "supports_range": true,
+      "latency_ms": 1515
+    }
+  ],
+  "unavailable": [
+    {
+      "name": "ghfast.top",
+      "template": "https://ghfast.top/{url}",
+      "reason": "[Errno -2] Name or service not known"
+    },
+    {
+      "name": "github.dpik.top",
+      "template": "https://github.dpik.top/{url}",
+      "reason": "http_429"
+    },
+    {
+      "name": "gh.felicity.ac.cn",
+      "template": "https://gh.felicity.ac.cn/{url}",
+      "reason": "http_429"
+    },
+    {
+      "name": "gh.llkk.cc",
+      "template": "https://gh.llkk.cc/{url}",
+      "reason": "[Errno -2] Name or service not known"
+    }
+  ]
+}
