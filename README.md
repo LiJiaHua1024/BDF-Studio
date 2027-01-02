@@ -159,11 +159,20 @@ uv run --no-sync bdf-server --host 0.0.0.0 --port 8787
 
 #### 3. 命令行与 MCP 服务端
 
+`bdf-mcp` 默认采用渐进式披露网关，仅暴露 3 个固定元工具（`bdf_help`、`bdf_call`、`musical_convert`），统一支持 `1:1` 小节拍号、`1/4` 音符时值、`C4` / `F#4` 音名与 `Am7` 和弦等人类乐理单位并自动按工程变速轨/拍号换算，同时支持声明式 `steps` 多步流水线与 `select` 字段裁剪。`bdf-tool` 共用同一套 12 域分层目录与度量衡翻译。
+
 ```bash
+# 分层渐进式 CLI（原有扁平子命令继续兼容）
 uv run --no-sync bdf-tool --help
+uv run --no-sync bdf-tool vocal_notes --help
+uv run --no-sync bdf-tool convert --bpm 120 --time-signature 3/4 --positions 1:1,3:2.5 --pitches C4,F#4
+
+# 默认 3 工具 MCP 网关（stdio）
 uv run --no-sync bdf-mcp
-# HTTP 传输模式：
+# Streamable HTTP 传输模式：
 # uv run --no-sync bdf-mcp --transport streamable-http
+# 如需向后兼容老客户端，显式开启全量扁平工具：
+# uv run --no-sync bdf-mcp --legacy-tools
 ```
 
 #### 4. 常用环境变量

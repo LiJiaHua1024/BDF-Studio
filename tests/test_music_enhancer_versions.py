@@ -563,7 +563,7 @@ async def test_music_enhancement_analysis_mcp_agent_roundtrip(tmp_path):
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

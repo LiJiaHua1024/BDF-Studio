@@ -81,7 +81,7 @@ async def test_mcp_rendered_f0_roundtrip(tmp_path):
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

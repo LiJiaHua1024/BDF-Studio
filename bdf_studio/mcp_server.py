@@ -651,6 +651,47 @@ def get_project(project_id: str) -> str:
     return dumps(_store().get(project_id).model_dump(mode="json"))
 
 
+def get_project_summary(project_id: str, max_notes_per_track: int = 16) -> str:
+    """Return a compact human-readable overview of a project's tempo, meter, tracks, clips, and note previews."""
+    from bdf_studio.core.musical_units import build_project_summary
+
+    project = _store().get(project_id)
+    return dumps(build_project_summary(project, max_notes_per_track=max_notes_per_track))
+
+
+def musical_convert(
+    project_id: str = "",
+    positions: list[int | float | str] | None = None,
+    durations: list[int | float | str] | None = None,
+    pitches: list[int | str] | None = None,
+    chords: list[str] | None = None,
+    reference_position: int | float | str = "1:1",
+    include_ruler: bool = False,
+    start_bar: int = 1,
+    bar_count: int = 16,
+    bpm: float = 120.0,
+    time_signature: str = "4/4",
+    ppq: int = 480,
+) -> str:
+    """Convert musical units and inspect a project's exact tempo/meter bar ruler without side effects."""
+    from bdf_studio.mcp_gateway import musical_convert_impl
+
+    return musical_convert_impl(
+        project_id=project_id,
+        positions=positions,
+        durations=durations,
+        pitches=pitches,
+        chords=chords,
+        reference_position=reference_position,
+        include_ruler=include_ruler,
+        start_bar=start_bar,
+        bar_count=bar_count,
+        bpm=bpm,
+        time_signature=time_signature,
+        ppq=ppq,
+    )
+
+
 def save_midi_sample(project_id: str, clip_id: str, name: str, description: str = "", tags: str = "") -> str:
     """Save a General MIDI/AI-instrument clip as a local editable sample; not ACE community sample parity."""
     project = _store().get(project_id)
@@ -1237,7 +1278,7 @@ def create_chord_clip(project_id: str, start_ticks: int = 0) -> str:
     return dumps(clip.model_dump(mode="json"))
 
 
-def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: str = "", after_chord_id: str = "", root: int | None = None, quality: str | None = None, bass_pc: int | None = None, duration_ticks: int = 0, loop_count: int = 0, start_ticks: int = 0) -> str:
+def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: str = "", after_chord_id: str = "", root: int | None = None, quality: str | None = None, bass_pc: int | None = None, duration_ticks: int = 0, loop_count: int = 0, start_ticks: int = 0, clear_bass: bool = False) -> str:
     """Atomically insert/update/resize/loop a chord or chord clip.
 
     operation is one of insert, update, resize-chord, resize-clip, loops, move, duplicate, or delete-clip.
@@ -1248,7 +1289,8 @@ def edit_chord_track(project_id: str, operation: str, clip_id: str, chord_id: st
         if operation == "insert":
             result = insert_chord_after(project, clip_id, after_chord_id or None)
         elif operation == "update":
-            result = update_chord_event(project, clip_id, chord_id, root, quality, bass_pc if bass_pc is not None else ...)
+            effective_bass = None if clear_bass else (bass_pc if bass_pc is not None else ...)
+            result = update_chord_event(project, clip_id, chord_id, root, quality, effective_bass)
         elif operation == "resize-chord":
             result = resize_chord_event(project, clip_id, chord_id, duration_ticks)
         elif operation == "resize-clip":
@@ -3559,7 +3601,32 @@ def build_transport_security_settings(host: str = "127.0.0.1", port: int = 8788)
     )
 
 
-def build_mcp_server(host: str = "127.0.0.1", port: int = 8788):
+def _apply_catalog_descriptions_to_legacy_tools(mcp) -> None:
+    try:
+        from bdf_studio.mcp_catalog import get_catalog
+
+        catalog = get_catalog()
+    except Exception:
+        return
+    tools_map = getattr(mcp._tool_manager, "_tools", None)
+    if not isinstance(tools_map, dict):
+        return
+    for name, tool_obj in tools_map.items():
+        entry = catalog.get(name)
+        if entry is None:
+            continue
+        desc = entry.summary
+        if entry.when_to_use:
+            desc = f"{desc} Use when: {entry.when_to_use}"
+        tool_obj.description = desc
+
+
+def build_mcp_server(
+    host: str = "127.0.0.1",
+    port: int = 8788,
+    *,
+    legacy_tools: bool | None = None,
+):
     try:
         from mcp.server.fastmcp import FastMCP
         from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
@@ -3572,7 +3639,20 @@ def build_mcp_server(host: str = "127.0.0.1", port: int = 8788):
     ArgModelBase.model_config = ConfigDict(**argument_model_config)
     transport_security = build_transport_security_settings(host=host, port=port)
     mcp = FastMCP("BDF Studio", host=host, port=port, transport_security=transport_security)
+
+    if legacy_tools is None:
+        raw_legacy = (env_get("BDF_STUDIO_MCP_LEGACY_TOOLS", "") or "").strip().lower()
+        legacy_tools = raw_legacy in {"1", "true", "yes"}
+
+    if not legacy_tools:
+        from bdf_studio.mcp_gateway import register_gateway_tools
+
+        register_gateway_tools(mcp)
+        return mcp
+
     mcp.tool()(create_project)
+    mcp.tool()(get_project_summary)
+    mcp.tool()(musical_convert)
     mcp.tool()(list_projects)
     mcp.tool()(get_project)
     mcp.tool()(save_midi_sample)
@@ -3782,6 +3862,7 @@ def build_mcp_server(host: str = "127.0.0.1", port: int = 8788):
     mcp.tool()(install_soundfont_catalog_item)
     mcp.tool()(import_svp_project)
     mcp.tool()(system_diagnostics)
+    _apply_catalog_descriptions_to_legacy_tools(mcp)
     return mcp
 
 
@@ -3791,9 +3872,19 @@ def main() -> None:
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8788)
+    parser.add_argument(
+        "--legacy-tools",
+        action="store_true",
+        default=False,
+        help="Expose all legacy flat tools directly instead of the default 3-tool progressive-disclosure gateway.",
+    )
     args = parser.parse_args()
     _ensure_runtime()
-    mcp = build_mcp_server(host=args.host, port=args.port)
+    mcp = build_mcp_server(
+        host=args.host,
+        port=args.port,
+        legacy_tools=(True if args.legacy_tools else None),
+    )
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     else:

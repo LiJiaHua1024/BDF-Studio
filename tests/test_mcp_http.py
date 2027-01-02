@@ -30,7 +30,7 @@ async def test_mcp_streamable_http_lists_tools(tmp_path):
     stderr_path = tmp_path / "mcp_http.stderr.log"
     stderr_file = stderr_path.open("w", encoding="utf-8", errors="replace")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "bdf_studio.mcp_server", "--transport", "streamable-http", "--port", str(port)],
+        [sys.executable, "-m", "bdf_studio.mcp_server", "--transport", "streamable-http", "--port", str(port), "--legacy-tools"],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=stderr_file,

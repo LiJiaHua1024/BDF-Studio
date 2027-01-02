@@ -21,7 +21,7 @@ async def test_mcp_stdio_create_project_and_add_note(tmp_path, monkeypatch):
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -118,7 +118,7 @@ async def test_mcp_stdio_mixer_bus_lifecycle_and_truthful_cycle_error(tmp_path):
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -188,7 +188,7 @@ async def test_mcp_stdio_media_sample_save_insert_and_occupied_video_lane_error(
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -264,7 +264,7 @@ async def test_mcp_stdio_sound_pool_list_rename_place_delete_without_regeneratio
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

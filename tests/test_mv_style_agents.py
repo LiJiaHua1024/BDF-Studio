@@ -91,7 +91,7 @@ async def test_mcp_mv_style_patch_roundtrip(tmp_path):
 
     data = tmp_path / "data"
     project = create_project(data)
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=cli_env(data))
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=cli_env(data))
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

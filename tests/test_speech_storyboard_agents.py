@@ -70,7 +70,7 @@ async def test_mcp_speech_storyboard_parse_lifecycle_and_exact_rows_generation(t
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -163,7 +163,7 @@ async def test_mcp_speech_single_line_preview_writes_exact_independent_wav(tmp_p
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

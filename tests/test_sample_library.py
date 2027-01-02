@@ -191,7 +191,7 @@ async def test_sample_mcp_tool(tmp_path):
 
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(tmp_path / "mcp-data")
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

@@ -4227,6 +4227,10 @@ def _cli_command_requires_project_lock(args: argparse.Namespace) -> bool:
 
 def main(argv: list[str] | None = None) -> None:
     configure_utf8_stdio()
+    from bdf_studio.cli_gateway import maybe_run_grouped_cli
+
+    if maybe_run_grouped_cli(argv, data_dir=DATA):
+        return
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

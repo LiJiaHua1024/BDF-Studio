@@ -159,11 +159,20 @@ uv run --no-sync bdf-server --host 0.0.0.0 --port 8787
 
 #### 3. CLI & MCP server
 
+`bdf-mcp` uses a progressive-disclosure gateway by default, exposing 3 fixed meta-tools (`bdf_help`, `bdf_call`, `musical_convert`) instead of registering every flat schema upfront. Both `bdf-mcp` and hierarchical `bdf-tool` share the same 12-domain catalog and unified musical unit parser (`1:1` bar:beat, `1/4` note values, `C4` / `F#4` pitch names, `Am7` chord symbols), plus declarative `steps` batching and `select` field projection.
+
 ```bash
+# Hierarchical progressive-disclosure CLI (legacy flat subcommands remain supported)
 uv run --no-sync bdf-tool --help
+uv run --no-sync bdf-tool vocal_notes --help
+uv run --no-sync bdf-tool convert --bpm 120 --time-signature 3/4 --positions 1:1,3:2.5 --pitches C4,F#4
+
+# Default 3-tool MCP gateway (stdio)
 uv run --no-sync bdf-mcp
 # Streamable HTTP transport:
 # uv run --no-sync bdf-mcp --transport streamable-http
+# Legacy full flat-tool registration for older scripts:
+# uv run --no-sync bdf-mcp --legacy-tools
 ```
 
 #### 4. Common environment variables

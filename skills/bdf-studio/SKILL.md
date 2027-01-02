@@ -1,124 +1,86 @@
 ---
 name: bdf-studio
-description: Compose, tune, render, revise, and export local-first virtual singer songs through BDF Studio's atomic CLI or MCP tools without API keys.
+description: Compose, tune, synthesize, mix, and export local-first virtual singer songs with BDF Studio via progressive-disclosure CLI (bdf-tool) or 3-tool MCP gateway (bdf-mcp).
 ---
 
 # BDF Studio Agent Skill
 
-Use BDF Studio when the user asks to write, tune, synthesize, convert, repaint, or export a vocal song locally. BDF Studio is agent-native: prefer the MCP tools when available, otherwise use the atomic `bdf-tool` CLI. It has no hosted-vendor API key dependency.
+Use BDF Studio when the user asks to create, edit, tune, synthesize, separate, repaint, mix, or export vocal/multi-track songs locally.
 
-## Operating rules
+## Choosing the Entrypoint
 
-1. Never fabricate vocals or claim audio is real model output when it came from the CI fixture. Fixture output exists only when `BDF_STUDIO_CI_SYNTH_FIXTURE=1` is explicitly set.
-2. Never silently replace unknown lyrics with `啦`/`la`. If validation returns a lyric/phoneme error, ask the user for corrected lyrics or choose supported replacement words explicitly.
-3. Preserve melodic intervals exactly when transposing. Use BDF Studio's transpose tool rather than editing pitches one note at a time.
-4. Treat vowel onset as the beat anchor. Do not manually stretch phoneme timings unless the BDF Studio API exposes a validated operation.
-5. On 12GB GPUs, run one heavy engine stage at a time: finish vocal rendering before Vocal2BGM/repaint/SVC.
-6. Inspect `diagnostic.png` after every render. Report pitch/beat issues plainly instead of claiming perfection.
+- **With shell access (preferred for coding agents)**: use the hierarchical `bdf-tool` CLI. It adds zero permanent MCP context and supports pipes, scripts, and JSON files (`--flag @melody.json`).
+  - `bdf-tool --help` lists all 12 domains.
+  - `bdf-tool <domain> --help` lists actions in one domain.
+  - `bdf-tool <domain> <action> --help` prints exact parameters, enums, units, and one minimal example.
+  - `bdf-tool help --query <keyword>` searches all registered operations in English or Chinese.
+- **In MCP-only clients**: connect `bdf-mcp` (exposes 3 fixed tools: `bdf_help`, `bdf_call`, `musical_convert`).
+  - Call `bdf_help()` to view the 12 domains, `bdf_help(topic="<domain>")` for domain actions, or `bdf_help(topic="<tool>")` for full schema before calling unfamiliar tools.
+  - Use `bdf_call(steps=[...])` to batch setup and composition into one round trip (`$0.id`, `$prev.tracks[0].id`, `${alias.field}`; escape literal `$` as `$$`).
+  - Pass `select=["id", "bpm", "tracks[].id"]` or call `get_project_summary` instead of pulling full raw `get_project` JSON dumps.
 
-## Standard creative workflow
+## Canonical Musical Unit Convention
 
-1. Create or open a project.
-2. Add a vocal track with the intended language (`zh`, `en`, `ja`, `yue`, `mixed`, or `mixed-yue`; unsupported languages must fail loudly).
-3. Add notes with exact tick positions, duration, MIDI pitch, and lyrics.
-4. Run project validation before rendering.
-5. Render vocals. Check `diagnostic.png` for target-vs-rendered pitch and beat offset.
-6. If the performance is wrong, revise notes/lyrics/pitch and render again; do not mask errors by editing audio externally.
-7. Generate accompaniment with Vocal2BGM only after vocals are stable.
-8. Use repaint for a bounded time interval when only a section needs regeneration.
-9. Export project/audio formats requested by the user.
-10. Return local paths/URLs and mention any validation limitation honestly.
+Use this single human-readable convention everywhere in `bdf_call` and grouped `bdf-tool` commands (raw ticks, seconds, and MIDI integers are also accepted and translated automatically against the project's PPQ, variable time signatures, and tempo map):
 
-## CLI reference
+- **Position**: 1-based `bar:beat` (`"1:1"`, `"3:2.5"`, `"3:2:3"`), or physical time `"12.5s"` / `"500ms"`.
+- **Duration**: musical note values (`"1/4"`, `"1/8."`, `"1/8t"`, `"1/2+1/8"`), `"2 bars"`, `"1.5 beats"`, or `"2.5s"`.
+- **Pitch**: scientific pitch notation with `C4 = 60` (`"C4"`, `"F#4"`, `"Bb3"`).
+- **Chord & Meter**: chord symbols (`"C"`, `"Am7"`, `"F#m7/C#"`) via `chord`; meter strings (`"4/4"`, `"3/4"`, `"6/8"`) via `time_signature`.
+- **Short aliases**: `start`, `end`, `duration`, `at`, `delta` map automatically to each tool's underlying `*_ticks`, `*_s`, or `duration_*` parameter.
+- **Sequential melody writing**: in `batch_add_notes`, omit `start` to place each note immediately after the previous one, and insert rests with `{"rest": "1/8"}`.
+- **Zero mental math**: whenever you need exact cross-unit numbers across tempo ramps or meter changes, call `musical_convert` (`bdf-tool convert`) instead of calculating by hand.
 
-```bash
-bdf-tool create-project --title "Song Title"
-bdf-tool add-track <project-id> --name "Lead" --language zh
-bdf-tool add-note <project-id> <track-id> --start 0 --duration 480 --pitch 60 --lyric 你
-bdf-tool batch-add-notes <project-id> <track-id> '[{"start_ticks":0,"duration_ticks":480,"pitch":60,"lyric":"你"}]'
-bdf-tool update-note <project-id> <track-id> <note-id> '{"pitch":64}'
-bdf-tool delete-note <project-id> <track-id> <note-id>
-bdf-tool insert-melisma <project-id> <track-id> <note-id> <start-ticks> <duration-ticks> <pitch>   # strict interior pitched `-` continuation
-bdf-tool ripple-delete-range <project-id> <start-ticks> <end-ticks>
-bdf-tool validate <project-id>
-bdf-tool transpose <project-id> <track-id> 2
-bdf-tool set-expression <project-id> <track-id> dynamic '[{"ticks":0,"value":0.5},{"ticks":960,"value":1.0}]'
-bdf-tool upsert-breath <project-id> <track-id> '{"start_ticks":960,"duration_ticks":120,"intensity":1.2,"timbre":"natural"}'
-bdf-tool upsert-clip <project-id> <track-id> '{"path":"/path/audio.wav","start_ticks":0,"duration_ticks":960}'
-# exact visible-segment audio editor operations; pitch_shift uses --pitch-semitones, time_stretch uses --tempo-factor
-bdf-tool process-clip <project-id> <track-id> <clip-id> analyze_tempo|normalize|reverse|pitch_shift|formant_shift|time_stretch|align_tempo [--pitch-semitones 2] [--formant-semitones 3] [--tempo-factor 1.25]
-bdf-tool clip-vocal-to-midi <project-id> <track-id> <clip-id>   # corrected clip lyric rows are preferred over a second ASR guess
-bdf-tool set-clip-bpm <project-id> <track-id> <clip-id> --bpm 123.456   # or --clear
-bdf-tool warp-clip <project-id> <track-id> <clip-id> --mode smooth   # crisp/mixed/smooth Rubber Band transient handling
-bdf-tool warp-clip <project-id> <track-id> <clip-id> --sync-project   # align analyzed downbeats to project bars
-bdf-tool warp-clip <project-id> <track-id> <clip-id> --set-clip-start 1.25   # crop/rebase unwarped warp start, preserving out-of-range markers
-bdf-tool warp-clip <project-id> <track-id> <clip-id> --slide 0.35   # single-marker whole-audio slide, fixed bounds/no stretching
-bdf-tool warp-clip <project-id> <track-id> <clip-id> --markers-json '[{"source_seconds":0,"target_seconds":0},{"source_seconds":1,"target_seconds":1.5},{"source_seconds":2,"target_seconds":2}]'   # or --enabled/--disabled/--reset
-bdf-tool set-tempo <project-id> --bpm 120 --points-json '[{"ticks":960,"bpm":60}]'
-bdf-tool import-voice /path/reference.wav --name "Lead reference"
-bdf-tool list-voices
-bdf-tool trim-voice <voice-id> <start-seconds> <end-seconds>
-bdf-tool rename-voice <voice-id> "New display name"
-bdf-tool delete-voice <voice-id> --unassign   # only when intentionally clearing project assignments
-bdf-tool assign-voice <project-id> <track-id> <voice-id> --reference-voice /path/reference.wav
-bdf-tool unison-preset save --project <project-id> --track <track-id> --name "Wide stack" --tags "wide, choir" --language mixed
-bdf-tool unison-preset list
-bdf-tool unison-preset apply --project <project-id> --track <track-id> --preset-id <preset-id>
-bdf-tool unison-preset update --preset-id <preset-id> --name "Renamed stack"
-bdf-tool unison-preset delete --preset-id <preset-id>
-bdf-tool duplicate-project <project-id> --title "Copy"
-bdf-tool organize-project <project-id> --pinned true --tags "lead,draft"
-bdf-tool delete-project <project-id>
-bdf-tool import-audio vocal.wav --title "Imported Vocal"
-bdf-tool import-midi input.mid --title "Imported Song"
-bdf-tool render-vocal <project-id> <track-id>
-# If a queued server-side render was a mistake:
-bdf-tool cancel-render-job <job-id>
-bdf-tool vocal2bgm <project-id> --track <vocal-track-id> --caption "professional instrumental accompaniment"
-bdf-tool vocal2bgm <project-id> <source.wav> [--clip-id <clip-id>] --caption "professional instrumental accompaniment"
-bdf-tool text2music <project-id> --caption "sparse cinematic instrumental" --duration 12 --start-ticks 960
-bdf-tool video-compose <project-id> --prompt "brooding piano pulse" [--use-loop] [--session-id <id>]   # real ACE-Step music cue; no fake sound-effect generation
-# with --clip-id, the exact visible/trimmed clip segment is the input and output aligns to that clip
-bdf-tool repaint <project-id> <source.wav> --start 1.0 --end 5.0 [--clip-id <clip-id>] --caption "warmer rock backing"
-# start/end are arrangement seconds; the source must exist as an intersecting arrangement clip
-bdf-tool separate <project-id> [source.wav] [--clip-id <clip-id>]
-bdf-tool svc <project-id> <source.wav> <reference.wav> [--clip-id <clip-id>] [--pitch-shift -2 | --auto-shift]
-bdf-tool video-track <project-id> import --path /path/scoring-video.mp4 --start-ticks 0
-bdf-tool video-track <project-id> configure --visible true --volume 0.8
-bdf-tool video-track <project-id> update --patch-json '{"fade_in_ticks":120,"fade_out_ticks":240,"gain_db":-3}'
-bdf-tool video-track <project-id> replace --path /path/replacement.mp4
-bdf-tool video-track <project-id> detach-audio
-bdf-tool video-track <project-id> reattach-audio   # only while generated detached audio is unmodified
-bdf-tool update-track <project-id> <track-id> '{"name":"Lead","volume":0.8,"pan":0}'
-bdf-tool duplicate-track <project-id> <track-id> --name "Harmony"
-bdf-tool reorder-track <project-id> <track-id> 0
-bdf-tool delete-track <project-id> <track-id>
-bdf-tool export <project-id> svp output.svp
-bdf-tool export <project-id> ustx output.ustx
-bdf-tool export <project-id> vpr output.vpr
-bdf-tool export <project-id> mid output.mid
-bdf-tool export <project-id> wav output.wav
-bdf-tool export <project-id> mp3 output.mp3
-bdf-tool export <project-id> flac output.flac
-bdf-tool export <project-id> ogg output.ogg
-bdf-tool export <project-id> stems output_stems.zip
-bdf-tool set-mv-style <project-id> --style-json '{"archetype":"cover_lyrics","aspect":"16:9"}'
-bdf-tool mv-still <project-id> --at 5.0 --output-dir ./stills
-bdf-tool export <project-id> mp4 output.mp4   # lyric video (MV)
-bdf-tool export <project-id> video output.mp4 --video-range-mode video --video-file-type mp4 --video-codec h264 --video-audio-codec aac
+## Hard Constraints
+
+1. Never present CI fixture audio (`BDF_STUDIO_CI_SYNTH_FIXTURE=1`) as real neural synthesis output.
+2. Never substitute unknown lyrics with `"la"` / `"啦"`. If validation reports a lyric or phoneme error, surface it clearly and revise with valid words or explicit manual phonemes.
+3. Use `transpose_track` to shift key rather than editing note pitches one by one; preserve exact intervals.
+4. Keep vowel onset beat-anchored. Do not manually stretch phoneme timings unless explicitly requested.
+5. On 8–16 GB GPUs, run heavyweight neural stages sequentially (finish vocal synthesis before `vocal2bgm`, `repaint`, `separate_stems`, or `svc_convert`).
+6. Confirm before running destructive operations (`delete_project`, `delete_track`, `ripple_delete_range`, `bounce_in_place` with `destination="replace"`, `delete_voice` with `unassign=true`).
+7. Inspect `diagnostic.png` after vocal renders and report pitch or timing drift plainly.
+
+## Core Workflow Examples
+
+### MCP (single-turn declarative pipeline)
+
+```json
+{
+  "steps": [
+    {"tool": "create_project", "args": {"title": "Night Breeze"}, "as": "proj", "select": ["id", "tracks[].id"]},
+    {"tool": "set_tempo_map", "args": {"project_id": "$proj.id", "bpm": 96}},
+    {"tool": "set_signature_map", "args": {"project_id": "$proj.id", "time_signature": "3/4"}},
+    {
+      "tool": "batch_add_notes",
+      "args": {
+        "project_id": "$proj.id",
+        "track_id": "$proj.tracks[0].id",
+        "notes": [
+          {"start": "1:1", "duration": "1/4", "pitch": "E4", "lyric": "风"},
+          {"duration": "1/8", "pitch": "G4", "lyric": "吹"},
+          {"rest": "1/8"},
+          {"duration": "1/2", "pitch": "A4", "lyric": "过"}
+        ]
+      }
+    },
+    {"tool": "validate_project", "args": {"project_id": "$proj.id"}}
+  ]
+}
 ```
 
-JSON arguments may be inline JSON or paths to JSON files. Use exact musical ticks. `ripple-delete-range` destructively cuts that musical interval across all tracks, truthfully splitting boundary vocal notes/audio clips and shifting downstream material; confirm the user wants destructive ripple editing before using it. Expression values are normalized 0–1 except `pitch_cents` (±600 cents). Breath intensity is 0–2 and timbre is `soft`, `natural`, or `strong`.
-
-## MCP reference
-
-Start locally:
+### CLI (progressive disclosure + musical units)
 
 ```bash
-bdf-mcp --transport stdio
-# or
-bdf-mcp --transport streamable-http --host 127.0.0.1 --port 8788
+bdf-tool --help
+bdf-tool project create --title "Night Breeze" --select id,tracks[].id
+bdf-tool project set-tempo --project-id <pid> --bpm 96
+bdf-tool vocal_notes notes-batch-add --project-id <pid> --track-id <tid> --notes @melody.json
+bdf-tool convert --project-id <pid> --positions 1:1,5:1 --pitches C4,F#4 --ruler
+bdf-tool vocal_synth render --project-id <pid> --track-id <tid>
+bdf-tool io_handoff export --project-id <pid> --fmt wav --output-path ./mix.wav
 ```
 
-Use tools with the same semantics as the CLI. Prefer many small atomic calls over ad-hoc JSON mutation so validation and SSE synchronization remain intact. Available editing tools include `batch_add_notes`, `update_note`, `delete_note`, `insert_melisma`, `ripple_delete_range`, `set_expression_lane`, `upsert_breath`, `delete_breath`, `upsert_audio_clip`, `process_clip`, `clip_vocal_to_midi`, `set_clip_bpm`, `delete_audio_clip`, `set_tempo_map`, `organize_project`, voice-library atoms (`list_voices`, `import_voice`, `trim_voice`, `rename_voice`, `delete_voice`) and local Unison-preset atoms (`list_unison_presets`, `save_unison_preset`, `apply_unison_preset_to_track`, `update_unison_preset`, `delete_unison_preset`), `assign_voice`, `set_mv_style`, `render_mv_still`, `edit_video_track`, `export_video`, `video_compose_music`, and `import_midi_project`, in addition to project/track/note creation, transposition, rendering, text2music instrumental generation, queued/running render cancellation (`cancel_render_job`), separation, conversion (including `pitch_shift`/`auto_shift` key modes), repaint, and export.
-Media-library atoms: `bdf-tool list-media`, `bdf-tool place-media-clip <project> <media_name> --start-ticks <ticks> [--track-id <id>]`, and `bdf-tool delete-media <media_name>`. Deletion is safe and fails while arrangement clips reference the media.
+## Error Recovery
+
+When `bdf_call` or grouped `bdf-tool` returns `ok: false`, read `did_you_mean`, `allowed_values`, `expected_fields`, and `hint.example` directly from the error payload and correct the call in one retry rather than guessing.

@@ -68,7 +68,7 @@ async def test_mcp_video_composer_sessions_are_readable_and_independently_creata
     env = os.environ.copy()
     env["BDF_STUDIO_DATA_DIR"] = str(data)
     env["BDF_STUDIO_CI_SYNTH_FIXTURE"] = "1"
-    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio"], env=env)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bdf_studio.mcp_server", "--transport", "stdio", "--legacy-tools"], env=env)
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
