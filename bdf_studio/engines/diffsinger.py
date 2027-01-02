@@ -389,10 +389,13 @@ class DiffSingerEngine:
         data_dir: Path | None = None,
         vram: VRAMManager | None = None,
         force_cpu: bool = False,
+        enable_worker_proxy: bool = True,
     ) -> None:
         self.library = library if library is not None else DiffSingerLibrary(data_dir=data_dir)
         self.vram = vram if vram is not None else vram_manager
         self.force_cpu = bool(force_cpu)
+        self.enable_worker_proxy = bool(enable_worker_proxy)
+        self._worker = None
         self._lock = threading.RLock()
         self._sessions: dict[str, _SessionCacheEntry] = {}
         self._predictor_cache: OrderedDict[str, tuple[list[int], np.ndarray]] = OrderedDict()
@@ -439,6 +442,8 @@ class DiffSingerEngine:
 
     def _has_gpu_sessions(self) -> bool:
         with self._lock:
+            if self._worker is not None and self._worker.is_alive():
+                return True
             return any(
                 entry.providers and entry.providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider", "ROCMExecutionProvider"}
                 for entry in self._sessions.values()
@@ -450,6 +455,7 @@ class DiffSingerEngine:
         cancellation: CancellationToken | None = None,
         *,
         timeout_s: float | None = None,
+        force_gpu: bool = False,
     ):
         depth = int(getattr(self._vram_local, "depth", 0))
         if depth > 0:
@@ -459,12 +465,14 @@ class DiffSingerEngine:
             finally:
                 self._vram_local.depth = depth
             return
-        providers = self._providers()
-        if (
-            not providers
-            or providers[0] not in {"CUDAExecutionProvider", "DmlExecutionProvider", "ROCMExecutionProvider"}
-            or not hasattr(self.vram, "acquire")
-        ):
+        uses_gpu = force_gpu
+        if not uses_gpu:
+            providers = self._providers()
+            uses_gpu = bool(
+                providers
+                and providers[0] in {"CUDAExecutionProvider", "DmlExecutionProvider", "ROCMExecutionProvider"}
+            )
+        if not uses_gpu or not hasattr(self.vram, "acquire"):
             self._vram_local.depth = 1
             try:
                 yield
@@ -488,8 +496,34 @@ class DiffSingerEngine:
             finally:
                 self._vram_local.depth = 0
 
+    def _uses_worker_proxy(self) -> bool:
+        if not self.enable_worker_proxy:
+            return False
+        from bdf_studio.engines.diffsinger_worker import should_use_diffsinger_worker
+
+        return should_use_diffsinger_worker(force_cpu=self.force_cpu)
+
+    def _get_worker(self):
+        with self._lock:
+            if self._worker is None:
+                from bdf_studio.engines.diffsinger_worker import DiffSingerWorkerManager
+
+                self._worker = DiffSingerWorkerManager(
+                    voicebanks_dir=self.library.voicebanks_dir,
+                    vocoders_dir=self.library.vocoders_dir,
+                )
+            return self._worker
+
+    def invalidate_worker_routing(self) -> None:
+        with self._lock:
+            worker = self._worker
+            self._worker = None
+        if worker is not None:
+            worker.unload()
+
     def shutdown(self) -> None:
         """Unload cached ONNX sessions and unregister this engine's VRAM eviction hook."""
+        self.invalidate_worker_routing()
         self.unload()
         if hasattr(self.vram, "unregister_eviction_hook"):
             if self._vram_method_accepts(self.vram.unregister_eviction_hook, "owner_id"):
@@ -916,9 +950,13 @@ class DiffSingerEngine:
         with self._lock:
             self._predictor_cache.clear()
             self._phrase_cache.clear()
+            worker = self._worker
+        if worker is not None:
+            worker.clear_caches()
 
     def unload(self) -> int:
         with self._lock:
+            worker = self._worker
             count = len(self._sessions)
             self._sessions.clear()
             self._predictor_cache.clear()
@@ -928,11 +966,55 @@ class DiffSingerEngine:
             self._fp32_fallback_models.clear()
             self._active_providers = ()
             self._probed_providers = None
+        if worker is not None:
+            count += worker.unload()
         if count:
             gc.collect()
         return count
 
     def status(self) -> dict[str, Any]:
+        if self._uses_worker_proxy():
+            worker = self._worker
+            if worker is not None:
+                remote = worker.status()
+                if remote is not None:
+                    remote["isolated_worker"] = True
+                    return remote
+            from bdf_studio.core.engine_env import probe_engine_env
+
+            env_ort = probe_engine_env().get("onnxruntime") or {}
+            env_providers = list(env_ort.get("providers") or [])
+            primary = (
+                "CUDAExecutionProvider"
+                if "CUDAExecutionProvider" in env_providers
+                else ("ROCMExecutionProvider" if "ROCMExecutionProvider" in env_providers else "CPUExecutionProvider")
+            )
+            pref = str(env_get("BDF_STUDIO_DIFFSINGER_PROVIDER", "auto") or "auto").strip().lower()
+            io_pref = str(env_get("BDF_STUDIO_DIFFSINGER_IO_BINDING", "auto") or "auto").strip().lower()
+            return {
+                "loaded_count": 0,
+                "loaded_models": [],
+                "session_hits": 0,
+                "predictor_cache_hits": 0,
+                "phrase_cache_hits": 0,
+                "renders_completed": 0,
+                "providers": [primary, "CPUExecutionProvider"] if primary != "CPUExecutionProvider" else ["CPUExecutionProvider"],
+                "active_provider": primary,
+                "available_providers": env_providers,
+                "gpu_accelerated": primary in {"CUDAExecutionProvider", "ROCMExecutionProvider"},
+                "cuda_gpu_detected": bool(query_cuda_visible_nvidia_gpu() is not None),
+                "onnxruntime_package_conflict": bool(env_ort.get("package_conflict")),
+                "cpu_fallback_warning": "",
+                "provider_preference": pref,
+                "precision": self._last_precision,
+                "precision_fallback": self._last_precision_fallback,
+                "io_binding": io_pref,
+                "intra_op_threads": self._intra_op_threads or max(2, min(8, (os.cpu_count() or 4) // 2)),
+                "last_fallback_reason": "",
+                "voicebanks": len(self.library.list_voicebanks()),
+                "vocoders": len(self.library.list_vocoders()),
+                "isolated_worker": True,
+            }
         with self._lock:
             providers = self._providers()
             if (
@@ -1835,6 +1917,15 @@ class DiffSingerEngine:
         """Run linguistic + dur + pitch ONNX predictors without running full acoustic diffusion."""
         if cancellation is not None and cancellation.cancelled:
             raise JobCancelled("cancelled before DiffSinger pitch prediction")
+        if self._uses_worker_proxy():
+            with self._acquire_vram(cancellation=cancellation, timeout_s=vram_timeout_s, force_gpu=True):
+                return self._get_worker().predict_pitch_and_duration(
+                    project,
+                    track,
+                    voicebank_id=voicebank_id,
+                    steps=steps,
+                    cancellation=cancellation,
+                )
         notes = track.active_vocal_notes()
         if not notes:
             raise ValueError("Track has no vocal notes to predict AI pitch")
@@ -2428,6 +2519,34 @@ class DiffSingerEngine:
             raise ValueError("Track has no active vocal notes to synthesize")
         if cancellation is not None and cancellation.cancelled:
             raise JobCancelled("cancelled before DiffSinger synthesis")
+        if self._uses_worker_proxy():
+            with self._acquire_vram(cancellation=cancellation, force_gpu=True):
+                raw = self._get_worker().synthesize(
+                    project,
+                    track,
+                    output_path,
+                    voicebank_id=voicebank_id,
+                    vocoder_id=vocoder_id,
+                    target_sample_rate=target_sample_rate,
+                    steps=steps,
+                    depth=depth,
+                    cancellation=cancellation,
+                    progress=progress,
+                    continuation_seed=continuation_seed,
+                )
+            return DiffSingerSynthesisResult(
+                audio=raw["audio"],
+                sample_rate=int(raw["sample_rate"]),
+                predicted_times=raw["predicted_times"],
+                predicted_f0_hz=raw["predicted_f0_hz"],
+                predicted_midi=raw["predicted_midi"],
+                phoneme_timings=list(raw.get("phoneme_timings") or []),
+                expression_mode=str(raw.get("expression_mode") or "post_render_dsp"),
+                neural_channels=list(raw.get("neural_channels") or []),
+                voicebank_id=str(raw.get("voicebank_id") or ""),
+                vocoder_id=str(raw.get("vocoder_id") or ""),
+                stage_timings_ms=dict(raw.get("stage_timings_ms") or {}),
+            )
 
         lang_hint = getattr(track, "diffsinger_language", "") or track.language
         vb = self.library.select_voicebank(

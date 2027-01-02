@@ -946,7 +946,30 @@ export interface RuntimeDiagnostics {
     fluidsynth_install?: string
     windows_msvc: string
   }
+  engine_env?: EngineEnvSummary
   warnings: string[]
+}
+
+export interface EngineEnvSummary {
+  mode: 'bundled' | 'source'
+  ai_root: string
+  default_ai_root: string
+  is_default_ai_root: boolean
+  previous_ai_root: string
+  previous_ai_root_has_files: boolean
+  has_installed_content: boolean
+  env_dir: string
+  external_dir: string
+  cache_dir: string
+  python_executable: string
+  isolated: boolean
+  installed: boolean
+  installed_profile: string
+  ready: boolean
+  abi_compatible: boolean
+  needs_upgrade: boolean
+  manifest: Record<string, any> | null
+  active_diffsinger_backend: string
 }
 
 export interface BootstrapInstallState {
@@ -963,6 +986,15 @@ export interface BootstrapInstallState {
   error: string | null
   logs: string[]
   restart_recommended: boolean
+  ai_root?: string
+  previous_ai_root?: string
+  previous_ai_root_has_files?: boolean
+  engine_env_dir?: string
+  external_dir?: string
+  isolated_engine_env?: boolean
+  installed_profile?: string
+  engine_abi_compatible?: boolean
+  needs_upgrade?: boolean
 }
 
 export type SubWindowKind = 'mixer' | 'video' | 'setup' | 'jobs'

@@ -403,6 +403,12 @@ jobs:
             Start-Sleep -Milliseconds 300
           }
           Start-Sleep -Seconds 2
+          $aiEnvSentinel = Join-Path $env:BDF_STUDIO_DATA_DIR "ai\envs\py312\sentinel.txt"
+          $aiExtSentinel = Join-Path $env:BDF_STUDIO_DATA_DIR "ai\external\SoulX-Singer\sentinel.txt"
+          New-Item -ItemType Directory -Path (Split-Path $aiEnvSentinel -Parent) -Force | Out-Null
+          New-Item -ItemType Directory -Path (Split-Path $aiExtSentinel -Parent) -Force | Out-Null
+          Set-Content -Path $aiEnvSentinel -Value "keep-env" -Encoding ASCII
+          Set-Content -Path $aiExtSentinel -Value "keep-model" -Encoding ASCII
           Write-Host "Running live silent overwrite-upgrade while bdf-studio.exe ($($appProc2.Id)) and python ($($pyProcs2.ProcessId -join ', ')) are active..."
           $upgrade = Start-Process -Wait -PassThru -FilePath $setupExe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CLOSEAPPLICATIONS","/FORCECLOSEAPPLICATIONS"
           if ($upgrade.ExitCode -ne 0) {
@@ -416,6 +422,12 @@ jobs:
           }
           if (-not (Test-Path $installed.FullName)) {
             throw "Expected $($installed.FullName) to exist after live overwrite-upgrade"
+          }
+          if (Test-Path (Join-Path $installed.DirectoryName "resources\runtime\app\data")) {
+            throw "Expected resources\runtime\app\data not to be bundled in installer"
+          }
+          if (-not (Test-Path $aiEnvSentinel) -or -not (Test-Path $aiExtSentinel)) {
+            throw "Expected persistent AI env and model sentinels to survive overwrite-upgrade"
           }
           Write-Host "Live overwrite-upgrade verified: exit code 0 with zero locked .pyd errors."
 
@@ -440,6 +452,9 @@ jobs:
           }
           if (-not (Test-Path $sideFile)) {
             throw "Expected user side-file $sideFile to survive uninstall"
+          }
+          if (-not (Test-Path $aiEnvSentinel) -or -not (Test-Path $aiExtSentinel)) {
+            throw "Expected silent uninstall without /CLEAN_ENGINES to preserve persistent AI files"
           }
           if (Test-Path "HKCU:\Software\Classes\.bdfproj") {
             throw "Expected empty .bdfproj registry key to be removed on uninstall"

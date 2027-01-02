@@ -14,8 +14,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
-import httpx
+try:
+    import httpx  # type: ignore
+except ImportError:
+    httpx = None  # type: ignore[assignment]
 
+from bdf_studio.core.engine_env import external_dir as _resolve_external_dir
 from bdf_studio.core.platform_utils import (
     find_git,
     is_windows,
@@ -35,7 +39,7 @@ def repo_root() -> Path:
 
 
 def external_dir() -> Path:
-    return repo_root() / "external"
+    return _resolve_external_dir()
 
 
 def _github_zip_urls(url: str) -> list[str]:
@@ -158,6 +162,10 @@ def _git_install_hint() -> str:
 
 
 def _download_github_zip(url: str, destination: Path) -> Path:
+    client_mod = httpx
+    if client_mod is None:
+        import httpx as client_mod
+
     candidates = _github_zip_urls(url)
     if not candidates:
         raise RuntimeError(f"Cannot fetch {url} without git installed. {_git_install_hint()}")
@@ -169,8 +177,8 @@ def _download_github_zip(url: str, destination: Path) -> Path:
     last_error: str = "no archive candidates succeeded"
 
     try:
-        timeout = httpx.Timeout(30.0, read=120.0)
-        with httpx.Client(follow_redirects=False, timeout=timeout) as client:
+        timeout = client_mod.Timeout(30.0, read=120.0)
+        with client_mod.Client(follow_redirects=False, timeout=timeout) as client:
             for candidate_url in candidates:
                 try:
                     current_url = _validate_github_download_url(candidate_url)

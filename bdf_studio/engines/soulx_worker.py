@@ -32,7 +32,6 @@ from bdf_studio.core.platform_utils import (
     is_windows,
     sanitize_windows_verbatim_runtime_paths,
     strip_windows_verbatim_prefix,
-    utf8_subprocess_env,
 )
 
 from .base import EngineUnavailable
@@ -88,6 +87,15 @@ def _release_torch_cache() -> None:
 def _probe_cuda_sm_major(device: str) -> tuple[bool, int | None]:
     if str(device or "").strip().lower() == "cpu":
         return False, None
+    from bdf_studio.core.engine_env import is_isolated_engine_python, probe_torch_device_capability
+
+    if is_isolated_engine_python():
+        major, is_rocm = probe_torch_device_capability()
+        if major is None:
+            return False, None
+        if is_rocm:
+            return True, major if major >= 11 else 7
+        return True, major
     try:
         import torch  # type: ignore
 
@@ -796,17 +804,13 @@ class SoulXWorkerManager:
     def _spawn_locked(self) -> subprocess.Popen:
         if self._on_start is not None:
             self._on_start()
-        repo_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
+        from bdf_studio.core.engine_env import engine_python_executable, engine_subprocess_env
+
         clean_repo = strip_windows_verbatim_prefix(str(self.repo.resolve()))
-        env = utf8_subprocess_env()
-        extra_paths = [clean_repo, repo_root]
-        existing = env.get("PYTHONPATH", "")
-        if existing:
-            extra_paths.extend(strip_windows_verbatim_prefix(part) for part in existing.split(os.pathsep) if part)
-        env["PYTHONPATH"] = os.pathsep.join(extra_paths)
+        env = engine_subprocess_env(extra_paths=(clean_repo,), include_cache_dirs=True)
         apply_rocm_subprocess_env(env)
 
-        cmd = [strip_windows_verbatim_prefix(sys.executable), "-m", "bdf_studio.engines.soulx_worker"]
+        cmd = [engine_python_executable(), "-m", "bdf_studio.engines.soulx_worker"]
         cwd = clean_repo if self.repo.is_dir() else None
         proc = subprocess.Popen(
             cmd,

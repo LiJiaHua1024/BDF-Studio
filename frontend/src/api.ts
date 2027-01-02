@@ -1,4 +1,4 @@
-import type { AudioClip, DiffSingerPredictedF0, DiffSingerVocoder, DiffSingerVoicebank, OpenCatalogItem, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
+import type { AudioClip, DiffSingerPredictedF0, DiffSingerVocoder, DiffSingerVoicebank, OpenCatalogItem, SoundPoolEntry, BootstrapInstallState, BuiltinProjectTemplate, DesktopCapabilities, DesktopExportResult, DesktopFileDialogPayload, DesktopFileDialogResult, EffectInstance, EngineEnvSummary, FlashAbcExport, FlashSessionEvent, FlashStatus, HandoffArtifact, HandoffSettings, HandoffStatus, PluginHostCapabilities, PluginScanResult, MidiClip, FxLibraryState, MediaFile, Note, Project, RenderJob, RuntimeDiagnostics, RuntimeLogTail, SmartMediaCollection, SmartMediaRule, SoulxWorkerStatus, SubWindowKind, SystemUpdateCheckState, Track, UnisonPreset, InstrumentUnisonPreset, PronunciationCandidate, PronunciationNotePayload, HarmonyGenerateOptions, VoiceLibraryState, VoiceProfile, WarpMarker } from './types'
 
 const RAW_ENCODE_URI_COMPONENT = globalThis.encodeURIComponent
 
@@ -357,6 +357,9 @@ export const api = {
     request<{ project: Project; track: Track; clip: AudioClip; media: MediaFile; separation_job: RenderJob | null }>(apiPath`/api/projects/${projectId}/flash/sessions/${encodeURIComponent(sessionId)}/import`, json({ method: 'POST', body: JSON.stringify(body) })),
   applyFxChain: (projectId: string, chainId: string, target: string) =>
     request<{ project: Project; effects: EffectInstance[] }>(apiPath`/api/projects/${projectId}/apply-fx-chain/${encodeURIComponent(chainId)}`, json({ method: 'POST', body: JSON.stringify({ target }) })),
+  systemEngineEnv: () => request<EngineEnvSummary>('/api/system/engine-env'),
+  updateSystemEngineEnv: (payload: { ai_root?: string; reset?: boolean }) =>
+    request<EngineEnvSummary>('/api/system/engine-env', json({ method: 'PUT', body: JSON.stringify(payload) })),
   systemInstallStatus: () => request<BootstrapInstallState>('/api/system/install/status'),
   startSystemInstall: (payload: { profile?: 'vocal' | 'full' | 'directml'; use_china_mirror?: boolean; install_deps?: boolean; hf_endpoint?: string; pypi_mirror?: string }) => request<BootstrapInstallState>('/api/system/install/start', json({ method: 'POST', body: JSON.stringify(payload) })),
   cancelSystemInstall: () => request<BootstrapInstallState>('/api/system/install/cancel', json({ method: 'POST', body: JSON.stringify({}) })),

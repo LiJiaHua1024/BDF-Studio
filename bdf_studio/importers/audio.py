@@ -5,7 +5,6 @@ import gc
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -254,6 +253,16 @@ def _whisper_cuda_would_be_used(device: str) -> bool:
         return True
     if normalized != "auto":
         return False
+    from bdf_studio.core.engine_env import is_isolated_engine_python, probe_engine_env
+    from bdf_studio.engines.vram import query_cuda_visible_nvidia_gpu
+
+    if is_isolated_engine_python():
+        info = probe_engine_env()
+        return (
+            query_cuda_visible_nvidia_gpu() is not None
+            and bool(info.get("modules", {}).get("ctranslate2"))
+            and not bool(info.get("ctranslate2_cuda_missing"))
+        )
     try:
         import ctranslate2  # type: ignore
 
@@ -270,11 +279,20 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[li
     short-lived child so explicit memory unloading can return the server process to its
     baseline. CPU transcription keeps the cheaper in-process cache.
     """
+    from bdf_studio.core.engine_env import (
+        engine_python_executable,
+        engine_subprocess_env,
+        is_isolated_engine_python,
+    )
+
     model_name = env_get("BDF_STUDIO_WHISPER_MODEL", "small")
     device = env_get("BDF_STUDIO_WHISPER_DEVICE", "auto")
     compute_type = env_get("BDF_STUDIO_WHISPER_COMPUTE_TYPE", "default")
     policy = env_get("BDF_STUDIO_WHISPER_SUBPROCESS", "auto").strip().lower()
-    if policy in {"0", "false", "no", "off"}:
+    force_isolated_env = is_isolated_engine_python()
+    if force_isolated_env:
+        isolated = True
+    elif policy in {"0", "false", "no", "off"}:
         isolated = False
     elif policy in {"1", "true", "yes", "on"}:
         isolated = True
@@ -285,7 +303,7 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[li
 
     with tempfile.TemporaryDirectory(prefix="bdf-studio-whisper-") as tmp:
         payload_path = Path(tmp) / "words.json"
-        env = os.environ.copy()
+        env = engine_subprocess_env(include_cache_dirs=True) if force_isolated_env else os.environ.copy()
         env.update(
             {
                 "BDF_STUDIO_WHISPER_MODEL": model_name,
@@ -295,7 +313,7 @@ def transcribe_lyric_words(audio_path: Path, language: str = "auto") -> tuple[li
             }
         )
         cmd = [
-            sys.executable,
+            engine_python_executable(),
             "-m",
             "bdf_studio.importers.audio",
             "--transcribe-words",

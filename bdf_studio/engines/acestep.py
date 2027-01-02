@@ -4,9 +4,7 @@ import inspect
 import json
 import logging
 import math
-import os
 import subprocess
-import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -22,7 +20,6 @@ from bdf_studio.core.platform_utils import (
     atomic_replace,
     env_get,
     strip_windows_verbatim_prefix,
-    utf8_subprocess_env,
 )
 
 from .acestep_worker import (
@@ -429,6 +426,13 @@ def uses_pre_ampere_cuda(device: str) -> bool:
     """Return whether an auto/CUDA request resolves to a pre-Ampere NVIDIA or pre-RDNA3 ROCm GPU."""
     if device not in {"auto", "cuda"}:
         return False
+    from bdf_studio.core.engine_env import is_isolated_engine_python, probe_torch_device_capability
+
+    if is_isolated_engine_python():
+        cap_major, is_rocm = probe_torch_device_capability()
+        if cap_major is None:
+            return False
+        return cap_major < 11 if is_rocm else cap_major < 8
     try:
         import torch
 
@@ -470,6 +474,7 @@ class ACEStepEngine:
         idle_timeout_s: float | None = None,
         warm_worker: bool | None = None,
     ):
+        self._explicit_repo = repo_path is not None
         self.repo = Path(strip_windows_verbatim_prefix((repo_path or acestep_repo_path()).resolve()))
         self.device = device
         self.vram = vram or vram_manager
@@ -572,6 +577,13 @@ class ACEStepEngine:
 
     def unload_worker(self) -> bool:
         return self._worker.unload()
+
+    def refresh_repo_from_env(self) -> None:
+        self._worker.unload()
+        if not self._explicit_repo:
+            new_repo = Path(strip_windows_verbatim_prefix(acestep_repo_path().resolve()))
+            self.repo = new_repo
+            self._worker.repo = new_repo
 
     def shutdown(self) -> None:
         self._worker.unload()
@@ -705,16 +717,13 @@ class ACEStepEngine:
                 except AceStepWorkerProtocolError as exc:
                     logger.warning("ACE-Step warm worker fallback to subprocess (%s)", exc)
                     self._worker.unload()
-            env = utf8_subprocess_env()
+            from bdf_studio.core.engine_env import engine_python_executable, engine_subprocess_env
+
             clean_repo = strip_windows_verbatim_prefix(self.repo)
             clean_checkpoints = strip_windows_verbatim_prefix(self.repo / "checkpoints")
-            clean_repo_root = strip_windows_verbatim_prefix(Path(__file__).resolve().parents[2])
-            compat_site = strip_windows_verbatim_prefix(Path(__file__).resolve().parents[1] / "_hf_compat_site")
-            clean_python = strip_windows_verbatim_prefix(sys.executable)
+            clean_python = engine_python_executable()
             clean_config_path = strip_windows_verbatim_prefix(config_path)
-            env["PYTHONPATH"] = os.pathsep.join(
-                part for part in (clean_repo, compat_site, clean_repo_root, env.get("PYTHONPATH", "")) if part
-            )
+            env = engine_subprocess_env(extra_paths=(clean_repo,), include_cache_dirs=True)
             env.setdefault("ACESTEP_CHECKPOINTS_DIR", clean_checkpoints)
             apply_rocm_subprocess_env(env)
             forced_dtype, _prec_label = resolve_acestep_precision(self.device, config.get("precision"))

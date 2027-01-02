@@ -350,10 +350,16 @@ class VRAMManager:
                     pass
             if not probed_dxgi:
                 try:
-                    import torch  # type: ignore
+                    import sys as _sys
 
-                    if torch.cuda.is_available():
-                        free, total = torch.cuda.mem_get_info()
+                    from bdf_studio.core.engine_env import is_isolated_engine_python
+
+                    torch_mod = _sys.modules.get("torch")
+                    if torch_mod is None and not is_isolated_engine_python():
+                        import torch as torch_mod  # type: ignore
+
+                    if torch_mod is not None and torch_mod.cuda.is_available():
+                        free, total = torch_mod.cuda.mem_get_info()
                         value = min(self.budget_gb, free / 1024**3)
                 except Exception:
                     pass
@@ -556,15 +562,14 @@ class VRAMManager:
 
     def _empty_cache(self) -> None:
         try:
-            import torch  # type: ignore
+            import sys as _sys
 
             # Engine models run in subprocesses, so cache cleanup is only meaningful if
-            # this orchestrator itself already initialized CUDA. Calling empty_cache()
-            # unconditionally would lazy-initialize a resident CUDA context in the parent
-            # and waste part of the 12GB budget it is meant to protect.
-            if torch.cuda.is_available() and torch.cuda.is_initialized():
-                torch.cuda.empty_cache()
-                torch.cuda.ipc_collect()
+            # this orchestrator itself already imported and initialized CUDA.
+            torch_mod = _sys.modules.get("torch")
+            if torch_mod is not None and torch_mod.cuda.is_available() and torch_mod.cuda.is_initialized():
+                torch_mod.cuda.empty_cache()
+                torch_mod.cuda.ipc_collect()
         except Exception:
             pass
 

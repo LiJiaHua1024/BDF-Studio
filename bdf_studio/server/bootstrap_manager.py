@@ -14,13 +14,25 @@ from typing import Any
 from urllib.parse import urlparse
 
 from bdf_studio.core.desktop_logging import redact_log_text
+from bdf_studio.core.engine_env import (
+    engine_cache_dir,
+    engine_env_summary,
+    engine_manifest_path,
+    engine_python_executable,
+    engine_subprocess_env,
+    ensure_engine_python_env,
+    external_dir,
+    get_engine_settings,
+    invalidate_engine_env_cache,
+    is_bundled_runtime,
+    probe_engine_env,
+)
 from bdf_studio.core.gpu_detection import AMD_WINDOWS_MIN_DRIVER, detect_primary_gpu
 from bdf_studio.core.platform_utils import (
     env_get,
     find_nvidia_smi,
     is_windows,
     sanitize_windows_verbatim_runtime_paths,
-    subprocess_no_window_kwargs,
     utf8_subprocess_env,
 )
 from bdf_studio.core.runtime_diagnostics import _redact_string_paths
@@ -97,11 +109,17 @@ class BootstrapInstallManager:
         repo_root: Path,
         event_bus: Any,
         *,
+        data_dir: Path | None = None,
         command_builder: Callable[..., list[str]] | None = None,
+        on_completed: Callable[[], None] | None = None,
+        redact_remote_paths: Callable[[], bool] | None = None,
     ) -> None:
         self.repo_root = Path(repo_root)
         self.event_bus = event_bus
+        self.data_dir = Path(data_dir) if data_dir is not None else None
         self._command_builder = command_builder
+        self._on_completed = on_completed
+        self._redact_remote_paths = redact_remote_paths
         self._lock = threading.RLock()
         self._process: subprocess.Popen[str] | None = None
         self._thread: threading.Thread | None = None
@@ -130,13 +148,22 @@ class BootstrapInstallManager:
         install_deps: bool,
         hf_endpoint: str,
         pypi_mirror: str,
+        target_python: str | None = None,
     ) -> list[str]:
         script_path = self.repo_root / "scripts" / "bootstrap_models.py"
         if not script_path.is_file():
             cwd_candidate = Path.cwd() / "scripts" / "bootstrap_models.py"
             if cwd_candidate.is_file():
                 script_path = cwd_candidate
+        bundled = is_bundled_runtime()
+        py_exe = target_python or (
+            engine_python_executable(self.data_dir)
+            if bundled and profile in {"vocal", "full"}
+            else sys.executable
+        )
         if profile == "directml":
+            # DirectML DiffSinger inference always runs in the host/bundled base runtime
+            # rather than the isolated CUDA/ROCm worker environment.
             cmd = [sys.executable, "-u", str(script_path), "--ensure-ort-dml"]
             resolved_pypi = pypi_mirror.strip() or (
                 "https://pypi.tuna.tsinghua.edu.cn/simple" if use_china_mirror else ""
@@ -145,12 +172,26 @@ class BootstrapInstallManager:
                 cmd.extend(["--pypi-mirror", resolved_pypi])
             return cmd
         cmd = [
-            sys.executable,
+            py_exe,
             "-u",
             str(script_path),
             "--profile",
             profile,
         ]
+        if bundled:
+            cmd.extend(
+                [
+                    "--app-root",
+                    str(self.repo_root),
+                    "--external-dir",
+                    str(external_dir(self.data_dir)),
+                    "--cache-dir",
+                    str(engine_cache_dir(self.data_dir)),
+                    "--manifest-path",
+                    str(engine_manifest_path(self.data_dir)),
+                    "--no-editable-self",
+                ]
+            )
         if install_deps:
             cmd.append("--install-deps")
         resolved_hf = hf_endpoint.strip() or ("https://hf-mirror.com" if use_china_mirror else "")
@@ -163,9 +204,15 @@ class BootstrapInstallManager:
             cmd.extend(["--pypi-mirror", resolved_pypi])
         return cmd
 
-    def status_dict(self) -> dict[str, Any]:
+    def is_running(self) -> bool:
         with self._lock:
-            return {
+            return self._status == "running" or (self._thread is not None and self._thread.is_alive())
+
+    def status_dict(self) -> dict[str, Any]:
+        env_info = engine_env_summary(data_dir=self.data_dir)
+        redact = bool(self._redact_remote_paths is not None and self._redact_remote_paths())
+        with self._lock:
+            payload = {
                 "id": self._id,
                 "status": self._status,
                 "profile": self._profile,
@@ -179,7 +226,21 @@ class BootstrapInstallManager:
                 "error": self._error,
                 "logs": list(self._logs),
                 "restart_recommended": self._restart_recommended,
+                "ai_root": env_info["ai_root"],
+                "previous_ai_root": env_info["previous_ai_root"],
+                "previous_ai_root_has_files": env_info["previous_ai_root_has_files"],
+                "engine_env_dir": env_info["env_dir"],
+                "external_dir": env_info["external_dir"],
+                "isolated_engine_env": env_info["isolated"],
+                "installed_profile": env_info["installed_profile"],
+                "engine_abi_compatible": env_info["abi_compatible"],
+                "needs_upgrade": env_info["needs_upgrade"],
             }
+        if redact:
+            for field in ("ai_root", "previous_ai_root", "engine_env_dir", "external_dir"):
+                if payload.get(field):
+                    payload[field] = "[redacted]"
+        return payload
 
     def _publish(self, *, force: bool = False) -> None:
         now = time.monotonic()
@@ -254,6 +315,11 @@ class BootstrapInstallManager:
         )
 
         builder = self._command_builder or self._default_command
+        prepare_isolated_env = (
+            self._command_builder is None
+            and is_bundled_runtime()
+            and normalized_profile in {"vocal", "full"}
+        )
         cmd = builder(
             profile=normalized_profile,
             use_china_mirror=bool(use_china_mirror),
@@ -261,7 +327,10 @@ class BootstrapInstallManager:
             hf_endpoint=normalized_hf,
             pypi_mirror=normalized_pypi,
         )
-        had_torch_before = importlib.util.find_spec("torch") is not None
+        if prepare_isolated_env:
+            had_torch_before = bool(probe_engine_env(data_dir=self.data_dir).get("torch", {}).get("installed"))
+        else:
+            had_torch_before = importlib.util.find_spec("torch") is not None
 
         start_error: Exception | None = None
         with self._lock:
@@ -286,7 +355,17 @@ class BootstrapInstallManager:
 
             thread = threading.Thread(
                 target=self._run_process,
-                args=(run_id, cmd, bool(install_deps), had_torch_before),
+                args=(
+                    run_id,
+                    cmd,
+                    bool(install_deps),
+                    had_torch_before,
+                    prepare_isolated_env,
+                    normalized_profile,
+                    bool(use_china_mirror),
+                    normalized_hf,
+                    normalized_pypi,
+                ),
                 daemon=True,
                 name=f"bdf-studio-bootstrap-{run_id}",
             )
@@ -313,8 +392,48 @@ class BootstrapInstallManager:
         cmd: list[str],
         install_deps: bool,
         had_torch_before: bool,
+        prepare_isolated_env: bool = False,
+        profile: str = "vocal",
+        use_china_mirror: bool = False,
+        hf_endpoint: str = "",
+        pypi_mirror: str = "",
     ) -> None:
-        env = utf8_subprocess_env()
+        if prepare_isolated_env:
+            with self._lock:
+                if self._id != run_id or self._cancel_requested:
+                    return
+                self._stage = "Preparing isolated Python environment..."
+            self._publish(force=True)
+            try:
+                isolated_py = ensure_engine_python_env(data_dir=self.data_dir)
+                cmd = self._default_command(
+                    profile=profile,
+                    use_china_mirror=use_china_mirror,
+                    install_deps=install_deps,
+                    hf_endpoint=hf_endpoint,
+                    pypi_mirror=pypi_mirror,
+                    target_python=str(isolated_py),
+                )
+            except Exception as exc:
+                with self._lock:
+                    if self._id == run_id:
+                        self._status = "failed"
+                        self._finished_at = time.time()
+                        self._error = _sanitize_installer_text(str(exc))
+                        self._stage = "Failed to prepare Python environment"
+                        self._append_log_locked(f"Isolated Python environment setup failed: {exc}")
+                self._publish(force=True)
+                return
+
+            with self._lock:
+                if self._id != run_id or self._cancel_requested:
+                    return
+
+        env = (
+            engine_subprocess_env(include_cache_dirs=True, data_dir=self.data_dir)
+            if is_bundled_runtime() and profile in {"vocal", "full"}
+            else utf8_subprocess_env()
+        )
         env["PYTHONUNBUFFERED"] = "1"
         for idx, item in enumerate(cmd):
             if str(item) == "--hf-endpoint" and idx + 1 < len(cmd):
@@ -345,12 +464,16 @@ class BootstrapInstallManager:
             return
 
         with self._lock:
-            if self._id == run_id:
+            is_stale = self._id != run_id
+            if not is_stale:
                 self._process = proc
-            cancel_now = self._cancel_requested
+            cancel_now = is_stale or self._cancel_requested
 
         if cancel_now:
             self._terminate_process(proc)
+            if is_stale:
+                self._close_process_pipes(proc)
+                return
 
         if proc.stdout is not None:
             try:
@@ -367,8 +490,17 @@ class BootstrapInstallManager:
 
         returncode = proc.wait()
         ort_warning = ""
-        if returncode == 0 and install_deps and find_nvidia_smi() is not None:
-            ort_warning = self._probe_ort_gpu_warning()
+        if returncode == 0:
+            invalidate_engine_env_cache()
+            if is_bundled_runtime():
+                get_engine_settings(self.data_dir)
+            if install_deps and find_nvidia_smi() is not None:
+                ort_warning = self._probe_ort_gpu_warning()
+            if self._on_completed is not None:
+                try:
+                    self._on_completed()
+                except Exception:
+                    pass
         with self._lock:
             if self._id != run_id:
                 return
@@ -384,7 +516,10 @@ class BootstrapInstallManager:
                 self._progress = 1.0
                 self._stage = "Installation complete"
                 self._error = None
-                self._restart_recommended = bool((install_deps and not had_torch_before) or self._profile == "directml")
+                self._restart_recommended = bool(
+                    self._profile == "directml"
+                    or (not is_bundled_runtime() and install_deps and not had_torch_before)
+                )
                 if ort_warning:
                     self._append_log_locked(ort_warning)
             else:
@@ -394,44 +529,13 @@ class BootstrapInstallManager:
                 self._error = _sanitize_installer_text(tail[-1]) if tail else f"Installer failed with exit code {returncode}"
         self._publish(force=True)
 
-    @staticmethod
-    def _probe_ort_gpu_warning() -> str:
-        probe = (
-            "import importlib.metadata, json\n"
-            "def has_d(n):\n"
-            "    try:\n"
-            "        importlib.metadata.version(n); return True\n"
-            "    except Exception:\n"
-            "        return False\n"
-            "p = []\n"
-            "try:\n"
-            "    import onnxruntime as o\n"
-            "    p = [str(x) for x in o.get_available_providers()]\n"
-            "except Exception:\n"
-            "    pass\n"
-            "print(json.dumps({'cpu': has_d('onnxruntime'), 'gpu': has_d('onnxruntime-gpu'), 'providers': p}))\n"
-        )
+    def _probe_ort_gpu_warning(self) -> str:
         try:
-            proc = subprocess.run(
-                [sys.executable, "-c", probe],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=utf8_subprocess_env(),
-                timeout=15,
-                check=False,
-                **subprocess_no_window_kwargs(),
-            )
-            if proc.returncode != 0 or not proc.stdout.strip():
-                return ""
-            import json
-
-            info = json.loads(proc.stdout.strip().splitlines()[-1])
+            info = probe_engine_env(force=True, data_dir=self.data_dir).get("onnxruntime") or {}
         except Exception:
             return ""
         providers = list(info.get("providers") or [])
-        if (info.get("cpu") and info.get("gpu")) or "CUDAExecutionProvider" not in providers:
+        if (info.get("has_cpu_dist") and info.get("has_gpu_dist")) or "CUDAExecutionProvider" not in providers:
             return (
                 "Warning: CPU onnxruntime is active or shadowing onnxruntime-gpu on this NVIDIA host; "
                 "run `python scripts/bootstrap_models.py --ensure-ort-gpu` to restore CUDAExecutionProvider."

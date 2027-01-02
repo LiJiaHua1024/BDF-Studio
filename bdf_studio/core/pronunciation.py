@@ -40,12 +40,13 @@ def _is_han_char(char: str) -> bool:
 @lru_cache(maxsize=1)
 def soulx_phoneset() -> frozenset[str]:
     """Load the live SoulX phoneset when available, with a pinned Apache-2.0 fallback."""
+    from bdf_studio.core.engine_env import external_dir
+
     candidates = []
     configured = env_get("BDF_STUDIO_SOULX_REPO")
     if configured:
         candidates.append(Path(configured).expanduser() / "soulxsinger/utils/phoneme/phone_set.json")
-    repo_root = Path(__file__).resolve().parents[2]
-    candidates.append(repo_root / "external" / "SoulX-Singer" / "soulxsinger/utils/phoneme/phone_set.json")
+    candidates.append(external_dir() / "SoulX-Singer" / "soulxsinger/utils/phoneme/phone_set.json")
     candidates.append(Path(__file__).resolve().parent.parent / "resources" / "soulx_phone_set.json")
     for path in candidates:
         try:
@@ -304,10 +305,11 @@ def _diffsinger_override_tokens(track, language: str, candidate: dict[str, Any])
 
     res = None
     try:
+        from bdf_studio.core.desktop_logging import default_data_dir
         from bdf_studio.core.diffsinger_library import DiffSingerLibrary
         from bdf_studio.engines.diffsinger_phonemes import load_voicebank_phoneme_resources
 
-        lib = DiffSingerLibrary()
+        lib = DiffSingerLibrary(data_dir=default_data_dir())
         vb_id = str(getattr(track, "diffsinger_voicebank_id", "") or "").strip()
         vb = lib.get_voicebank(vb_id) if vb_id else lib.select_voicebank()
         res = load_voicebank_phoneme_resources(vb)

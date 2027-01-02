@@ -4360,6 +4360,111 @@
   transition: width 0.25s ease;
 }
 
+.sys-engine-dir-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 2px 0;
+}
+
+.sys-engine-dir-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sys-engine-dir-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sys-engine-dir-top label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--bdf-text-secondary);
+}
+
+.sys-engine-dir-row {
+  display: flex;
+  gap: 6px;
+}
+
+.sys-engine-dir-row input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: 1px solid var(--bdf-input-border);
+  background: var(--bdf-input-bg);
+  color: var(--bdf-text-secondary);
+  font-family: var(--bdf-font-mono);
+  font-size: 11px;
+  outline: none;
+  cursor: default;
+}
+
+.sys-engine-dir-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--bdf-bg-control);
+  color: var(--bdf-text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sys-engine-dir-btn:hover:not(:disabled) {
+  background: var(--bdf-bg-control-hover);
+}
+
+.sys-engine-dir-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sys-engine-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--bdf-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.sys-engine-link-btn:hover:not(:disabled) {
+  color: var(--bdf-text-primary);
+}
+
+.sys-engine-link-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sys-engine-move-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11px;
+  color: #f5b942;
+  background: rgba(245, 158, 11, 0.16);
+  border-radius: 4px;
+  padding: 8px 9px;
+  line-height: 1.45;
+}
+
+.sys-engine-dir-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
 .sys-driver-warn-bar {
   display: flex;
   align-items: center;

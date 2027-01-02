@@ -1,9 +1,12 @@
 """Real local Piper neural speech synthesis adapter."""
 
+import argparse
 import importlib.util
+import json
 import math
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -12,6 +15,12 @@ import numpy as np
 import soundfile as sf
 
 from bdf_studio.core.audio import read_audio, true_peak_db
+from bdf_studio.core.engine_env import (
+    engine_python_executable,
+    engine_subprocess_env,
+    is_isolated_engine_python,
+    probe_engine_env,
+)
 from bdf_studio.core.platform_utils import atomic_replace, utf8_subprocess_env
 from bdf_studio.core.speech import parse_speech_script
 from bdf_studio.engines.downloader import ensure_huggingface_hub_compat
@@ -62,6 +71,13 @@ def _missing_piper_zh_dependencies() -> list[str]:
     return missing
 
 
+def _missing_piper_zh_dependencies_in_engine_env() -> list[str]:
+    if not is_isolated_engine_python():
+        return _missing_piper_zh_dependencies()
+    modules = probe_engine_env().get("modules") or {}
+    return [mod for mod in _PIPER_ZH_REQUIRED_MODULES if not bool(modules.get(mod))]
+
+
 class PiperSpeechEngine:
     """Synthesize speech with official open Piper ONNX voices downloaded without keys."""
 
@@ -101,6 +117,99 @@ class PiperSpeechEngine:
             lines = [ln.strip() for ln in raw_err.splitlines() if ln.strip() and not ln.strip().startswith(("File ", "Traceback"))]
             summary = redact_log_text(lines[-1])[:300] if lines else f"Piper voice '{voice_id}' download failed"
             raise RuntimeError(f"Piper voice '{voice_id}' download failed: {summary}")
+
+    def _should_delegate_zh_to_engine_env(self, voice_id: str) -> bool:
+        if not str(voice_id).startswith("zh_"):
+            return False
+        if not _missing_piper_zh_dependencies():
+            return False
+        if not is_isolated_engine_python():
+            return False
+        return not _missing_piper_zh_dependencies_in_engine_env()
+
+    def _synthesize_zh_isolated(
+        self,
+        voice_id: str,
+        text: str,
+        speed: float,
+        cancellation: CancellationToken | None = None,
+    ) -> tuple[np.ndarray, int]:
+        model = self.voices_root / f"{voice_id}.onnx"
+        config = self.voices_root / f"{voice_id}.onnx.json"
+        if not model.exists() or not config.exists():
+            self._download_voice(voice_id, cancellation)
+        if not model.exists() or not config.exists():
+            raise RuntimeError(f"Piper voice '{voice_id}' download did not produce model/config files")
+        with tempfile.TemporaryDirectory(prefix="bdf-studio-piper-zh-") as tmp:
+            req_path = Path(tmp) / "request.json"
+            out_wav = Path(tmp) / "turn.wav"
+            req_path.write_text(
+                json.dumps(
+                    {
+                        "voice_id": voice_id,
+                        "voices_root": str(self.voices_root),
+                        "text": text,
+                        "speed": float(speed),
+                        "output_wav": str(out_wav),
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            cmd = [
+                engine_python_executable(),
+                "-m",
+                "bdf_studio.engines.speech",
+                "--synthesize-json",
+                str(req_path),
+            ]
+            completed = run_cancellable(
+                cmd,
+                token=cancellation,
+                env=engine_subprocess_env(include_cache_dirs=True),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+            )
+            if completed.returncode != 0 or not out_wav.is_file():
+                from bdf_studio.core.desktop_logging import redact_log_text
+
+                detail = (completed.stderr or completed.stdout or "isolated Chinese speech synthesis failed").strip()[-500:]
+                raise RuntimeError(f"Piper Chinese speech synthesis failed: {redact_log_text(detail)}")
+            audio, sample_rate = read_audio(out_wav)
+            mono = np.asarray(audio, dtype=np.float32)
+            if mono.ndim > 1:
+                mono = mono.mean(axis=1)
+            return mono, int(sample_rate)
+
+    def _synthesize_turn_audio(
+        self,
+        voice_id: str,
+        text: str,
+        speed: float,
+        cancellation: CancellationToken | None = None,
+    ) -> tuple[np.ndarray, int]:
+        speed_val = float(speed)
+        if not math.isfinite(speed_val) or speed_val <= 0.0:
+            raise ValueError("speech speed must be a finite positive number")
+        if self._should_delegate_zh_to_engine_env(voice_id):
+            return self._synthesize_zh_isolated(voice_id, text, speed_val, cancellation)
+        from piper_tts import SynthesisConfig
+
+        voice = self._load_voice(voice_id, cancellation)
+        config = SynthesisConfig(length_scale=1.0 / speed_val, sentence_silence=0.16)
+        chunks = []
+        for chunk in voice.synthesize(text, config):
+            if cancellation is not None and cancellation.cancelled:
+                raise JobCancelled("render job cancelled")
+            chunks.append(chunk)
+        arrays = [np.asarray(chunk.audio_float_array, dtype=np.float32) for chunk in chunks if len(chunk.audio_float_array)]
+        if not arrays:
+            raise RuntimeError("Piper produced no audio for speech turn")
+        return np.concatenate(arrays), int(chunks[0].sample_rate)
 
     def _load_voice(self, voice_id: str, cancellation: CancellationToken | None = None):
         try:
@@ -142,7 +251,7 @@ class PiperSpeechEngine:
         if availability:
             raise RuntimeError(availability)
         try:
-            from piper_tts import SynthesisConfig
+            from piper_tts import SynthesisConfig  # noqa: F401
         except Exception as exc:
             raise RuntimeError(
                 "Piper speech runtime is missing; install BDF Studio dependencies including piper-tts"
@@ -158,21 +267,7 @@ class PiperSpeechEngine:
             for index, segment in enumerate(segments):
                 if cancellation is not None and cancellation.cancelled:
                     raise JobCancelled("render job cancelled")
-                speed_val = float(speed)
-                if not math.isfinite(speed_val) or speed_val <= 0.0:
-                    raise ValueError("speech speed must be a finite positive number")
-                voice = self._load_voice(segment.voice, cancellation)
-                config = SynthesisConfig(length_scale=1.0 / speed_val, sentence_silence=0.16)
-                chunks = []
-                for chunk in voice.synthesize(segment.text, config):
-                    if cancellation is not None and cancellation.cancelled:
-                        raise JobCancelled("render job cancelled")
-                    chunks.append(chunk)
-                arrays = [np.asarray(chunk.audio_float_array, dtype=np.float32) for chunk in chunks if len(chunk.audio_float_array)]
-                if not arrays:
-                    raise RuntimeError(f"Piper produced no audio for speaker turn {index + 1}")
-                samples = np.concatenate(arrays)
-                sample_rate = int(chunks[0].sample_rate)
+                samples, sample_rate = self._synthesize_turn_audio(segment.voice, segment.text, speed, cancellation)
                 if not np.isfinite(samples).all():
                     raise RuntimeError(f"Piper synthesized non-finite audio for speaker turn {index + 1}")
                 if not np.max(np.abs(samples)) > 1e-4:
@@ -228,7 +323,7 @@ class PiperSpeechEngine:
         if availability:
             raise RuntimeError(availability)
         try:
-            from piper_tts import SynthesisConfig
+            from piper_tts import SynthesisConfig  # noqa: F401
         except Exception as exc:
             raise RuntimeError(
                 "Piper speech runtime is missing; install BDF Studio dependencies including piper-tts"
@@ -236,18 +331,7 @@ class PiperSpeechEngine:
         speed_val = float(row.speed)
         if not math.isfinite(speed_val) or speed_val <= 0.0:
             raise ValueError("speech row speed must be a finite positive number")
-        voice = self._load_voice(row.voice, cancellation)
-        config = SynthesisConfig(length_scale=1.0 / speed_val, sentence_silence=0.16)
-        chunks = []
-        for chunk in voice.synthesize(row.text, config):
-            if cancellation is not None and cancellation.cancelled:
-                raise JobCancelled("render job cancelled")
-            chunks.append(chunk)
-        arrays = [np.asarray(chunk.audio_float_array, dtype=np.float32) for chunk in chunks if len(chunk.audio_float_array)]
-        if not arrays:
-            raise RuntimeError("Piper produced no audio for this speech row")
-        samples = np.concatenate(arrays)
-        sample_rate = int(chunks[0].sample_rate)
+        samples, sample_rate = self._synthesize_turn_audio(row.voice, row.text, speed_val, cancellation)
         if not np.isfinite(samples).all():
             raise RuntimeError("Piper synthesized non-finite audio for this speech row")
         if not np.max(np.abs(samples)) > 1e-4:
@@ -331,3 +415,24 @@ class PiperSpeechEngine:
         finally:
             for temporary in temporary_files:
                 temporary.unlink(missing_ok=True)
+
+
+def _speech_worker_main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Isolated Piper Chinese speech synthesis worker")
+    parser.add_argument("--synthesize-json", required=True, help="JSON payload describing one synthesis turn")
+    args = parser.parse_args(argv)
+    payload = json.loads(Path(args.synthesize_json).read_text(encoding="utf-8"))
+    engine = PiperSpeechEngine(Path(payload["voices_root"]))
+    samples, sample_rate = engine._synthesize_turn_audio(
+        str(payload["voice_id"]),
+        str(payload["text"]),
+        float(payload.get("speed", 1.0)),
+    )
+    out_wav = Path(payload["output_wav"])
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(str(out_wav), samples, int(sample_rate), subtype="PCM_24")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_speech_worker_main())

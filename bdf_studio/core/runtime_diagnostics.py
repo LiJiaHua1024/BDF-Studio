@@ -1,6 +1,7 @@
 """Runtime hardware, FFmpeg, and open-source model readiness diagnostics."""
 from __future__ import annotations
 
+import contextvars
 import copy
 import importlib.metadata
 import importlib.util
@@ -15,6 +16,17 @@ from pathlib import Path
 from typing import Any
 
 from bdf_studio.core.diffsinger_library import DiffSingerLibrary, is_vocoder_compatible
+from bdf_studio.core.engine_env import (
+    ENV_AI_ROOT,
+    ENV_EXTERNAL_DIR,
+    engine_env_summary,
+    is_bundled_runtime,
+    is_isolated_engine_python,
+    probe_engine_env,
+)
+from bdf_studio.core.engine_env import (
+    external_dir as resolve_external_dir,
+)
 from bdf_studio.core.gpu_detection import (
     detect_windows_non_nvidia_gpu,
     query_linux_rocm_gpu,
@@ -34,6 +46,10 @@ from bdf_studio.engines.vram import query_cuda_visible_nvidia_gpu, vram_manager
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DATA = Path(env_get("BDF_STUDIO_DATA_DIR", _ROOT / "data"))
+_ACTIVE_DIAGNOSTICS_DATA_DIR: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "bdf_studio_active_diagnostics_data_dir",
+    default=None,
+)
 
 
 def _has_nonempty_dir(path: Path) -> bool:
@@ -43,8 +59,17 @@ def _has_nonempty_dir(path: Path) -> bool:
         return False
 
 
-def _inspect_torch_metadata() -> dict[str, Any]:
+def _inspect_torch_metadata(data_dir: Path | None = None) -> dict[str, Any]:
     """Inspect installed PyTorch metadata without importing torch or initializing CUDA/ROCm."""
+    effective_data = data_dir if data_dir is not None else _ACTIVE_DIAGNOSTICS_DATA_DIR.get()
+    if is_isolated_engine_python(effective_data):
+        t_info = probe_engine_env(data_dir=effective_data).get("torch") or {}
+        return {
+            "torch_installed": bool(t_info.get("installed")),
+            "torch_version": t_info.get("version"),
+            "torch_cuda_version": t_info.get("cuda_version"),
+            "torch_hip_version": t_info.get("hip_version"),
+        }
     loaded = sys.modules.get("torch")
     if loaded is not None:
         version = getattr(loaded, "__version__", None)
@@ -206,6 +231,19 @@ def redact_runtime_diagnostics(payload: dict[str, Any]) -> dict[str, Any]:
                     "python ",
                     cmd,
                 )
+    eng_env = redacted.get("engine_env")
+    if isinstance(eng_env, dict):
+        for field in (
+            "ai_root",
+            "default_ai_root",
+            "previous_ai_root",
+            "env_dir",
+            "external_dir",
+            "cache_dir",
+            "python_executable",
+        ):
+            if eng_env.get(field):
+                eng_env[field] = "[redacted]"
     return _redact_value(redacted)
 
 
@@ -549,8 +587,12 @@ def _collect_windows_vc_redist_status(
     }
 
 
-def _missing_python_modules(modules: list[str]) -> list[str]:
-    """Return importable module names absent from the active Python environment."""
+def _missing_python_modules(modules: list[str], data_dir: Path | None = None) -> list[str]:
+    """Return importable module names absent from the active engine Python environment."""
+    effective_data = data_dir if data_dir is not None else _ACTIVE_DIAGNOSTICS_DATA_DIR.get()
+    if is_isolated_engine_python(effective_data):
+        env_modules = probe_engine_env(data_dir=effective_data).get("modules") or {}
+        return [module for module in modules if not bool(env_modules.get(module))]
     missing: list[str] = []
     for module in modules:
         try:
@@ -562,10 +604,13 @@ def _missing_python_modules(modules: list[str]) -> list[str]:
     return missing
 
 
-def _missing_faster_whisper_cuda_runtime() -> list[str]:
+def _missing_faster_whisper_cuda_runtime(data_dir: Path | None = None) -> list[str]:
     """Return CUDA 12 runtime packages needed by ctranslate2 GPU transcription."""
     if sys.platform != "linux" or platform.machine().lower() not in {"x86_64", "amd64"}:
         return []
+    effective_data = data_dir if data_dir is not None else _ACTIVE_DIAGNOSTICS_DATA_DIR.get()
+    if is_isolated_engine_python(effective_data):
+        return list(probe_engine_env(data_dir=effective_data).get("ctranslate2_cuda_missing") or [])
     return _missing_python_modules(["nvidia.cublas", "nvidia.cudnn"])
 
 
@@ -590,7 +635,12 @@ def _collect_models_status(
     *,
     rocm_windows: bool = False,
 ) -> list[dict[str, Any]]:
-    external = root / "external"
+    use_engine_external = bool(
+        is_bundled_runtime()
+        or str(env_get(ENV_EXTERNAL_DIR, "") or "").strip()
+        or str(env_get(ENV_AI_ROOT, "") or "").strip()
+    )
+    external = resolve_external_dir(data) if use_engine_external else (root / "external")
     soulx_env = (env_get("BDF_STUDIO_SOULX_REPO", "") or "").strip()
     soulx_dir = Path(soulx_env).expanduser().resolve() if soulx_env else (external / "SoulX-Singer")
     soulx_ckpt = soulx_dir / "pretrained_models/SoulX-Singer"
@@ -635,7 +685,7 @@ def _collect_models_status(
         "webrtcvad",
     ]
     preprocess_dependency_missing = _missing_python_modules(preprocess_required_modules)
-    if is_windows() and importlib.util.find_spec("nemo") is None and importlib.util.find_spec("faster_whisper") is None:
+    if is_windows() and _missing_python_modules(["nemo"]) and _missing_python_modules(["faster_whisper"]):
         preprocess_dependency_missing.append("nemo (or faster_whisper)")
     if preprocess_status == "ready" and preprocess_dependency_missing:
         preprocess_status = "partial"
@@ -697,8 +747,8 @@ def _collect_models_status(
     else:
         piper_detail = "piper-tts package is missing from the Python environment."
 
-    demucs_available = importlib.util.find_spec("demucs") is not None
-    faster_whisper_available = importlib.util.find_spec("faster_whisper") is not None
+    demucs_available = not _missing_python_modules(["demucs"])
+    faster_whisper_available = not _missing_python_modules(["faster_whisper"])
     faster_whisper_missing = [] if faster_whisper_available else ["faster_whisper"]
     faster_whisper_cuda_missing = (
         _missing_faster_whisper_cuda_runtime() if faster_whisper_available and cuda_capable else []
@@ -863,6 +913,13 @@ def _collect_diffsinger_status(
     directml_capable: bool = False,
 ) -> dict[str, Any]:
     ort_info = _inspect_ort_providers_lightweight()
+    if is_isolated_engine_python(data):
+        env_ort = probe_engine_env(data_dir=data).get("onnxruntime") or {}
+        env_providers = set(env_ort.get("providers") or [])
+        if not env_ort.get("package_conflict") and (
+            "CUDAExecutionProvider" in env_providers or "ROCMExecutionProvider" in env_providers
+        ):
+            ort_info = env_ort
     ort_warning = ""
     if cuda_capable and "CUDAExecutionProvider" not in ort_info["providers"]:
         if ort_info["package_conflict"]:
@@ -938,6 +995,20 @@ def collect_runtime_diagnostics(
     """Collect host, GPU, FFmpeg, memory, and model readiness diagnostics safely."""
     root = Path(repo_root) if repo_root is not None else _ROOT
     data = Path(data_dir) if data_dir is not None else _DATA
+
+    token = _ACTIVE_DIAGNOSTICS_DATA_DIR.set(data)
+    try:
+        return _collect_runtime_diagnostics_impl(root, data, remote_mode=remote_mode)
+    finally:
+        _ACTIVE_DIAGNOSTICS_DATA_DIR.reset(token)
+
+
+def _collect_runtime_diagnostics_impl(
+    root: Path,
+    data: Path,
+    *,
+    remote_mode: bool | None = None,
+) -> dict[str, Any]:
 
     gpu = _collect_gpu_status()
     memory = _collect_memory_status()
@@ -1033,6 +1104,10 @@ def collect_runtime_diagnostics(
     )
     if diffsinger_status.get("warning"):
         warnings.append(str(diffsinger_status["warning"]))
+    engine_env_info = engine_env_summary(
+        data_dir=data,
+        active_diffsinger_backend=str(diffsinger_status.get("active_backend") or ""),
+    )
 
     result = {
         "overall_status": overall_status,
@@ -1045,6 +1120,7 @@ def collect_runtime_diagnostics(
             "python_version": platform.python_version(),
             "python_executable": py_exe,
         },
+        "engine_env": engine_env_info,
         "gpu": gpu,
         "memory": memory,
         "ffmpeg": ffmpeg,

@@ -407,7 +407,27 @@ voice_library = VoiceLibrary(VOICES)
 instrument_library = InstrumentLibrary(INSTRUMENTS)
 template_library = LocalTemplateLibrary(TEMPLATES, TEMPLATE_INSTANCES, projects_root=PROJECTS)
 sample_library = LocalSampleLibrary(SAMPLES, projects_dir=PROJECTS)
-bootstrap_manager = BootstrapInstallManager(ROOT, event_bus)
+def _refresh_engines_after_env_change() -> None:
+    render_service.diffsinger_engine.invalidate_worker_routing()
+    if hasattr(render_service.vocal_engine, "refresh_repo_from_env"):
+        render_service.vocal_engine.refresh_repo_from_env()
+    if hasattr(render_service.music_engine, "refresh_repo_from_env"):
+        render_service.music_engine.refresh_repo_from_env()
+    try:
+        from bdf_studio.core.pronunciation import soulx_phoneset
+
+        soulx_phoneset.cache_clear()
+    except Exception:
+        pass
+
+
+bootstrap_manager = BootstrapInstallManager(
+    ROOT,
+    event_bus,
+    data_dir=DATA,
+    on_completed=_refresh_engines_after_env_change,
+    redact_remote_paths=lambda: is_remote_mode(),
+)
 update_checker = GitHubUpdateChecker(data_dir=DATA, event_bus=event_bus)
 _desktop_window_manager: Any = None
 _API_TOKEN_OVERRIDE: str | None = None
@@ -1162,6 +1182,11 @@ class SystemInstallStartRequest(StrictRequestModel):
     install_deps: bool = True
     hf_endpoint: str = ""
     pypi_mirror: str = ""
+
+
+class SystemEngineEnvUpdateRequest(StrictRequestModel):
+    ai_root: str = ""
+    reset: bool = False
 
 
 class DesktopWindowOpenRequest(StrictRequestModel):
@@ -2313,6 +2338,63 @@ def system_soulx_worker_unload() -> dict[str, Any]:
         "unloaded": bool(unloaded or evicted),
         "status": _soulx_worker_status_payload(),
     }
+
+
+@app.get("/api/system/engine-env")
+def system_engine_env_status() -> dict[str, Any]:
+    from bdf_studio.core.engine_env import engine_env_summary
+
+    summary = engine_env_summary(data_dir=DATA)
+    if is_remote_mode():
+        for field in (
+            "ai_root",
+            "default_ai_root",
+            "previous_ai_root",
+            "env_dir",
+            "external_dir",
+            "cache_dir",
+            "python_executable",
+        ):
+            if summary.get(field):
+                summary[field] = "[redacted]"
+    return summary
+
+
+@app.put("/api/system/engine-env")
+def system_engine_env_update(request: SystemEngineEnvUpdateRequest) -> dict[str, Any]:
+    from bdf_studio.core.engine_env import (
+        engine_env_summary,
+        is_bundled_runtime,
+        update_ai_root_setting,
+    )
+
+    if is_remote_mode():
+        raise HTTPException(
+            403,
+            "changing local engine storage directory is disabled in remote mode",
+        )
+    if not is_bundled_runtime():
+        raise HTTPException(
+            409,
+            "custom AI directory setting is only available in packaged desktop mode",
+        )
+    if bootstrap_manager.is_running():
+        raise HTTPException(
+            409,
+            "cannot change engine storage directory while an installation is in progress",
+        )
+    try:
+        update_ai_root_setting(
+            request.ai_root,
+            data_dir=DATA,
+            reset=bool(request.reset),
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(422, f"unable to update engine directory: {exc}") from exc
+    _refresh_engines_after_env_change()
+    return engine_env_summary(data_dir=DATA, force_probe=True)
 
 
 @app.get("/api/system/install/status")

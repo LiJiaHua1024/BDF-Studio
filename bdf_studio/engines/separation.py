@@ -5,11 +5,16 @@ import importlib.util
 import inspect
 import math
 import subprocess
-import sys
 from pathlib import Path
 
 import soundfile as sf
 
+from bdf_studio.core.engine_env import (
+    engine_python_executable,
+    engine_subprocess_env,
+    is_isolated_engine_python,
+    probe_engine_env,
+)
 from bdf_studio.core.platform_utils import atomic_copy_file, env_get, utf8_subprocess_env
 from bdf_studio.engines.base import EngineUnavailable
 from bdf_studio.engines.processes import CancellationToken, run_cancellable
@@ -81,7 +86,12 @@ class DemucsStemSeparator:
         *,
         timeout_s: float | None = None,
     ) -> tuple[Path, Path]:
-        if importlib.util.find_spec("demucs") is None:
+        demucs_available = (
+            bool(probe_engine_env().get("modules", {}).get("demucs"))
+            if is_isolated_engine_python()
+            else (importlib.util.find_spec("demucs") is not None)
+        )
+        if not demucs_available:
             raise EngineUnavailable(
                 "Demucs is not installed. Install BDF Studio GPU extras (`pip install -e .[gpu]`) "
                 "or `pip install demucs` on the local machine; no API key is required."
@@ -90,7 +100,7 @@ class DemucsStemSeparator:
             raise ValueError(f"source audio does not exist: {source_audio}")
         output_dir.mkdir(parents=True, exist_ok=True)
         command = [
-            sys.executable,
+            engine_python_executable(),
             "-m",
             "demucs",
             "-n",
@@ -113,7 +123,7 @@ class DemucsStemSeparator:
                 result = run_cancellable(
                     command,
                     cancellation,
-                    env=utf8_subprocess_env(),
+                    env=engine_subprocess_env(include_cache_dirs=True) if is_isolated_engine_python() else utf8_subprocess_env(),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,

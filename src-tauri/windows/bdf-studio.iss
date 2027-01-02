@@ -81,6 +81,8 @@ chinesesimplified.StoppingProcesses=正在关闭正在运行的 BDF Studio 进�
 english.StoppingProcesses=Stopping running BDF Studio processes...
 chinesesimplified.CleaningOldRuntime=正在清理旧版运行时文件...
 english.CleaningOldRuntime=Cleaning up previous runtime files...
+chinesesimplified.UninstallAiPrompt=是否同时删除已下载的模型与依赖？%n%n选择“是”将删除独立运行环境以及 SoulX、ACE-Step 模型文件；工程、音频和 DiffSinger 声库会保留。%n选择“否”将保留上述文件，重新安装后可直接使用。
+english.UninstallAiPrompt=Delete downloaded models and dependencies as well?%n%nChoose Yes to remove the isolated Python environment and SoulX/ACE-Step model files; projects, rendered audio, and DiffSinger voicebanks will be kept.%nChoose No to keep them for immediate reuse after reinstalling.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -93,6 +95,7 @@ Source: "stop-processes.ps1"; Flags: dontcopy noencryption
 Source: "{#MyMainExe}"; DestDir: "{app}"; DestName: "bdf-studio.exe"; Flags: ignoreversion solidbreak
 Source: "{#MyRuntimeDir}\*"; DestDir: "{app}\resources\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "stop-processes.ps1"; DestDir: "{app}\resources"; Flags: ignoreversion
+Source: "cleanup-ai-root.ps1"; DestDir: "{app}\resources"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\BDF Studio"; Filename: "{app}\bdf-studio.exe"
@@ -1138,10 +1141,34 @@ begin
   end;
 end;
 
+function RunAiRootCleanupScript(const ScriptPath, Action: string): Integer;
+var
+  Params: string;
+  ExecOk: Boolean;
+begin
+  Result := 0;
+  if (ScriptPath = '') or (not FileExists(ScriptPath)) then
+    Exit;
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptPath + '" -Action ' + Action;
+  ExecOk := Exec(
+    ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    Params,
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    Result
+  );
+  if not ExecOk then
+    Result := 0;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   InstalledScript: string;
   TempScript: string;
+  InstalledCleanup: string;
+  TempCleanup: string;
+  HasAiData: Boolean;
 begin
   if CurUninstallStep = usUninstall then
   begin
@@ -1154,6 +1181,10 @@ begin
       else
         StopBdfProcesses(ExpandConstant('{app}'), InstalledScript);
     end;
+    InstalledCleanup := ExpandConstant('{app}\resources\cleanup-ai-root.ps1');
+    TempCleanup := ExpandConstant('{tmp}\bdf-cleanup-ai-root.ps1');
+    if FileExists(InstalledCleanup) then
+      CopyFile(InstalledCleanup, TempCleanup, False);
     CleanupStagedOldRuntimes(ExpandConstant('{app}\resources'), not UninstallSilent);
   end
   else if CurUninstallStep = usPostUninstall then
@@ -1161,5 +1192,22 @@ begin
     UnassociateExtension('bdfproj', 'BDFStudio.Project');
     UnassociateExtension('ustx', 'BDFStudio.OpenUtauProject');
     UnassociateExtension('svp', 'BDFStudio.SynthVProject');
+
+    TempCleanup := ExpandConstant('{tmp}\bdf-cleanup-ai-root.ps1');
+    if FileExists(TempCleanup) then
+    begin
+      if UninstallSilent then
+      begin
+        if HasCmdSwitch('/CLEAN_ENGINES') then
+          RunAiRootCleanupScript(TempCleanup, 'clean');
+      end
+      else
+      begin
+        HasAiData := RunAiRootCleanupScript(TempCleanup, 'check') = 10;
+        if HasAiData and (MsgBox(CustomMessage('UninstallAiPrompt'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+          RunAiRootCleanupScript(TempCleanup, 'clean');
+      end;
+      DeleteFile(TempCleanup);
+    end;
   end;
 end;

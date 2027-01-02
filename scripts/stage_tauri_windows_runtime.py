@@ -180,18 +180,23 @@ def stage_runtime() -> None:
     verify_env = dict(env)
     verify_env["BDF_STUDIO_FRONTEND_DIST"] = str(app_dir / "frontend" / "dist")
     verify_env["BDF_STUDIO_DESKTOP_SHELL"] = "tauri"
-    subprocess.run(
-        [
-            str(py_exe),
-            "-c",
-            "import fastapi, uvicorn, numpy, scipy, soundfile, onnxruntime as ort, bdf_studio.server.app; "
-            "assert 'DmlExecutionProvider' in ort.get_available_providers(), ort.get_available_providers(); "
-            "print('STAGED_RUNTIME_OK')",
-        ],
-        cwd=str(app_dir),
-        env=verify_env,
-        check=True,
-    )
+    with tempfile.TemporaryDirectory(prefix="bdf-stage-verify-") as verify_data_dir:
+        verify_env["BDF_STUDIO_DATA_DIR"] = verify_data_dir
+        subprocess.run(
+            [
+                str(py_exe),
+                "-c",
+                "import pip, fastapi, uvicorn, numpy, scipy, soundfile, librosa, pyloudnorm, "
+                "onnxruntime as ort, bdf_studio.server.app; "
+                "assert 'DmlExecutionProvider' in ort.get_available_providers(), ort.get_available_providers(); "
+                "print('STAGED_RUNTIME_OK')",
+            ],
+            cwd=str(app_dir),
+            env=verify_env,
+            check=True,
+        )
+    if (app_dir / "data").exists():
+        raise RuntimeError(f"Unexpected runtime app/data directory staged at {app_dir / 'data'}")
     print(f"[stage] Windows Tauri runtime staged cleanly at {RUNTIME_DIR}")
 
 

@@ -9,7 +9,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import uuid
 from collections.abc import Sequence
@@ -43,7 +42,6 @@ from bdf_studio.core.platform_utils import (
     env_get,
     strip_windows_verbatim_prefix,
     subprocess_no_window_kwargs,
-    utf8_subprocess_env,
 )
 from bdf_studio.core.timing import validate_absolute_beat_anchor
 
@@ -84,14 +82,9 @@ def _summarize_subprocess_failure(output: str, label: str, returncode: int) -> s
 
 
 def _soulx_subprocess_env(repo: Path) -> dict[str, str]:
-    env = utf8_subprocess_env()
-    repo_root = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[2]))
-    compat_site = strip_windows_verbatim_prefix(str(Path(__file__).resolve().parents[1] / "_hf_compat_site"))
-    existing_pp = env.get("PYTHONPATH", "")
-    parts = [str(repo), compat_site, repo_root]
-    if existing_pp:
-        parts.append(existing_pp)
-    env["PYTHONPATH"] = os.pathsep.join(parts)
+    from bdf_studio.core.engine_env import engine_subprocess_env
+
+    env = engine_subprocess_env(extra_paths=(repo,), include_cache_dirs=True)
     return apply_rocm_subprocess_env(env)
 
 
@@ -230,7 +223,9 @@ def _clean_path(path: Path | str) -> Path:
 
 
 def _clean_python_executable() -> str:
-    return strip_windows_verbatim_prefix(sys.executable)
+    from bdf_studio.core.engine_env import engine_python_executable
+
+    return engine_python_executable()
 
 
 def soulx_repo_path() -> Path:
@@ -939,6 +934,7 @@ class SoulXSingerEngine:
         warm_worker: bool | None = None,
         idle_timeout_s: float | None = None,
     ):
+        self._explicit_repo = repo_path is not None
         self.repo = _clean_path(repo_path or soulx_repo_path())
         self.device = device
         self.vram = vram or vram_manager
@@ -1008,6 +1004,13 @@ class SoulXSingerEngine:
     def _evict_if_mode(self, mode: str) -> None:
         if self._worker.current_mode in {mode, None}:
             self._worker.unload()
+
+    def refresh_repo_from_env(self) -> None:
+        self._worker.unload()
+        if not self._explicit_repo:
+            new_repo = _clean_path(soulx_repo_path())
+            self.repo = new_repo
+            self._worker.repo = new_repo
 
     def _should_use_warm_worker(self) -> bool:
         raw_env = env_get("BDF_STUDIO_SOULX_WARM_WORKER", "").strip().lower()

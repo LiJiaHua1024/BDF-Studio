@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Cpu, Download, FileText, FolderOpen, RefreshCw, Square, Terminal, Zap } from 'lucide-react'
 import { api } from '../api'
 import { copyTextToClipboard } from '../clipboard'
+import { isTauriDesktop, openDesktopFolderDialog, revealDesktopPath } from '../desktopBridge'
 import { subscribeServerEvent, subscribeServerReconnect } from '../eventStream'
 import { safeStorageGet, safeStorageSet } from '../safeStorage'
 import { CHINA_MIRROR_STORAGE_KEY, extractSystemUpdateState, hasExplicitChinaMirrorPref, parseSystemUpdateEventData, readUseChinaMirrorPref } from '../updateEvents'
@@ -62,6 +63,8 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const [localInstall, setLocalInstall] = useState<BootstrapInstallState | null>(null)
   const [installActionError, setInstallActionError] = useState('')
   const [startingProfile, setStartingProfile] = useState<'vocal' | 'full' | 'directml' | null>(null)
+  const [engineDirBusy, setEngineDirBusy] = useState(false)
+  const [engineDirError, setEngineDirError] = useState('')
   const [runtimeLog, setRuntimeLog] = useState<RuntimeLogTail | null>(null)
   const [runtimeLogOpen, setRuntimeLogOpen] = useState(false)
   const [runtimeLogLoading, setRuntimeLogLoading] = useState(false)
@@ -642,6 +645,62 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
     }
   }
 
+  const chooseEngineRootFolder = async () => {
+    const currentRoot = data?.engine_env?.ai_root || ''
+    setEngineDirError('')
+    setEngineDirBusy(true)
+    try {
+      const picked = await openDesktopFolderDialog({ directory: currentRoot || undefined })
+      if (!picked || !picked.ok || picked.canceled || !picked.paths?.length) return
+      const next = await api.updateSystemEngineEnv({ ai_root: picked.paths[0] })
+      if (mountedRef.current) {
+        setData(prev => (prev ? { ...prev, engine_env: next } : prev))
+        void refresh()
+        if (!props.installState) {
+          const seq = ++localInstallSeqRef.current
+          void api.systemInstallStatus().then(status => {
+            if (mountedRef.current && localInstallSeqRef.current === seq) setLocalInstall(status)
+          }).catch(() => {})
+        }
+      }
+    } catch (err: any) {
+      if (mountedRef.current) setEngineDirError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (mountedRef.current) setEngineDirBusy(false)
+    }
+  }
+
+  const resetEngineRootFolder = async () => {
+    setEngineDirError('')
+    setEngineDirBusy(true)
+    try {
+      const next = await api.updateSystemEngineEnv({ reset: true })
+      if (mountedRef.current) {
+        setData(prev => (prev ? { ...prev, engine_env: next } : prev))
+        void refresh()
+        if (!props.installState) {
+          const seq = ++localInstallSeqRef.current
+          void api.systemInstallStatus().then(status => {
+            if (mountedRef.current && localInstallSeqRef.current === seq) setLocalInstall(status)
+          }).catch(() => {})
+        }
+      }
+    } catch (err: any) {
+      if (mountedRef.current) setEngineDirError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (mountedRef.current) setEngineDirBusy(false)
+    }
+  }
+
+  const openEngineFolder = async (folderPath: string) => {
+    if (!folderPath) return
+    setEngineDirError('')
+    const res = await revealDesktopPath(folderPath)
+    if (res && !res.ok && mountedRef.current) {
+      setEngineDirError(res.error || t('Unable to open folder'))
+    }
+  }
+
   const loadRuntimeLog = async () => {
     setRuntimeLogLoading(true)
     setRuntimeLogError('')
@@ -708,6 +767,12 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
   const diffsingerReady = Boolean(data?.diffsinger?.ready)
   const vocalReady = Boolean(soulxReady || diffsingerReady)
   const musicReady = Boolean(data?.models.find(m => m.id === 'acestep_15')?.status === 'ready')
+  const engineEnv = data?.engine_env
+  const engineNeedsUpgrade = Boolean(engineEnv?.needs_upgrade)
+  const engineInstalledProfile = (engineEnv?.installed_profile || '').toLowerCase()
+  const showEngineDirControls = Boolean(isTauriDesktop() && engineEnv?.mode === 'bundled')
+  const showFullSuiteButton = !engineNeedsUpgrade || engineInstalledProfile !== 'full'
+  const upgradeTargetProfile: 'vocal' | 'full' = engineInstalledProfile === 'full' ? 'full' : 'vocal'
   const gpuVendor = data?.gpu?.vendor ?? null
   const isAmdDriverOutdated = Boolean(gpuVendor === 'amd' && data?.gpu?.rocm_supported && data?.gpu?.driver_ok === false)
   const isLegacyNonComputeGpu = Boolean(data?.gpu?.name && gpuVendor && gpuVendor !== 'nvidia' && data?.gpu?.compute_supported === false)
@@ -974,10 +1039,12 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
           <>
             <div className="sys-install-head">
               <strong>{t('One-Click AI Engine Installer')}</strong>
-              {vocalReady && musicReady ? (
+              {engineNeedsUpgrade ? (
+                <span className="sys-diag-status-chip is-partial">{t('Engine Update Pending')}</span>
+              ) : vocalReady && musicReady ? (
                 <span className="sys-diag-status-chip is-ready">{t('Full Suite Ready')}</span>
               ) : vocalReady ? (
-                <span className="sys-diag-status-chip is-ready">{t('Vocal Engine Ready')}</span>
+                <span className="sys-diag-status-chip is-ready">{t('Engine Ready')}</span>
               ) : null}
             </div>
             {isAmdDriverOutdated && (
@@ -1003,22 +1070,81 @@ export default function SystemDiagnosticsPanel(props: Props = {}) {
                 type="button"
                 className="sys-install-btn is-primary"
                 disabled={installRunning || startingProfile !== null || isAmdDriverOutdated}
-                onClick={() => void startInstall('vocal')}
+                onClick={() => void startInstall(engineNeedsUpgrade ? upgradeTargetProfile : 'vocal')}
               >
                 <Download size={12} aria-hidden="true" />
-                <span>{t('Install Vocal Engine (Fast)')}</span>
-                <small>{t('DiffSinger / SoulX vocal runtime')}</small>
+                <span>{engineNeedsUpgrade ? t('Update AI Engine Environment') : t('Install Vocal Engine (Fast)')}</span>
+                <small>
+                  {engineNeedsUpgrade
+                    ? t('Updates dependencies only; keeps existing models')
+                    : t('DiffSinger / SoulX vocal runtime')}
+                </small>
               </button>
-              <button
-                type="button"
-                className="sys-install-btn"
-                disabled={installRunning || startingProfile !== null || isAmdDriverOutdated}
-                onClick={() => void startInstall('full')}
-              >
-                <Download size={12} aria-hidden="true" />
-                <span>{t('Install Full AI Suite')}</span>
-                <small>{t('Vocal + ACE-Step 1.5 music (~12 GB+)')}</small>
-              </button>
+              {showFullSuiteButton && (
+                <button
+                  type="button"
+                  className="sys-install-btn"
+                  disabled={installRunning || startingProfile !== null || isAmdDriverOutdated}
+                  onClick={() => void startInstall('full')}
+                >
+                  <Download size={12} aria-hidden="true" />
+                  <span>{t('Install Full AI Suite')}</span>
+                  <small>{t('Vocal + ACE-Step 1.5 music (~12 GB+)')}</small>
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {showEngineDirControls && engineEnv && (
+          <>
+            <div className="sys-engine-dir-divider" />
+            <div className="sys-engine-dir-field">
+              <div className="sys-engine-dir-top">
+                <label htmlFor="bdf-engine-ai-root">{t('Models & Dependencies Folder')}</label>
+                <button
+                  type="button"
+                  className="sys-engine-link-btn"
+                  disabled={engineDirBusy || !engineEnv.ai_root}
+                  onClick={() => void openEngineFolder(engineEnv.ai_root)}
+                >
+                  {t('Open Folder')}
+                </button>
+              </div>
+              <div className="sys-engine-dir-row">
+                <input id="bdf-engine-ai-root" type="text" readOnly value={engineEnv.ai_root} />
+                <button
+                  type="button"
+                  className="sys-engine-dir-btn"
+                  disabled={engineDirBusy || installRunning}
+                  onClick={() => void chooseEngineRootFolder()}
+                >
+                  {t('Choose Folder')}
+                </button>
+              </div>
+              {engineEnv.previous_ai_root_has_files && engineEnv.previous_ai_root && (
+                <div className="sys-engine-move-notice" role="status">
+                  <span>{t('No models or dependencies found in the new folder. Move files from the previous folder or reinstall.')}</span>
+                  <button
+                    type="button"
+                    className="sys-engine-link-btn"
+                    onClick={() => void openEngineFolder(engineEnv.previous_ai_root)}
+                  >
+                    {t('Open Previous Folder')}
+                  </button>
+                </div>
+              )}
+              {engineDirError && <div className="error-banner">{engineDirError}</div>}
+              <div className="sys-engine-dir-footer">
+                <button
+                  type="button"
+                  className="sys-engine-link-btn"
+                  disabled={engineDirBusy || installRunning || engineEnv.is_default_ai_root}
+                  onClick={() => void resetEngineRootFolder()}
+                >
+                  {t('Reset Default')}
+                </button>
+              </div>
             </div>
           </>
         )}

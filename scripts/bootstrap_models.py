@@ -1065,6 +1065,74 @@ def _emit_step(index: int, total: int, message: str) -> None:
     print(f"[BDF_STUDIO_STEP {index}/{total}] {message}", flush=True)
 
 
+_ENGINE_BASE_EXCLUDED_PKGS = frozenset({
+    "onnxruntime",
+    "onnxruntime-gpu",
+    "onnxruntime-directml",
+    "fastapi",
+    "uvicorn",
+    "mcp",
+})
+
+
+def _requirement_pkg_name(spec: str) -> str:
+    raw = str(spec or "").strip().split(";", 1)[0]
+    match = _REQ_LINE_RE.match(raw)
+    name = match.group("pkg") if match else raw
+    return name.lower().replace("_", "-").split("[", 1)[0].strip()
+
+
+def _load_engine_base_dependencies(app_root: Path) -> list[str]:
+    """Read worker-required base packages from pyproject.toml while excluding web/CPU-ORT packages."""
+    pyproject_path = Path(app_root) / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return []
+    deps: list[str] = []
+    try:
+        import tomllib
+
+        data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        raw_deps = data.get("project", {}).get("dependencies", [])
+        if isinstance(raw_deps, list):
+            deps = [str(item).strip() for item in raw_deps if str(item).strip()]
+    except Exception:
+        text = pyproject_path.read_text(encoding="utf-8")
+        block = re.search(r"^dependencies\s*=\s*\[(.*?)\]", text, re.S | re.M)
+        if block:
+            deps = re.findall(r'"([^"]+)"|\'([^\']+)\'', block.group(1))
+            deps = [(a or b).strip() for a, b in deps if (a or b).strip()]
+    filtered: list[str] = []
+    for dep in deps:
+        if _requirement_pkg_name(dep) in _ENGINE_BASE_EXCLUDED_PKGS:
+            continue
+        filtered.append(dep)
+    return filtered
+
+
+def _read_app_version(app_root: Path) -> str:
+    pyproject_path = Path(app_root) / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return ""
+    try:
+        import tomllib
+
+        data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        return str(data.get("project", {}).get("version") or "").strip()
+    except Exception:
+        return ""
+
+
+def _apply_bootstrap_cache_env(cache_dir_raw: str) -> None:
+    text = str(cache_dir_raw or "").strip()
+    if not text:
+        return
+    base = Path(text).expanduser().resolve()
+    for sub, env_key in (("pip", "PIP_CACHE_DIR"), ("hf", "HF_HOME"), ("torch", "TORCH_HOME")):
+        folder = base / sub
+        folder.mkdir(parents=True, exist_ok=True)
+        os.environ[env_key] = str(folder)
+
+
 def main() -> int:
     _warn_if_windows_commit_limit_low()
     parser = argparse.ArgumentParser(description="Clone/download the real open-source BDF Studio engines")
@@ -1076,6 +1144,31 @@ def main() -> int:
     )
     parser.add_argument("--vocal-only", action="store_true", help="shortcut for --profile vocal")
     parser.add_argument("--install-deps", action="store_true", help="install upstream Python requirements")
+    parser.add_argument(
+        "--app-root",
+        default="",
+        help="application root containing pyproject.toml and scripts/patches (defaults to repo root)",
+    )
+    parser.add_argument(
+        "--external-dir",
+        default="",
+        help="directory for cloned engine repos and downloaded model checkpoints",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        default="",
+        help="directory for pip/Hugging Face/PyTorch download caches",
+    )
+    parser.add_argument(
+        "--no-editable-self",
+        action="store_true",
+        help="install engine dependencies into an isolated interpreter without installing bdf-studio itself",
+    )
+    parser.add_argument(
+        "--manifest-path",
+        default="",
+        help="write bdf_engine_env.json manifest to this path upon completion",
+    )
     parser.add_argument(
         "--allow-py313",
         action="store_true",
@@ -1106,6 +1199,15 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    app_root = Path(args.app_root).expanduser().resolve() if args.app_root else ROOT
+    _apply_bootstrap_cache_env(args.cache_dir)
+    if args.external_dir:
+        ext_dir = Path(args.external_dir).expanduser().resolve()
+    else:
+        from bdf_studio.core.engine_env import external_dir as resolve_external_dir
+
+        ext_dir = resolve_external_dir()
+
     if args.ensure_ort_gpu:
         _ensure_nvidia_onnxruntime_gpu(args.pypi_mirror)
         return 0
@@ -1115,7 +1217,7 @@ def main() -> int:
         return 0
 
     profile = "vocal" if (args.vocal_only or args.profile == "vocal") else "full"
-    _check_preflight_hardware_requirements(profile, ROOT / "external")
+    _check_preflight_hardware_requirements(profile, ext_dir)
     compat_error = _check_windows_python_profile_compat(profile, args.install_deps, args.allow_py313)
     if compat_error:
         print(f"Error: {compat_error}", file=sys.stderr)
@@ -1154,24 +1256,30 @@ def main() -> int:
     if args.hf_endpoint:
         os.environ["HF_ENDPOINT"] = args.hf_endpoint
 
+    if args.install_deps and args.no_editable_self:
+        base_deps = _load_engine_base_dependencies(app_root)
+        if base_deps:
+            print(f"Installing {len(base_deps)} isolated engine base dependencies from pyproject.toml...")
+            pip_install_packages(base_deps, args.pypi_mirror)
+
     next_step("Cloning/updating SoulX-Singer engine source")
-    soulx = ensure_soulx_source()
+    soulx = ensure_soulx_source(ext_dir)
     print(f"SoulX-Singer source: {soulx}")
     apply_git_patch_stack(
         soulx,
         [
-            ROOT / "scripts/patches/soulx_transformers_position_embeddings.patch",
-            ROOT / "scripts/patches/soulx_sdpa_and_infer_speedup.patch",
+            app_root / "scripts/patches/soulx_transformers_position_embeddings.patch",
+            app_root / "scripts/patches/soulx_sdpa_and_infer_speedup.patch",
         ],
     )
-    apply_git_patch_stack(soulx, [ROOT / "scripts/patches/soulx_english_asr_fallback.patch"])
+    apply_git_patch_stack(soulx, [app_root / "scripts/patches/soulx_english_asr_fallback.patch"])
 
     acestep: Path | None = None
     if profile == "full":
         next_step("Cloning/updating ACE-Step 1.5 engine source")
-        acestep = ensure_acestep_source()
+        acestep = ensure_acestep_source(ext_dir)
         print(f"ACE-Step source: {acestep}")
-        apply_git_patch(acestep, ROOT / "scripts/patches/acestep_cuda_dtype_override.patch")
+        apply_git_patch(acestep, app_root / "scripts/patches/acestep_cuda_dtype_override.patch")
 
     if args.install_deps:
         next_step("Installing Python engine dependencies")
@@ -1193,8 +1301,13 @@ def main() -> int:
         else:
             if not args.skip_cuda_torch:
                 _ensure_windows_cuda_torch(args.torch_index_url)
-            install_cmd = build_pip_command("install", "-e", ".[gpu]", *_pip_mirror_args(args.pypi_mirror))
-            run(install_cmd, cwd=ROOT)
+            if args.no_editable_self:
+                pip_install_packages(list(NON_TORCH_GPU_EXTRAS), args.pypi_mirror)
+                if sys.platform == "linux":
+                    pip_install_packages(["nvidia-cublas-cu12", "nvidia-cudnn-cu12"], args.pypi_mirror)
+            else:
+                install_cmd = build_pip_command("install", "-e", ".[gpu]", *_pip_mirror_args(args.pypi_mirror))
+                run(install_cmd, cwd=app_root)
             pip_install(soulx / "requirements.txt", args.pypi_mirror)
             if profile == "full" and acestep is not None:
                 pip_install(acestep / "requirements.txt", args.pypi_mirror)
@@ -1231,6 +1344,30 @@ def main() -> int:
         synced = sync_acestep_model_code(acestep)
         if synced:
             print("Synchronized ACE-Step checkpoint model code:", ", ".join(synced))
+
+    if args.manifest_path and args.install_deps:
+        from bdf_studio.core.engine_env import write_engine_manifest
+
+        ort_status = _probe_onnxruntime_status_subprocess()
+        providers = list(ort_status.get("providers") or [])
+        if rocm_windows:
+            gpu_backend = "rocm"
+        elif "CUDAExecutionProvider" in providers:
+            gpu_backend = "cuda"
+        elif "DmlExecutionProvider" in providers:
+            gpu_backend = "directml"
+        else:
+            gpu_backend = "cpu"
+        manifest_target = Path(args.manifest_path).expanduser().resolve()
+        written = write_engine_manifest(
+            manifest_target.parent,
+            profile=profile,
+            gpu_backend=gpu_backend,
+            app_version=_read_app_version(app_root),
+            filename=manifest_target.name,
+        )
+        print(f"Wrote engine environment manifest: {written}")
+
     if not shutil.which("ffmpeg"):
         print(f"Warning: ffmpeg not found in PATH ({ffmpeg_install_hint('librubberband & libass')})")
     if profile == "vocal":

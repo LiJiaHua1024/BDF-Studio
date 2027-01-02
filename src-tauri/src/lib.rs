@@ -910,6 +910,7 @@ struct RuntimePaths {
     ffmpeg_bin: Option<PathBuf>,
     data_dir: PathBuf,
     log_dir: PathBuf,
+    is_bundled_runtime: bool,
 }
 
 fn strip_windows_verbatim_str(raw: &str) -> String {
@@ -1780,6 +1781,7 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
                     ffmpeg_bin: ffmpeg_dir.is_dir().then_some(ffmpeg_dir),
                     data_dir,
                     log_dir,
+                    is_bundled_runtime: true,
                 });
             }
         }
@@ -1811,6 +1813,7 @@ fn resolve_runtime_paths(app: &AppHandle) -> Result<RuntimePaths, String> {
                 ffmpeg_bin: None,
                 data_dir,
                 log_dir,
+                is_bundled_runtime: false,
             });
         }
     }
@@ -2490,6 +2493,12 @@ fn spawn_backend_supervisor(app: AppHandle, shared: Arc<SharedState>) {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        if paths.is_bundled_runtime {
+            cmd.env("BDF_STUDIO_RUNTIME_MODE", "bundled");
+        } else {
+            cmd.env_remove("BDF_STUDIO_RUNTIME_MODE");
+        }
+
         if let Some(install_mode) = detect_install_mode_for_env() {
             cmd.env("BDF_STUDIO_INSTALL_MODE", install_mode);
         }
@@ -3146,9 +3155,27 @@ async fn desktop_save_file_dialog(app: AppHandle, payload: FileDialogRequestPayl
     }
 }
 
+fn is_default_ai_root_path(target: &Path) -> bool {
+    let default_ai = strip_windows_verbatim_prefix(resolve_data_dir_early().join("ai"));
+    let clean_target = strip_windows_verbatim_prefix(target.to_path_buf());
+    #[cfg(target_os = "windows")]
+    {
+        let a = clean_target.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        let b = default_ai.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        a == b
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        clean_target == default_ai
+    }
+}
+
 #[tauri::command]
 async fn desktop_reveal_path(app: AppHandle, path: String) -> RevealResultPayload {
     let target = PathBuf::from(&path);
+    if !target.exists() && is_default_ai_root_path(&target) {
+        let _ = fs::create_dir_all(&target);
+    }
     if target.is_dir() {
         match app.opener().open_path(path.as_str(), None::<&str>) {
             Ok(()) => RevealResultPayload {
@@ -5137,6 +5164,25 @@ mod tests {
         assert!(super::WINDOWS_UPDATE_INSTALLER_ARGS.contains(&"/NORESTART"));
         assert!(super::WINDOWS_UPDATE_INSTALLER_ARGS.contains(&"/BDF_AUTOSTART"));
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn default_ai_root_path_detection_matches_only_default_ai_dir() {
+        let base = std::env::temp_dir().join(format!("bdf_ai_root_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        let prev = std::env::var_os("BDF_STUDIO_DATA_DIR");
+        std::env::set_var("BDF_STUDIO_DATA_DIR", &base);
+
+        assert!(super::is_default_ai_root_path(&base.join("ai")));
+        assert!(!super::is_default_ai_root_path(&base.join("other")));
+        assert!(!super::is_default_ai_root_path(&base));
+
+        if let Some(val) = prev {
+            std::env::set_var("BDF_STUDIO_DATA_DIR", val);
+        } else {
+            std::env::remove_var("BDF_STUDIO_DATA_DIR");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }
