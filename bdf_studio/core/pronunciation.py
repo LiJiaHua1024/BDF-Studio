@@ -305,11 +305,10 @@ def _diffsinger_override_tokens(track, language: str, candidate: dict[str, Any])
 
     res = None
     try:
-        from bdf_studio.core.desktop_logging import default_data_dir
         from bdf_studio.core.diffsinger_library import DiffSingerLibrary
         from bdf_studio.engines.diffsinger_phonemes import load_voicebank_phoneme_resources
 
-        lib = DiffSingerLibrary(data_dir=default_data_dir())
+        lib = DiffSingerLibrary()
         vb_id = str(getattr(track, "diffsinger_voicebank_id", "") or "").strip()
         vb = lib.get_voicebank(vb_id) if vb_id else lib.select_voicebank()
         res = load_voicebank_phoneme_resources(vb)

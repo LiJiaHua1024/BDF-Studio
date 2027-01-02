@@ -899,8 +899,15 @@ def probe_engine_env(*, force: bool = False, data_dir: Path | str | None = None)
     abi_compatible, needs_upgrade = evaluate_manifest_compatibility(manifest)
 
     if not isolated:
+        inproc_key = (_norm_path_key(engine_py), 0, 0)
+        inproc_cache_id = f"inproc:{_norm_path_key(engine_py)}"
+        if not force:
+            with _PROBE_LOCK:
+                cached = _PROBE_CACHE.get(inproc_cache_id)
+                if cached is not None and cached[0] == inproc_key:
+                    return dict(cached[1])
         payload = _build_in_process_probe_payload()
-        return {
+        result = {
             **payload,
             "isolated": False,
             "python_executable": engine_py,
@@ -909,6 +916,9 @@ def probe_engine_env(*, force: bool = False, data_dir: Path | str | None = None)
             "abi_compatible": abi_compatible,
             "needs_upgrade": needs_upgrade,
         }
+        with _PROBE_LOCK:
+            _PROBE_CACHE[inproc_cache_id] = (inproc_key, dict(result))
+        return result
 
     key = _probe_key(engine_py, env_dir)
     cache_id = _norm_path_key(env_dir)

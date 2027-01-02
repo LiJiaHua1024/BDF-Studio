@@ -76,9 +76,15 @@ _DISALLOWED_PLUGIN_BUNDLE_SUFFIXES = (".vst3", ".component", ".lv2", ".app", ".f
 
 
 def default_diffsinger_dirs(data_dir: Path | None = None) -> tuple[Path, Path]:
-    base = (Path(data_dir) / "diffsinger") if data_dir is not None else (
-        Path(__file__).resolve().parents[2] / "data" / "diffsinger"
-    )
+    if data_dir is not None:
+        base = Path(data_dir) / "diffsinger"
+    else:
+        raw_data_dir = (env_get("BDF_STUDIO_DATA_DIR", "") or "").strip()
+        base = (
+            Path(raw_data_dir).expanduser().resolve() / "diffsinger"
+            if raw_data_dir
+            else (Path(__file__).resolve().parents[2] / "data" / "diffsinger")
+        )
     vb_env = (env_get(ENV_VOICEBANKS_DIR, "") or "").strip()
     voc_env = (env_get(ENV_VOCODERS_DIR, "") or "").strip()
     voicebanks_dir = Path(vb_env).expanduser().resolve() if vb_env else (base / "voicebanks")

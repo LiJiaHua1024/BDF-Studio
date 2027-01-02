@@ -313,10 +313,10 @@ def test_cpu_diffsinger_ready_suppresses_setup_nudge_and_shows_catalog_browser(t
 
                 drawer = open_studio_tab(page, "system")
                 drawer.locator(".sys-diag-panel .sys-diag-card").first.wait_for(state="visible", timeout=8000)
-                drawer.get_by_text("Vocal Engine Ready").wait_for(state="visible", timeout=8000)
+                drawer.get_by_text("Engine Ready").wait_for(state="visible", timeout=8000)
                 drawer.get_by_text("Keiro Revenant v170").first.wait_for(state="visible", timeout=8000)
                 panel_text = drawer.locator(".sys-diag-panel").inner_text()
-                assert "Vocal Engine Ready" in panel_text
+                assert "Engine Ready" in panel_text
                 # Stage 4A dropped "(CPU / GPU Ready)" from the section title; readiness is the engine row's chip.
                 assert "Open DiffSinger Voicebanks" in panel_text
                 assert "DiffSinger (ONNX) Default Engine\nReady" in panel_text, panel_text

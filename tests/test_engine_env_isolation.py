@@ -26,6 +26,9 @@ def _clear_engine_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "BDF_STUDIO_DATA_DIR",
         "BDF_STUDIO_DIFFSINGER_CPU",
         "BDF_STUDIO_DIFFSINGER_PROVIDER",
+        "ACESTEP_DTYPE",
+        "BDF_STUDIO_ACESTEP_PRECISION",
+        "BDF_STUDIO_ACESTEP_OFFLOAD",
     ):
         monkeypatch.delenv(key, raising=False)
     engine_env.invalidate_engine_env_cache()

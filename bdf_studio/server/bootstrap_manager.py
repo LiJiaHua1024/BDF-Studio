@@ -208,39 +208,42 @@ class BootstrapInstallManager:
         with self._lock:
             return self._status == "running" or (self._thread is not None and self._thread.is_alive())
 
-    def status_dict(self) -> dict[str, Any]:
-        env_info = engine_env_summary(data_dir=self.data_dir)
-        redact = bool(self._redact_remote_paths is not None and self._redact_remote_paths())
-        with self._lock:
-            payload = {
-                "id": self._id,
-                "status": self._status,
-                "profile": self._profile,
-                "use_china_mirror": self._use_china_mirror,
-                "install_deps": self._install_deps,
-                "progress": round(self._progress, 4),
-                "stage": self._stage,
-                "started_at": self._started_at,
-                "finished_at": self._finished_at,
-                "exit_code": self._exit_code,
-                "error": self._error,
-                "logs": list(self._logs),
-                "restart_recommended": self._restart_recommended,
-                "ai_root": env_info["ai_root"],
-                "previous_ai_root": env_info["previous_ai_root"],
-                "previous_ai_root_has_files": env_info["previous_ai_root_has_files"],
-                "engine_env_dir": env_info["env_dir"],
-                "external_dir": env_info["external_dir"],
-                "isolated_engine_env": env_info["isolated"],
-                "installed_profile": env_info["installed_profile"],
-                "engine_abi_compatible": env_info["abi_compatible"],
-                "needs_upgrade": env_info["needs_upgrade"],
-            }
+    def _build_status_payload_locked(self, env_info: dict[str, Any], redact: bool) -> dict[str, Any]:
+        payload = {
+            "id": self._id,
+            "status": self._status,
+            "profile": self._profile,
+            "use_china_mirror": self._use_china_mirror,
+            "install_deps": self._install_deps,
+            "progress": round(self._progress, 4),
+            "stage": self._stage,
+            "started_at": self._started_at,
+            "finished_at": self._finished_at,
+            "exit_code": self._exit_code,
+            "error": self._error,
+            "logs": list(self._logs),
+            "restart_recommended": self._restart_recommended,
+            "ai_root": env_info["ai_root"],
+            "previous_ai_root": env_info["previous_ai_root"],
+            "previous_ai_root_has_files": env_info["previous_ai_root_has_files"],
+            "engine_env_dir": env_info["env_dir"],
+            "external_dir": env_info["external_dir"],
+            "isolated_engine_env": env_info["isolated"],
+            "installed_profile": env_info["installed_profile"],
+            "engine_abi_compatible": env_info["abi_compatible"],
+            "needs_upgrade": env_info["needs_upgrade"],
+        }
         if redact:
             for field in ("ai_root", "previous_ai_root", "engine_env_dir", "external_dir"):
                 if payload.get(field):
                     payload[field] = "[redacted]"
         return payload
+
+    def status_dict(self) -> dict[str, Any]:
+        env_info = engine_env_summary(data_dir=self.data_dir)
+        redact = bool(self._redact_remote_paths is not None and self._redact_remote_paths())
+        with self._lock:
+            return self._build_status_payload_locked(env_info, redact)
 
     def _publish(self, *, force: bool = False) -> None:
         now = time.monotonic()
@@ -332,7 +335,10 @@ class BootstrapInstallManager:
         else:
             had_torch_before = importlib.util.find_spec("torch") is not None
 
+        env_info = engine_env_summary(data_dir=self.data_dir)
+        redact = bool(self._redact_remote_paths is not None and self._redact_remote_paths())
         start_error: Exception | None = None
+        started_snapshot: dict[str, Any] | None = None
         with self._lock:
             if self._status == "running" or (self._thread is not None and self._thread.is_alive()):
                 raise RuntimeError("model installation is already running")
@@ -372,6 +378,7 @@ class BootstrapInstallManager:
             self._thread = thread
             try:
                 thread.start()
+                started_snapshot = self._build_status_payload_locked(env_info, redact)
             except Exception as exc:
                 self._thread = None
                 self._status = "failed"
@@ -384,7 +391,7 @@ class BootstrapInstallManager:
         self._publish(force=True)
         if start_error is not None:
             raise start_error
-        return self.status_dict()
+        return started_snapshot if started_snapshot is not None else self.status_dict()
 
     def _run_process(
         self,
