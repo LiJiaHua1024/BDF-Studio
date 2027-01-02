@@ -481,6 +481,18 @@
   color: var(--bdf-text-secondary);
 }
 
+.transport-bar .icon-button.transport-icon.midi-clock-toggle {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: visible;
+  flex: 0 0 auto;
+}
+
 .transport-bar .record-toggle .record-dot {
   color: #d4dbe8;
 }
@@ -6589,9 +6601,13 @@
     width: 34px;
     font-size: 11px;
   }
-  .transport-bar .midi-clock-toggle {
-    min-width: 26px;
-    padding: 0 3px;
+  .transport-bar .icon-button.transport-icon.midi-clock-toggle {
+    width: auto;
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 9.5px;
+    white-space: nowrap;
+    flex: 0 0 auto;
   }
   .transport-bar .position-readout,
   .transport-bar .transport-subdivider {
@@ -6690,6 +6706,12 @@ html[data-zoom-w~="1180"] .transport-bar .icon-button.studio-drawer-toggle {
   width: 26px;
   min-width: 26px;
   padding: 0;
+}
+html[data-zoom-w~="1180"] .transport-bar .icon-button.transport-icon.midi-clock-toggle {
+  padding: 0 5px;
+}
+html[data-zoom-w~="1180"] .transport-bar .icon-button.transport-icon.midi-clock-toggle .midi-clock-summary {
+  display: none;
 }
 html[data-zoom-w~="1180"] .bdf-dock-pill {
   width: 30px;
@@ -6802,6 +6824,14 @@ html[data-zoom-w~="980"] .transport-bar .icon-button.transport-icon.record-toggl
   min-width: 23px;
   padding: 0 5px;
   gap: 4px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+html[data-zoom-w~="980"] .transport-bar .icon-button.transport-icon.midi-clock-toggle {
+  width: auto;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 9.5px;
   white-space: nowrap;
   flex: 0 0 auto;
 }

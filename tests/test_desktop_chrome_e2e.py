@@ -756,8 +756,19 @@ def test_desktop_zh_setup_no_overflow_titlebar_dblclick_and_copyable_logs(tmp_pa
                         return r.width >= 2 && r.height >= 2
                       }
                       const emptyButtons = []
+                      const clippedButtons = []
                       for (const btn of document.querySelectorAll('header.transport-bar button')) {
                         if (!isVisible(btn)) continue
+                        if (btn.scrollWidth > btn.clientWidth + 2 || btn.scrollHeight > btn.clientHeight + 2) {
+                          clippedButtons.push({
+                            cls: btn.className,
+                            text: (btn.innerText || btn.textContent || '').trim(),
+                            sw: btn.scrollWidth,
+                            cw: btn.clientWidth,
+                            sh: btn.scrollHeight,
+                            ch: btn.clientHeight,
+                          })
+                        }
                         if (btn.classList.contains('save-state')) {
                           const dot = btn.querySelector('.save-dot')
                           if (dot && isVisible(dot)) continue
@@ -796,12 +807,16 @@ def test_desktop_zh_setup_no_overflow_titlebar_dblclick_and_copyable_logs(tmp_pa
                           }
                         }
                       }
-                      return { emptyButtons, overlaps }
+                      return { emptyButtons, clippedButtons, overlaps }
                     })()""")
                     assert topbar["emptyButtons"] == [], f"[{label}] Empty top-bar buttons: {topbar['emptyButtons']}"
+                    assert topbar["clippedButtons"] == [], f"[{label}] Clipped top-bar buttons: {topbar['clippedButtons']}"
                     assert topbar["overlaps"] == [], f"[{label}] Overlapping top-bar controls: {topbar['overlaps']}"
 
                 assert_topbar_invariants("1440x900")
+                page.set_viewport_size({"width": 1920, "height": 1080})
+                page.wait_for_timeout(120)
+                assert_topbar_invariants("1920x1080")
                 page.set_viewport_size({"width": 1028, "height": 779})
                 page.wait_for_timeout(120)
                 assert_topbar_invariants("1028x779")

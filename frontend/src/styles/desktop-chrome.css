@@ -164,8 +164,8 @@
   }
 }
 
-/* Item 6: keep zh-CN frameless top bar zero-overlap at 1440x900 even with wider CJK glyph metrics. */
-@media (max-width: 1480px) {
+/* Item 6: keep zh-CN/en frameless top bar zero-overlap across desktop widths even with wider CJK glyph metrics. */
+@media (max-width: 1520px) {
   .transport-bar.is-frameless-desktop .transport-left {
     gap: 4px;
   }
