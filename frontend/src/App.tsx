@@ -2116,6 +2116,7 @@ export default function App() {
       saveTimer.current !== null
       || saveStateRef.current !== 'saved'
       || localDirtySeqRef.current !== syncedDirtySeqRef.current
+      || transactionBase.current !== null
       || crossWindowConflictRef.current !== null
     )
   }, [])
@@ -2181,6 +2182,9 @@ export default function App() {
         error: t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', { windows: names }),
       }))
       return
+    }
+    if (transactionBase.current !== null) {
+      endTransactionRef.current()
     }
     const current = projectRef.current
     if (!current || !desktopHasUnsavedChanges()) {
@@ -3254,6 +3258,7 @@ export default function App() {
       : (projectRef.current ? clone(projectRef.current) : null)
     transactionLocalMutationRef.current = transactionBase.current !== null
     deferredSaveAfterTxRef.current = hadPendingSave
+    if (isTauriDesktop() && transactionBase.current !== null) void setDesktopDirtyState(true)
   }, [])
 
   const endTransaction = useCallback(() => {
@@ -3286,7 +3291,8 @@ export default function App() {
         pendingSseProjectRef.current = deferred
       }
     }
-  }, [scheduleSave, rememberUndoSignature, recordServerSnapshot])
+    if (isTauriDesktop() && !desktopHasUnsavedChanges()) void setDesktopDirtyState(false)
+  }, [scheduleSave, rememberUndoSignature, recordServerSnapshot, desktopHasUnsavedChanges])
 
   const cancelTransaction = useCallback(() => {
     const base = transactionBase.current
@@ -3315,8 +3321,6 @@ export default function App() {
       if (needsSave) {
         localDirtySeqRef.current += 1
         scheduleSave(restored)
-      } else if (isTauriDesktop() && localDirtySeqRef.current === syncedDirtySeqRef.current) {
-        void setDesktopDirtyState(false)
       }
     }
     const deferred = pendingSseProjectRef.current
@@ -3331,7 +3335,8 @@ export default function App() {
         pendingSseProjectRef.current = deferred
       }
     }
-  }, [scheduleSave, recordServerSnapshot, setProjectRef])
+    if (isTauriDesktop() && !desktopHasUnsavedChanges()) void setDesktopDirtyState(false)
+  }, [scheduleSave, recordServerSnapshot, setProjectRef, desktopHasUnsavedChanges])
   endTransactionRef.current = endTransaction
 
   const reconcileMidiSelection = useCallback((target: Project) => {
