@@ -276,7 +276,14 @@ def test_golden_beginner_journey_e2e(tmp_path: Path):
                 initial_projects = _HTTP.get(f"{base}/api/projects", timeout=5.0).json()
                 initial_ids = {item["id"] for item in initial_projects}
 
-                # 1. New project through the real transport button.
+                # 1. Untouched blank starter suppresses duplicate blank creation; once modified,
+                # clicking the real transport '+' button creates a fresh blank vocal project.
+                page.locator(".new-project").click()
+                page.wait_for_selector('[data-testid="project-notice-toast"]', timeout=5000)
+                assert "Already on a blank project" in page.locator('[data-testid="project-notice-toast"]').inner_text()
+                assert len(_HTTP.get(f"{base}/api/projects", timeout=5.0).json()) == len(initial_projects)
+
+                page.locator(".title-input").fill("Starter Scratch")
                 page.locator(".new-project").click()
 
                 def _created_project_id():
