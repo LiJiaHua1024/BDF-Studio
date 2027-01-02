@@ -27,6 +27,19 @@ test('desktopHasUnsavedChanges and transaction lifecycle sync desktop dirty stat
   )
   assert.match(
     app,
-    /const saveProjectAndExitDesktop = useCallback\(async \(\) => \{[\s\S]{0,600}if \(transactionBase\.current !== null\) \{\s*endTransactionRef\.current\(\)\s*\}\s*const current = projectRef\.current/,
+    /const saveProjectAndExitDesktop = useCallback\(async \(\) => \{[\s\S]{0,900}if \(transactionBase\.current !== null\) \{\s*endTransactionRef\.current\(\)\s*\}\s*const current = projectRef\.current/,
   )
+})
+
+test('FlashScorePanel reports open dirty drafts to App close guard', () => {
+  const flash = readFileSync(join(srcDir, 'components/FlashScorePanel.tsx'), 'utf-8')
+  const app = readFileSync(join(srcDir, 'App.tsx'), 'utf-8')
+  assert.match(flash, /onDirtyChange\?: \(dirty: boolean\) => void/)
+  assert.match(flash, /onDirtyChange\?\.\(props\.open && \(abcDirty \|\| lyricsDirty\)\)/)
+  assert.match(flash, /onDirtyChange\?\.\(false\)/)
+  assert.match(app, /\|\| flashDraftDirtyRef\.current/)
+  assert.match(app, /\[saveState, crossWindowConflict, flashDraftDirty, project\?\.id, desktopHasUnsavedChanges\]/)
+  assert.match(app, /onDirtyChange=\{handleFlashDirtyChange\}/)
+  assert.match(app, /if \(flashDraftDirtyRef\.current\)/)
+  assert.match(app, /disabled=\{closePrompt\.busy \|\| closePrompt\.dirtySubWindows\.length > 0 \|\| flashDraftDirty\}/)
 })

@@ -1587,6 +1587,12 @@ export default function App() {
   const [addLayerPanelOpen, setAddLayerPanelOpen] = useState(false)
   const [enhancerPanelOpen, setEnhancerPanelOpen] = useState(false)
   const [flashPanelOpen, setFlashPanelOpen] = useState(false)
+  const [flashDraftDirty, setFlashDraftDirty] = useState(false)
+  const flashDraftDirtyRef = useRef(false)
+  const handleFlashDirtyChange = useCallback((dirty: boolean) => {
+    flashDraftDirtyRef.current = dirty
+    setFlashDraftDirty(dirty)
+  }, [])
   const [addLayerAudition, setAddLayerAuditionState] = useState<AddLayerAuditionPlayback | null>(null)
   const addLayerAuditionRef = useRef<AddLayerAuditionPlayback | null>(null)
   const setAddLayerAudition = useCallback((value: AddLayerAuditionPlayback | null) => {
@@ -2117,6 +2123,7 @@ export default function App() {
       || saveStateRef.current !== 'saved'
       || localDirtySeqRef.current !== syncedDirtySeqRef.current
       || transactionBase.current !== null
+      || flashDraftDirtyRef.current
       || crossWindowConflictRef.current !== null
     )
   }, [])
@@ -2124,7 +2131,7 @@ export default function App() {
   useEffect(() => {
     if (!isTauriDesktop()) return
     void setDesktopDirtyState(desktopHasUnsavedChanges())
-  }, [saveState, crossWindowConflict, project?.id, desktopHasUnsavedChanges])
+  }, [saveState, crossWindowConflict, flashDraftDirty, project?.id, desktopHasUnsavedChanges])
 
   useEffect(() => {
     if (Math.abs(uiZoomRef.current - 1) > 1e-3) {
@@ -2180,6 +2187,14 @@ export default function App() {
         ...existing,
         busy: false,
         error: t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', { windows: names }),
+      }))
+      return
+    }
+    if (flashDraftDirtyRef.current) {
+      setClosePrompt(existing => ({
+        ...existing,
+        busy: false,
+        error: t('ACE Music Flash has unsaved score or lyrics edits. Return to the Flash panel to keep working, or exit without saving.'),
       }))
       return
     }
@@ -8055,6 +8070,7 @@ export default function App() {
           onClose={closeFlashPanel}
           onJobCreated={handleJobCreated}
           onFlushSave={flushPendingSave}
+          onDirtyChange={handleFlashDirtyChange}
         />
       </div>
       <div id="bdf-top-toast-stack" className={`bdf-top-toast-stack ${studioDrawerTab !== null ? 'drawer-open' : ''}`}>
@@ -8187,7 +8203,7 @@ export default function App() {
             <button
               type="button"
               className="bdf-btn primary"
-              disabled={closePrompt.busy || closePrompt.dirtySubWindows.length > 0}
+              disabled={closePrompt.busy || closePrompt.dirtySubWindows.length > 0 || flashDraftDirty}
               onClick={() => void saveProjectAndExitDesktop()}
             >
               {closePrompt.busy ? t('Working…') : t('Save and exit')}
@@ -8197,13 +8213,21 @@ export default function App() {
           </>
         )}
       >
-        <p>
-          {closePrompt.dirtySubWindows.length > 0
-            ? t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', {
-                windows: closePrompt.dirtySubWindows.map(kind => t(SUBWINDOW_LABEL_KEYS[kind])).join(', '),
-              })
-            : t('This project has unsaved changes. Save before closing BDF Studio?')}
-        </p>
+        {closePrompt.dirtySubWindows.length > 0 && (
+          <p>
+            {t('Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.', {
+              windows: closePrompt.dirtySubWindows.map(kind => t(SUBWINDOW_LABEL_KEYS[kind])).join(', '),
+            })}
+          </p>
+        )}
+        {flashDraftDirty && (
+          <p>
+            {t('ACE Music Flash has unsaved score or lyrics edits. Return to the Flash panel to keep working, or exit without saving.')}
+          </p>
+        )}
+        {closePrompt.dirtySubWindows.length === 0 && !flashDraftDirty && (
+          <p>{t('This project has unsaved changes. Save before closing BDF Studio?')}</p>
+        )}
         {closePrompt.error && <p className="inline-error" role="alert">{closePrompt.error}</p>}
       </DawModal>
       <DawModal

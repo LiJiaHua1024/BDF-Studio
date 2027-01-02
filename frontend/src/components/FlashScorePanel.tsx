@@ -30,6 +30,7 @@ interface Props {
   onClose(): void
   onJobCreated(job: RenderJob): void
   onFlushSave?: () => Promise<boolean>
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const FLASH_STYLE_PRESETS = [
@@ -145,6 +146,15 @@ export default function FlashScorePanel(props: Props) {
   abcDirtyRef.current = abcDirty
   const lyricsDirtyRef = useRef(lyricsDirty)
   lyricsDirtyRef.current = lyricsDirty
+  const onDirtyChange = props.onDirtyChange
+
+  useEffect(() => {
+    onDirtyChange?.(props.open && (abcDirty || lyricsDirty))
+  }, [onDirtyChange, props.open, abcDirty, lyricsDirty])
+
+  useEffect(() => () => {
+    onDirtyChange?.(false)
+  }, [onDirtyChange])
   const abcFetchSeqRef = useRef(0)
   const abcSyncedKeyRef = useRef('')
 

@@ -43,6 +43,7 @@ export const SHELL_ZH_CN: Record<string, string> = {
   'This window has unsaved changes. Save before closing?': '当前窗口有未保存的更改。关闭前要保存吗？',
   'This window has conflicting edits from another window. Resolve the conflict first, or close without saving.': '当前窗口存在来自其他窗口的冲突编辑。请先解决冲突，或选择不保存关闭。',
   'Subwindow(s) with unsaved or conflicting changes: {windows}. Resolve them first, or exit without saving.': '以下子窗口存在未保存或冲突的更改：{windows}。请先处理，或选择不保存退出。',
+  'ACE Music Flash has unsaved score or lyrics edits. Return to the Flash panel to keep working, or exit without saving.': 'ACE Music Flash 中有未保存的乐谱或歌词草稿。请返回 Flash 面板处理，或选择不保存退出。',
   'Switch to {window}': '切换到{window}',
   'Save before opening': '打开前保存',
   'This project has unsaved changes. Save before opening “{name}”?': '当前工程有未保存的更改。打开「{name}」前要保存吗？',
